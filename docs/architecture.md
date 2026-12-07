@@ -134,7 +134,7 @@ settings error.
 
 | Primitive | Exposure | Role |
 |---|---|---|
-| Tools | `read_policy`, `search_linear_issues`, `read_audit_trail`, `create_linear_issue` | actions and audit evidence, each validated server-side |
+| Tools | `read_policy`, `search_linear_issues`, `create_linear_issue` | actions, each validated server-side |
 | Resources | `support://policies/ticket_routing.md` | the routing policy, for clients that read it directly |
 | Prompts | `incident_escalation` | an approved way of working, shipped like policy |
 
@@ -412,7 +412,7 @@ answers nothing without one. The other endpoints:
 | `GET /health` | none | process liveness, not Linear or database readiness |
 | `GET /.well-known/oauth-protected-resource/mcp` | none | protected resource metadata, also at the root |
 | `GET /meta` | access token | the service and the Linear team it creates issues in |
-| `GET /trace/{run_id}` | access token | the run's audit events this caller caused; `read_audit_trail` returns the same |
+| `GET /trace/{run_id}` | access token | the run's audit events this caller caused, for people and tooling; no MCP tool returns them |
 | `GET /approvals/{id}/pending` | none | read-only landing page for URL-mode elicitations, pointing at the operator's page |
 | `/operator/login`, `/operator/callback`, `POST /operator/logout` | none | the sign-in through the realm, and signing out |
 | `GET /operator` | operator sign-in | the queue: proposals still open to a decision, oldest first, paged with `after` |
@@ -421,6 +421,9 @@ answers nothing without one. The other endpoints:
 | `POST /operator/proposals/{id}/reconcile` | operator sign-in | settle an unknown outcome against the issue with the operation's id, or one the operator names; never creates one |
 | `POST /operator/proposals/{id}/close` | operator sign-in | end an operation with an unknown outcome and no issue to settle it against, with justification |
 | `GET /operator/summary` | operator sign-in | counts and timing of decisions, duplicates prevented, issues |
+
+Nothing else is served: no interactive API documentation and no OpenAPI schema. A test walks every
+route and fails on one that answers without a credential and is not in the list above.
 
 A missing or invalid access token is `401` with a `WWW-Authenticate: Bearer` challenge on REST and
 on the MCP mount alike. An operator page without a session sends the browser to sign in, and a
@@ -485,11 +488,12 @@ Two records per run, answering different questions.
 **Run events** are rows in PostgreSQL and are the audit trail: who called, under what policy, what was
 approved, by whom, with what justification, and what happened. Each event caused by an MCP request
 records the protocol version that request declared; the operator's decision records none. They
-survive restarts and are read with `read_audit_trail` or `GET /trace/{run_id}`, a page of at most
-200 events at a time, so no reader ever takes in a run's whole history at once. The cursor is the
-last event id read, so pages continue in id order without skipping or repeating an event. Both
-interfaces accept it from 0 to PostgreSQL's largest `bigint`, 2^63 - 1, and refuse anything else
-as invalid input.
+survive restarts and are read with `GET /trace/{run_id}`, a page of at most 200 events at a time,
+so no reader ever takes in a run's whole history at once. The cursor is the last event id read, so
+pages continue in id order without skipping or repeating an event. It is accepted from 0 to
+PostgreSQL's largest `bigint`, 2^63 - 1, and anything else is refused as invalid input. No MCP
+tool returns the trail: the model has no use for it, and the people who do read it from the spans
+or from this endpoint.
 
 The decision summary is computed from the same events rather than from the operations table,
 because an expired proposal leaves the table when the same request is proposed again while the

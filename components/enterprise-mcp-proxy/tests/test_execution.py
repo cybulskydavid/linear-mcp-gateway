@@ -246,7 +246,7 @@ def test_a_completion_never_commits_without_its_audit_event(client, monkeypatch)
     assert outcome(answer) == "executing"
 
     assert stored(client, approval_id).state.value == "executing"
-    trail = call_tool(client, "read_audit_trail", {"run_id": "run-safety"})
+    trail = client.get("/trace/run-safety").json()
     assert "tool.create_linear_issue.executed" not in [e["event_type"] for e in trail["events"]]
     call_tool(client, "create_linear_issue", retry, error=IN_FLIGHT_DETAIL)
 

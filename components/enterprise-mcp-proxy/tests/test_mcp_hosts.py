@@ -290,7 +290,7 @@ def test_modern_host_without_url_elicitation_receives_application_level_status(
     tmp_path, monkeypatch
 ):
     """Calls the tool from a modern-era host that advertises no elicitation capability, approves
-    out of band, retries with the approval reference, then reads the run with `read_audit_trail`.
+    out of band, retries with the approval reference, then reads the run from `GET /trace`.
 
     The era alone does not decide delivery: this is how Claude Code connects.
 
@@ -322,9 +322,12 @@ def test_modern_host_without_url_elicitation_receives_application_level_status(
                 assert json.loads(_text(done))["status"] == "ok"
                 assert json.loads(_text(done))["idempotent_replay"] is True
 
-                audit = await host.call_tool("read_audit_trail", {"run_id": "run-native"})
-                assert not audit.is_error, _text(audit)
-                events = json.loads(_text(audit))["events"]
+            async with httpx2.AsyncClient(base_url=base_url) as http:
+                audit = await http.get(
+                    "/trace/run-native", headers={"Authorization": f"Bearer {token}"}
+                )
+                assert audit.status_code == 200, audit.text
+                events = audit.json()["events"]
 
             executions = [event["event_type"] for event in events]
             assert executions.count("tool.create_linear_issue.executed") == 1

@@ -321,15 +321,13 @@ class ProxyMetaResponse(BaseModel):
     linear_team_id: str
 
 
-# A trail is read a page at a time, so neither the gateway nor the model holding the result ever
-# has to take in a run's whole history at once, however long the run went on.
+# A trail is read a page at a time, so neither the gateway nor whoever reads it ever has to take
+# in a run's whole history at once, however long the run went on.
 AUDIT_TRAIL_PAGE_DEFAULT = 100
 AUDIT_TRAIL_PAGE_MAX = 200
-AuditTrailLimit = Annotated[int, Field(ge=1, le=AUDIT_TRAIL_PAGE_MAX)]
 # A cursor is an event id, and event ids are BIGINTs: anything past the largest one could never
-# name an event, and the database cannot even bind it. Both interfaces refuse it as invalid input.
+# name an event, and the database cannot even bind it. `GET /trace` refuses it as invalid input.
 AUDIT_TRAIL_CURSOR_MAX = 2**63 - 1
-AuditTrailCursor = Annotated[int, Field(ge=0, le=AUDIT_TRAIL_CURSOR_MAX)]
 
 
 class TraceEvent(BaseModel):

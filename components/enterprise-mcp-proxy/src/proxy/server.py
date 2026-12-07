@@ -176,7 +176,16 @@ def create_app(
             oidc.close()
             authenticator.close()
 
-    app = FastAPI(title="Enterprise MCP Proxy", version=__version__, lifespan=lifespan)
+    # No interactive documentation and no OpenAPI schema over HTTP: they would be the only routes
+    # that describe the API to anybody who asks, and docs/operations.md describes it to people.
+    app = FastAPI(
+        title="Enterprise MCP Proxy",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
     # Registered on the base class: Starlette walks the raised exception's MRO, so one handler
     # covers every governance failure the service and the auth dependencies raise.
     app.add_exception_handler(ProxyError, partial(handle_proxy_error, authenticator.challenge))

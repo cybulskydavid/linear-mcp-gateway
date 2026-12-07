@@ -7,12 +7,16 @@ from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
+import httpx2
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
+from starlette.routing import Mount
 
 import proxy.server
 from proxy import __version__
 from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY
+from proxy.interfaces.operator_web.views import UNFINISHED_LISTS
 from proxy.server import MAX_REQUEST_BODY_BYTES
 from support.gateway_helpers import (
     REFUSED_CREDENTIALS,
@@ -52,7 +56,6 @@ _UNAUTHENTICATED_CALLS = [
             },
         },
     ),
-    ("tools/call", {"name": "read_audit_trail", "arguments": {"run_id": "run-x"}}),
     ("resources/read", {"uri": "support://policies/ticket_routing.md"}),
     ("prompts/get", {"name": "incident_escalation", "arguments": {"incident": "outage"}}),
 ]
@@ -89,7 +92,8 @@ def test_only_mcp_and_operational_endpoints_are_exposed(client: TestClient) -> N
     """Checks health, meta and trace answer over REST while the tools and resources do not.
 
     Direct REST paths for the primitives return 404; they are reachable only over MCP, where
-    `tools/list` advertises exactly the four expected tools.
+    `tools/list` advertises exactly the three expected tools. The audit trail is not one of them,
+    and calling it by its former name finds no tool.
     """
     assert client.get("/health").json() == {"status": "ok"}
     assert client.get("/meta").json()["linear_team_id"] == TEAM_ID
@@ -101,9 +105,74 @@ def test_only_mcp_and_operational_endpoints_are_exposed(client: TestClient) -> N
     assert {tool["name"] for tool in tools} == {
         "read_policy",
         "search_linear_issues",
-        "read_audit_trail",
         "create_linear_issue",
     }
+    call_tool(client, "read_audit_trail", {"run_id": "run-empty"}, error="read_audit_trail")
+
+
+# The routes anybody may reach without a credential, and why each may be.
+_PUBLIC_ROUTES = {
+    # Says only that the process runs.
+    ("GET", "/health"),
+    # The same text for any well-formed id; it tells a person where to decide, and decides nothing.
+    ("GET", "/approvals/{approval_request_id}/pending"),
+    # Where an MCP host learns who issues the tokens this gateway accepts (RFC 9728).
+    ("GET", "/.well-known/oauth-protected-resource"),
+    ("GET", "/.well-known/oauth-protected-resource/mcp"),
+    # The operator's sign-in: it starts at the identity provider, and ends only with the state
+    # this browser was handed.
+    ("GET", "/operator/login"),
+    ("GET", "/operator/callback"),
+}
+_SAMPLE_PARAMETERS = {
+    "approval_request_id": "00000000-0000-4000-8000-000000000001",
+    "run_id": "run-x",
+    "which": UNFINISHED_LISTS[0],
+}
+
+
+def _refused(response: httpx2.Response) -> bool:
+    """Whether a request without a credential was turned away: refused, or sent to sign in."""
+    sent_to_sign_in = response.status_code in (302, 303, 307) and response.headers[
+        "location"
+    ].startswith("/operator/login")
+    return response.status_code in (401, 403) or sent_to_sign_in
+
+
+def test_every_route_but_the_public_ones_turns_away_a_caller_without_a_credential(
+    tmp_path: Path,
+) -> None:
+    """Walks every route the application serves, and the MCP mount, with no credential and no
+    session; a form carries the fields it needs, so validation cannot be what refuses it.
+
+    Checks each route not listed as public refuses or sends the caller to sign in, so a route
+    added without a guard fails here until somebody decides it may be public. Also checks the
+    public list names no route that is gone, and that the framework's documentation and schema
+    are not served.
+    """
+    form = {"csrf": "x", "decision": "approve", "request_hash": "0", "justification": "x"}
+    served, answered = set(), []
+    with gateway_client(gateway_settings(tmp_path)) as client:
+        for route in client.app.routes:
+            if isinstance(route, Mount):
+                response = client.post(route.path + "/", json={})
+                assert response.status_code == 401, (route.path, response.status_code)
+                continue
+            if not isinstance(route, APIRoute):
+                continue
+            path = route.path_format.format(**_SAMPLE_PARAMETERS)
+            for method in route.methods - {"HEAD"}:
+                served.add((method, route.path))
+                if (method, route.path) in _PUBLIC_ROUTES:
+                    continue
+                response = client.request(method, path, data=form, follow_redirects=False)
+                if not _refused(response):
+                    answered.append((method, route.path, response.status_code))
+        for path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"):
+            assert client.get(path).status_code == 404, path
+
+    assert answered == []
+    assert served >= _PUBLIC_ROUTES
 
 
 def test_missing_auth_returns_401(tmp_path: Path) -> None:
@@ -330,7 +399,7 @@ def test_one_release_number_names_the_package_the_api_and_the_mcp_server(tmp_pat
     declared = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["version"]
     assert __version__ == declared
     with gateway_client(gateway_settings(tmp_path)) as client:
-        assert client.get("/openapi.json").json()["info"]["version"] == declared
+        assert client.app.openapi()["info"]["version"] == declared
         client.headers.update(bearer(agent_token()))
         client.headers["Accept"] = "application/json, text/event-stream"
         opened = rpc(

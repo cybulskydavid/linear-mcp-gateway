@@ -70,5 +70,9 @@ def register_runtime_routes(
         after: Annotated[int | None, Query(ge=0, le=AUDIT_TRAIL_CURSOR_MAX)] = None,
         limit: Annotated[int, Query(ge=1, le=AUDIT_TRAIL_PAGE_MAX)] = AUDIT_TRAIL_PAGE_DEFAULT,
     ) -> TraceResponse:
-        """One page of the run's audit trail; `read_audit_trail` returns the same pages."""
+        """One page of the events of the run that this caller caused.
+
+        For the people and tools behind the agent's credential, not for the model: no MCP tool
+        returns the trail.
+        """
         return service.get_trace(run_id=run_id, caller=caller, after=after, limit=limit)

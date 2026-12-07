@@ -47,12 +47,9 @@ from proxy.identity.persons import CallerIdentity
 from proxy.interfaces.bearer import verified_caller
 from proxy.models import (
     APPROVAL_ID_META_KEY,
-    AUDIT_TRAIL_PAGE_DEFAULT,
     POLICY_URI,
     RUN_ID_META_KEY,
     ApprovalPayload,
-    AuditTrailCursor,
-    AuditTrailLimit,
     CreateLinearIssueRequest,
     InputRequiredResponse,
     IssueDescription,
@@ -66,7 +63,6 @@ from proxy.models import (
     SearchLinearIssuesResponse,
     SearchQuery,
     SourceCase,
-    TraceResponse,
 )
 from proxy.settings import ProxySettings
 
@@ -402,10 +398,11 @@ def _register_read_only_tools(
     authenticator: AgentAuthenticator,
     adapter_limiter: anyio.CapacityLimiter,
 ) -> None:
-    """Tools that answer questions and need no decision: the policy, the search, the audit trail.
+    """Tools that answer questions and need no decision: the policy and the search.
 
-    The policy read and the trail touch only the database and stay plain functions on the shared
-    pool; the search can wait on Linear, so it runs under the adapter limiter.
+    The policy read touches only the database and stays a plain function on the shared pool; the
+    search can wait on Linear, so it runs under the adapter limiter. The audit trail is no tool:
+    the model has no use for it, and people read it from the spans or from `GET /trace/{run_id}`.
     """
 
     @mcp.tool(
@@ -442,25 +439,6 @@ def _register_read_only_tools(
                 partial(service.search_linear_issues, request=request, caller=caller),
                 limiter=adapter_limiter,
             )
-
-    @mcp.tool(
-        annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False),
-        description=(
-            "Read-only. Returns the governance audit trail recorded for one run: policy reads, "
-            "searches, approval requests, operator decisions, and executions, each with the MCP "
-            "protocol version of the call that caused it. Returns at most `limit` events; while "
-            "`next_after` is set, call again with it as `after` for the rest."
-        ),
-    )
-    def read_audit_trail(
-        run_id: RunId,
-        ctx: Context,
-        after: AuditTrailCursor | None = None,
-        limit: AuditTrailLimit = AUDIT_TRAIL_PAGE_DEFAULT,
-    ) -> TraceResponse:
-        with _operation_errors(ToolError):
-            caller = _resolve_caller(ctx, authenticator)
-            return service.get_trace(run_id=run_id, caller=caller, after=after, limit=limit)
 
 
 def _register_governed_creation(

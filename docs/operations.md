@@ -487,8 +487,8 @@ A restore with replicas still running against the database is not safe: stop the
 
 ## Observe a run
 
-`read_audit_trail` over MCP, or `GET /trace/{run_id}` with the same access token, returns a run's
-audit events a page at a time.
+Spans in Jaeger show a run as it happened. `GET /trace/{run_id}`, with the access token of the
+agent that ran it, returns the run's audit events a page at a time. No MCP tool returns them.
 
 Spans go to an OpenTelemetry collector when `OTEL_EXPORTER_OTLP_ENDPOINT` (or
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, and nowhere otherwise. The standard `OTEL_*` variables

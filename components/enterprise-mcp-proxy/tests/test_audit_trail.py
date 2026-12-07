@@ -70,23 +70,18 @@ def test_trace_endpoint_includes_key_governance_events(client: TestClient) -> No
 
 
 @pytest.mark.named_runs
-def test_audit_trail_tool_matches_the_endpoint_and_records_protocol_versions(
-    client: TestClient,
-) -> None:
-    """Proposes and approves a creation, then reads the run through `read_audit_trail` and
-    `GET /trace/{run_id}`.
+def test_the_trail_records_the_protocol_version_of_each_mcp_call(client: TestClient) -> None:
+    """Proposes and approves a creation, then reads the run through `GET /trace/{run_id}`.
 
-    Checks both return the same events, that events caused by MCP calls carry the protocol
-    version the request declared, and that the operator's REST decision carries none.
+    Checks events caused by MCP calls carry the protocol version the request declared, and that
+    the operator's decision carries none.
     """
     challenge = create_issue(client)
     operator_approve(client, challenge["approval_request_id"])
 
-    from_tool = call_tool(client, "read_audit_trail", {"run_id": "run-safety"})
-    from_endpoint = client.get("/trace/run-safety").json()
+    trail = client.get("/trace/run-safety").json()
 
-    assert from_tool == from_endpoint
-    by_type = {event["event_type"]: event["details"] for event in from_tool["events"]}
+    by_type = {event["event_type"]: event["details"] for event in trail["events"]}
     negotiated = client.headers["MCP-Protocol-Version"]
     assert by_type["tool.create_linear_issue.approval_required"]["protocol_version"] == negotiated
     assert "protocol_version" not in by_type["tool.create_linear_issue.approved"]
@@ -95,10 +90,11 @@ def test_audit_trail_tool_matches_the_endpoint_and_records_protocol_versions(
 @pytest.mark.named_runs
 def test_audit_trail_hides_events_another_caller_caused(client: TestClient, tmp_path: Path) -> None:
     """Writes an event for a different caller into a run this caller also used, then reads the run
-    through `read_audit_trail` and `GET /trace/{run_id}`.
+    through `GET /trace/{run_id}`.
 
-    Both return only this caller's event. Run ids are caller-supplied and guessable, and the
-    events carry the operator's justification, so naming someone else's run must reveal nothing.
+    It returns only this caller's event. Run ids travel in hosts' requests and transcripts, and
+    the events carry the operator's justification, so naming someone else's run must reveal
+    nothing.
     """
     call_tool(client, "read_policy", {"run_id": "run-safety"})
     add_event(
@@ -109,11 +105,9 @@ def test_audit_trail_hides_events_another_caller_caused(client: TestClient, tmp_
         uri="support://policies/ticket_routing.md",
     )
 
-    from_tool = call_tool(client, "read_audit_trail", {"run_id": "run-safety"})
-    from_endpoint = client.get("/trace/run-safety").json()
+    trail = client.get("/trace/run-safety").json()
 
-    assert from_tool == from_endpoint
-    assert [event["caller_id"] for event in from_tool["events"]] == [AGENT_ID]
+    assert [event["caller_id"] for event in trail["events"]] == [AGENT_ID]
 
 
 def test_resource_without_run_headers_is_audited(client: TestClient, tmp_path: Path) -> None:
@@ -159,11 +153,10 @@ def test_legacy_correlation_headers_are_ignored(client: TestClient, tmp_path: Pa
 def test_audit_trail_is_read_in_pages_that_continue_where_the_last_one_ended(
     client: TestClient, tmp_path: Path
 ) -> None:
-    """Records five events for the caller, then reads the trail two at a time over the tool,
-    and the first page over the endpoint as well.
+    """Records five events for the caller, then reads the trail two at a time.
 
     Each page holds at most `limit` events and names where the next one starts; the last names
-    none, and the endpoint returns the same page as the tool. A limit past the maximum is refused.
+    none. A limit past the maximum is refused.
     """
     store = gateway_store(gateway_settings(tmp_path))
     for index in range(5):
@@ -172,56 +165,45 @@ def test_audit_trail_is_read_in_pages_that_continue_where_the_last_one_ended(
 
     pages, after = [], None
     while True:
-        arguments: dict[str, Any] = {"run_id": "run-pages", "limit": 2}
+        params: dict[str, Any] = {"limit": 2}
         if after is not None:
-            arguments["after"] = after
-        page = call_tool(client, "read_audit_trail", arguments)
+            params["after"] = after
+        page = client.get("/trace/run-pages", params=params).json()
         pages.append([event["event_type"] for event in page["events"]])
         after = page["next_after"]
         if after is None:
             break
 
     assert pages == [["event.0", "event.1"], ["event.2", "event.3"], ["event.4"]]
-    first_page = call_tool(client, "read_audit_trail", {"run_id": "run-pages", "limit": 2})
-    assert client.get("/trace/run-pages", params={"limit": 2}).json() == first_page
     assert client.get("/trace/run-pages", params={"limit": 201}).status_code == 422
-    call_tool(client, "read_audit_trail", {"run_id": "run-pages", "limit": 201}, error="Invalid")
 
 
 BIGINT_MAX = 2**63 - 1
 
 
 @pytest.mark.parametrize("after", [-1, BIGINT_MAX + 1])
-def test_an_audit_cursor_outside_the_stored_range_is_refused_alike(
+def test_an_audit_cursor_outside_the_stored_range_is_refused(
     client: TestClient, after: int
 ) -> None:
-    """Sends a cursor below zero and one past PostgreSQL's largest `bigint`, over REST and over MCP.
+    """Sends a cursor below zero and one past PostgreSQL's largest `bigint`.
 
-    Checks both interfaces refuse it as invalid input: a 422 and the redacted invalid-arguments
-    tool error, never a server failure.
+    Checks it is refused as invalid input, a 422, never a server failure.
     """
     response = client.get("/trace/run-cursor", params={"after": after})
     assert response.status_code == 422
 
-    call_tool(client, "read_audit_trail", {"run_id": "run-cursor", "after": after}, error="Invalid")
-
 
 @pytest.mark.named_runs
 def test_the_largest_stored_cursor_is_accepted_and_ends_the_trail(client: TestClient) -> None:
-    """Reads after PostgreSQL's largest `bigint`, over REST and over MCP.
+    """Reads after PostgreSQL's largest `bigint`.
 
-    Checks both answer an empty last page: nothing comes after it, and nothing is refused.
+    Checks it answers an empty last page: nothing comes after it, and nothing is refused.
     """
     call_tool(client, "read_policy", {"run_id": "run-cursor"})
 
     response = client.get("/trace/run-cursor", params={"after": BIGINT_MAX})
     assert response.status_code == 200
     assert response.json()["events"] == [] and response.json()["next_after"] is None
-
-    page = call_tool(
-        client, "read_audit_trail", {"run_id": "run-cursor", "after": BIGINT_MAX}
-    )
-    assert page["events"] == [] and page["next_after"] is None
 
 
 @pytest.mark.named_runs
