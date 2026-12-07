@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!LICENSE
+!components/
+!components/enterprise-mcp-proxy/
+!components/enterprise-mcp-proxy/pyproject.toml
+!components/enterprise-mcp-proxy/src/
+!components/enterprise-mcp-proxy/src/**
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.pem
+**/*.key

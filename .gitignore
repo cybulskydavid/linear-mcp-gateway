@@ -149,8 +149,12 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
+!.env.*.example
 .envrc
 .venv
+.venv*
 env/
 venv/
 ENV/
@@ -202,6 +206,9 @@ cython_debug/
 # .vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
+
+# Gateway state at its default location
+/data/
 
 # Ruff stuff:
 .ruff_cache/

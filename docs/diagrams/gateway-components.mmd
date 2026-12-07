@@ -1,0 +1,35 @@
+flowchart LR
+    Host["Agent in an MCP host"]
+    Operator["Operator in a browser"]
+    IdP["Identity provider"]
+    Linear["Linear GraphQL API"]
+    Chat["On-call webhook (optional)"]
+
+    subgraph Gateway["Linear MCP Gateway · any number of replicas"]
+        MCP["MCP tools and policy resource"]
+        UI["Operator pages"]
+        Service["Proposals, approvals and audit"]
+        Execute["Execution and reconciliation"]
+        Adapter["Linear adapter"]
+        Resume["Approval retry worker"]
+        Notify["Notification worker"]
+    end
+
+    DB[("PostgreSQL · shared state")]
+
+    Host -->|OAuth access token| MCP
+    Operator -->|OIDC session| UI
+    MCP -.->|OAuth key lookup| IdP
+    UI -.->|OIDC sign-in| IdP
+    MCP --> Service
+    UI --> Service
+    UI -->|Reconcile| Execute
+    Service -->|Search| Adapter
+    Service -->|Execute approved proposal| Execute
+    Service --> DB
+    Resume --> Execute
+    Execute -->|Claim and record outcome| DB
+    Execute -->|Create or look up issue| Adapter
+    Adapter --> Linear
+    DB -->|Operations needing attention| Notify
+    Notify --> Chat

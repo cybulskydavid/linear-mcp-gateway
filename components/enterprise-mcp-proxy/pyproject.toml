@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "enterprise-mcp-proxy"
+version = "1.0.0"
+description = "Governed MCP gateway between MCP hosts and Linear"
+requires-python = ">=3.11"
+dependencies = [
+  "alembic>=1.14,<2",
+  "fastapi>=0.115,<1",
+  "httpx2",
+  "itsdangerous>=2.2,<3",
+  "mcp>=2.1",
+  "opentelemetry-api>=1.44,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.44,<2",
+  "opentelemetry-sdk>=1.44,<2",
+  "psycopg[binary]>=3.2,<4",
+  "pydantic>=2.8,<3",
+  "pydantic-settings>=2,<3",
+  "pyjwt[crypto]>=2.8,<3",
+  "python-multipart>=0.0.9",
+  "sqlalchemy>=2.0,<3",
+  "uvicorn>=0.30",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+proxy = ["migrations/*.mako"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+src = ["src", "tests"]

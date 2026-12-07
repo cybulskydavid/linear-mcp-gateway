@@ -1,0 +1,331 @@
+"""What operators see of the gateway's operations, and what they decide about them.
+
+A decision is only recorded here. Carrying an approved operation out in Linear is
+`proxy.governance.execution`, and settling an outcome nobody saw is `proxy.governance.settlement`.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from typing import Literal
+
+from opentelemetry import trace
+from pydantic import ValidationError
+
+from proxy.errors import (
+    LinearBusy,
+    LinearCredentialRefused,
+    NotServed,
+    OperationConflict,
+    OwnProposal,
+    ProposalNotFound,
+    ProxyError,
+)
+from proxy.governance import audit, measures
+from proxy.governance.audit import record_event
+from proxy.governance.execution import OperationExecution
+from proxy.governance.operation import (
+    created_issue,
+    describe_target,
+    is_served,
+    served_target,
+    stored_request,
+)
+from proxy.governance.paging import parse_queue_cursor, queue_cursor
+from proxy.identity.persons import same_person
+from proxy.models import (
+    ApprovalDecision,
+    ApprovalOutcome,
+    DecisionSummary,
+    PendingProposal,
+    PendingProposalsResponse,
+)
+from proxy.settings import ProxySettings
+from proxy.storage import OperationState, ProxyStore, StoredOperation, Unfinished
+
+_logger = logging.getLogger(__name__)
+_tracer = trace.get_tracer("enterprise-mcp-proxy")
+
+_OUTCOME_MESSAGES = {
+    "completed": "Created in Linear.",
+    "unknown": (
+        "Linear's answer was lost or refused, so the operation is blocked. Reconcile it on its "
+        "operator page."
+    ),
+    "executing": (
+        "Another execution holds the operation. Read the proposal again; if it stays executing "
+        "for more than five minutes, reconcile it."
+    ),
+    "approved": (
+        "Approved, but not carried out: Linear could not be called or refused the gateway's "
+        "credential, or the proposal no longer matches this gateway's Linear target. The gateway "
+        "keeps trying until the proposal expires."
+    ),
+    "pending_approval": "Waiting for an operator decision.",
+    "rejected": "Rejected by an operator; it will never execute.",
+    "closed": (
+        "Closed by an operator without a confirmed issue; the gateway will not try it again. "
+        "Whether Linear created one was never established. A new proposal for the same case needs "
+        "a new decision, and Linear holds at most one issue for the case."
+    ),
+    "expired": "Expired before anyone decided it. It can no longer be approved; the agent has to "
+    "propose it again.",
+}
+_EXPIRED_APPROVAL = (
+    "Approved, but it expired before it was carried out. Nothing was created and nothing will be; "
+    "the agent has to propose it again, and an operator has to decide it again."
+)
+
+_SET_ASIDE = (
+    "Set aside, so it can be neither decided nor carried out: the same request was proposed again "
+    "after this one expired, or the gateway's state was restored from a backup, which authorizes "
+    "nothing. The agent has to propose it again."
+)
+
+_CREDENTIAL_REFUSED = (
+    "Approved, but not carried out: Linear refused the gateway's credential and created nothing. "
+    "Fix the credential and deploy the gateway again; it carries the approval out when it starts, "
+    "if the proposal has not expired by then."
+)
+
+_LINEAR_BUSY = (
+    "Approved, but not carried out yet: Linear's rate limit is reached, and nothing was created. "
+    "The gateway tries again when Linear allows it, until the proposal expires."
+)
+_NOT_CARRIED_OUT = {LinearCredentialRefused: _CREDENTIAL_REFUSED, LinearBusy: _LINEAR_BUSY}
+
+
+def _as_utc(moment: datetime) -> datetime:
+    """The moment in UTC; one that names no zone is already meant as UTC."""
+    return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+class OperatorDecisions:
+    """The operator's queue, report and decisions."""
+
+    def __init__(
+        self,
+        *,
+        settings: ProxySettings,
+        store: ProxyStore,
+        execution: OperationExecution,
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.execution = execution
+
+    def decision_summary(self, *, since: datetime) -> DecisionSummary:
+        """The pilot's measures for proposals made from `since` until now."""
+        since = _as_utc(since)
+        # One moment for both: a proposal decided between the two reads would be neither open nor
+        # decided, and be reported as expired undecided.
+        with self.store.snapshot():
+            events = self.store.list_events_of_types(
+                measures.EVENT_TYPES, since=since, with_earlier=measures.PROPOSED
+            )
+            open_approval_ids = self.store.open_approval_ids()
+        return measures.summarize(
+            events, open_approval_ids=open_approval_ids, since=since, until=datetime.now(UTC)
+        )
+
+    def pending_proposals(
+        self, *, limit: int, after: str | None = None
+    ) -> PendingProposalsResponse:
+        """One page of the operator's queue: proposals still open to a decision, oldest first."""
+        position = parse_queue_cursor(after) if after is not None else None
+        # One more than the page tells whether another page follows.
+        waiting = self.store.list_pending_proposals(limit=limit + 1, after=position)
+        proposals = []
+        for operation in waiting[:limit]:
+            try:
+                proposals.append(
+                    PendingProposal.model_validate(
+                        {
+                            **(operation.request or {}),
+                            "approval_request_id": operation.approval_request_id,
+                            "caller_id": operation.caller_id,
+                            "created_at": operation.created_at,
+                            "expires_at": operation.expires_at,
+                        }
+                    )
+                )
+            except ValidationError:
+                # One that cannot be read cannot be decided either, and must not hide the others.
+                _logger.error(
+                    "A waiting proposal cannot be read approval_request_id=%s",
+                    operation.approval_request_id,
+                )
+        # From what was read and not from what is shown, so a page of unreadable ones leads on.
+        last = waiting[limit - 1] if len(waiting) > limit else None
+        return PendingProposalsResponse(
+            proposals=proposals,
+            next_after=(
+                queue_cursor(last.created_at, str(last.approval_request_id)) if last else None
+            ),
+        )
+
+    def unfinished_operations(
+        self, which: Unfinished, *, limit: int, after: str | None = None
+    ) -> tuple[list[StoredOperation], str | None]:
+        """One page of what was approved and has no result, and where the next one continues."""
+        position = parse_queue_cursor(after) if after is not None else None
+        found = self.store.list_unfinished(which, limit=limit + 1, after=position)
+        page = found[:limit]
+        if len(found) <= limit:
+            return page, None
+        last = page[-1]
+        since = last.approved_at if which == "approved" else last.used_at
+        return page, queue_cursor(since or last.created_at, str(last.approval_request_id))
+
+    def inspect_approval(self, approval_request_id: str) -> StoredOperation:
+        proposal = self.store.get_proposal(approval_request_id)
+        if proposal is None:
+            raise ProposalNotFound("Unknown proposal")
+        return proposal
+
+    def approve(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> None:
+        """Record the approval. `carry_out` is the other half, which can wait on Linear."""
+        objection = self.objection_to_approval(
+            self.inspect_approval(approval_request_id), approver_id
+        )
+        if objection is not None:
+            raise objection
+        self._decide(
+            "approved",
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def objection_to_approval(
+        self, proposal: StoredOperation, approver_id: str
+    ) -> ProxyError | None:
+        """Why this operator's approval of the proposal would be wrong, or would never be carried
+        out; None if nothing speaks against it. A rejection is always possible.
+
+        A person cannot approve what an agent proposed under their own account.
+        """
+        if self.is_own_proposal(proposal, approver_id):
+            return OwnProposal()
+        if not is_served(stored_request(proposal), self.settings):
+            return NotServed(describe_target(served_target(self.settings)))
+        return None
+
+    def carry_out(self, approval_request_id: str) -> ApprovalOutcome:
+        """Carry a recorded approval out at once, and report where that left it.
+
+        Execution does not wait for the agent to come back: the operator learns the issue, or why
+        there is none, from the answer to their own decision.
+        """
+        blocked = self.execution.run_stored(approval_request_id)
+        outcome = self.approval_status(approval_request_id)
+        message = _NOT_CARRIED_OUT.get(type(blocked))
+        if outcome.status == "approved" and message is not None:
+            return outcome.model_copy(update={"message": message})
+        return outcome
+
+    def is_own_proposal(self, proposal: StoredOperation, approver_id: str) -> bool:
+        """Whether the approver is the person whose account the proposing agent used.
+
+        A second line only. Names tell this only in a shared realm that gives a person one subject
+        in every client, which a realm with pairwise subjects does not. What holds regardless is
+        that an operator's account cannot act as an agent at all (`AccessTokenVerifier`).
+        """
+        return same_person(proposal.caller_id, approver_id)
+
+    def reject(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> None:
+        """Refuse the proposal for good, or withdraw an approval nothing has acted on yet. Its
+        request can never execute, and a source case it answers stays answered by the refusal."""
+        self._decide(
+            "rejected",
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def _decide(
+        self,
+        outcome: Literal["approved", "rejected"],
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None,
+    ) -> None:
+        """Store the decision on the proposal and the event recording it, in one transaction.
+
+        `approver_id` is the durable identity the decision is filed under; `approver_name`, when
+        the sign-in provides one, is only there for people reading the trail.
+        """
+        statement = {
+            "approval_request_id": approval_request_id,
+            "request_hash": decision.request_hash,
+            "approver_id": approver_id,
+            "justification": decision.justification,
+        }
+        details = {"approver_name": approver_name} if approver_name else {}
+        # The operator endpoint is plain REST with no ambient span, so this must open its own;
+        # attributes set on get_current_span() there would be silently discarded.
+        span_name = "governance.approve" if outcome == "approved" else "governance.reject"
+        with _tracer.start_as_current_span(span_name) as span:
+            span.set_attribute("approval.request_id", approval_request_id)
+            span.set_attribute("approval.approver_id", approver_id)
+            proposal = self.inspect_approval(approval_request_id)
+            run_id = stored_request(proposal)["run_id"]
+            with self.store.transaction() as transaction:
+                if outcome == "approved":
+                    recorded = transaction.approve_proposal(**statement)
+                else:
+                    refused_from = transaction.reject_proposal(**statement)
+                    recorded = refused_from is not None
+                    if refused_from is OperationState.approved:
+                        details["withdrew_approval"] = "true"
+                if not recorded:
+                    raise OperationConflict(
+                        "Proposal expired, changed, already decided, or executing"
+                    )
+                record_event(
+                    transaction,
+                    audit.APPROVED if outcome == "approved" else audit.REJECTED,
+                    run_id=run_id,
+                    caller_id=proposal.caller_id,
+                    details={
+                        "approval_request_id": approval_request_id,
+                        "approver_id": approver_id,
+                        "justification": decision.justification,
+                        **details,
+                    },
+                )
+            span.set_attribute("mcp.run_id", run_id)
+
+    def approval_status(self, approval_request_id: str) -> ApprovalOutcome:
+        """Where the proposal stands, as an approval would report it, without acting on it."""
+        proposal = self.inspect_approval(approval_request_id)
+        message = _OUTCOME_MESSAGES[proposal.status]
+        if proposal.replaced_at is not None:
+            message = _SET_ASIDE
+        elif proposal.status == "expired" and proposal.state is OperationState.approved:
+            message = _EXPIRED_APPROVAL
+        return ApprovalOutcome(
+            status=proposal.status,
+            approval_request_id=approval_request_id,
+            issue=created_issue(proposal),
+            message=message,
+        )

@@ -1,0 +1,136 @@
+"""What agents may ask of the gateway, and the parts that answer it.
+
+An agent's creation becomes a proposal in `proposals`. What operators decide about it is
+`decisions`. Carrying an approved one out in Linear is `execution`; settling an outcome nobody saw
+is `settlement`. All four are in this package.
+"""
+
+from __future__ import annotations
+
+from proxy.adapters.base import LinearAdapter
+from proxy.governance.audit import record_event, trace_id
+from proxy.governance.decisions import OperatorDecisions
+from proxy.governance.execution import OperationExecution
+from proxy.governance.policy import load_policy
+from proxy.governance.proposals import ProposalIntake
+from proxy.governance.runs import Runs
+from proxy.governance.settlement import OperationSettlement
+from proxy.identity.persons import CallerIdentity
+from proxy.models import (
+    AUDIT_TRAIL_PAGE_DEFAULT,
+    POLICY_URI,
+    LinearIssue,
+    PolicyResourceResponse,
+    SearchLinearIssuesRequest,
+    SearchLinearIssuesResponse,
+    TraceEvent,
+    TraceResponse,
+)
+from proxy.settings import ProxySettings
+from proxy.storage import ProxyStore
+
+
+class ProxyService:
+    """Answers the agents' read-only operations, and puts the gateway's parts together.
+
+    `proposals`, `decisions`, `execution` and `settlement` share its state and its adapter.
+    """
+
+    def __init__(
+        self, *, settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
+    ) -> None:
+        self.settings = settings
+        self.store = store
+        self.adapter = adapter
+        self.execution = OperationExecution(settings=settings, store=store, adapter=adapter)
+        self.settlement = OperationSettlement(settings=settings, store=store, adapter=adapter)
+        self.decisions = OperatorDecisions(
+            settings=settings, store=store, execution=self.execution
+        )
+        self.runs = Runs(store)
+        self.proposals = ProposalIntake(
+            settings=settings, store=store, execution=self.execution, runs=self.runs
+        )
+        self.policy = load_policy(settings.policy_file)
+
+    def read_policy(
+        self, *, caller: CallerIdentity, run_id: str | None = None
+    ) -> PolicyResourceResponse:
+        """The policy in force, its read filed under the run. Without a run id, a run starts here:
+        every escalation begins by reading the policy."""
+        if run_id is not None:
+            self.runs.require(run_id, caller)
+        with self.store.transaction() as transaction:
+            if run_id is None:
+                run_id = self.runs.start(caller, into=transaction)
+            record_event(
+                transaction,
+                "policy.read",
+                run_id=run_id,
+                caller_id=caller.user_id,
+                details={"uri": POLICY_URI, "version": self.policy.version},
+                protocol_version=caller.protocol_version,
+            )
+        return PolicyResourceResponse(
+            run_id=run_id, uri=POLICY_URI, content=self.policy.content, version=self.policy.version
+        )
+
+    def search_linear_issues(
+        self,
+        *,
+        request: SearchLinearIssuesRequest,
+        caller: CallerIdentity,
+    ) -> SearchLinearIssuesResponse:
+        self.runs.require(request.run_id, caller)
+        adapter_issues = self.adapter.search_issues(query=request.query, limit=request.limit)
+        issues = [
+            LinearIssue.model_validate(issue, from_attributes=True) for issue in adapter_issues
+        ]
+
+        with self.store.transaction() as transaction:
+            record_event(
+                transaction,
+                "tool.search_linear_issues",
+                run_id=request.run_id,
+                caller_id=caller.user_id,
+                details={"query": request.query, "count": str(len(issues))},
+                protocol_version=caller.protocol_version,
+            )
+
+        return SearchLinearIssuesResponse(trace_id=trace_id(request.run_id), issues=issues)
+
+    def get_trace(
+        self,
+        *,
+        run_id: str,
+        caller: CallerIdentity,
+        after: int | None = None,
+        limit: int = AUDIT_TRAIL_PAGE_DEFAULT,
+    ) -> TraceResponse:
+        """Return one page of the events of this run that this caller caused.
+
+        The gateway hands run ids out, but an id travels in a host's requests and transcripts, and
+        runs started before revision `0002` keep the ids their callers chose. The events carry the
+        operator's justification, so the scope is the caller rather than the run: reading someone
+        else's audit trail must not be a matter of knowing their run's id. A page holds at most
+        `limit` events, and `next_after` says where the next one starts while the trail continues.
+        """
+        # One row more than the page tells whether another page follows, without counting.
+        rows = self.store.list_events_for_run(
+            run_id, caller.user_id, after=after or 0, limit=limit + 1
+        )
+        page = rows[:limit]
+        events = [
+            TraceEvent(
+                event_id=event["id"],
+                created_at=event["created_at"],
+                run_id=event["run_id"],
+                trace_id=event["trace_id"],
+                caller_id=event["caller_id"],
+                event_type=event["event_type"],
+                details=event["details"],
+            )
+            for event in page
+        ]
+        next_after = page[-1]["id"] if len(rows) > limit else None
+        return TraceResponse(run_id=run_id, events=events, next_after=next_after)

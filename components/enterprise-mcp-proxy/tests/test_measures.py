@@ -1,0 +1,299 @@
+"""Which proposals a reporting window counts, and how long their decisions took."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from proxy.governance import measures
+from proxy.identity.persons import CallerIdentity
+from proxy.models import ApprovalDecision, CreateLinearIssueRequest, DecisionSummary
+from support.gateway_helpers import (
+    OPERATOR_ID,
+    add_event,
+    call_tool,
+    change_state,
+    decide,
+    for_source,
+    gateway_service,
+    gateway_settings,
+    gateway_store,
+    operator_approve,
+    proposal_payload,
+    propose,
+    service_of,
+    sign_in,
+)
+
+MIDNIGHT = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+class Trail:
+    """An audit trail with chosen times, written as the gateway has always written it."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self._settings = gateway_settings(tmp_path)
+        self._store = gateway_store(self._settings)
+
+    def add(self, kind: str, approval_id: str, at: datetime) -> None:
+        add_event(self._store, "run-report", kind, approval_request_id=approval_id)
+        change_state(
+            self._settings,
+            "UPDATE run_events SET created_at = :at WHERE id = (SELECT MAX(id) FROM run_events)",
+            at=at,
+        )
+
+    def summary(self, since: datetime) -> DecisionSummary:
+        return gateway_service(self._settings, self._store).decisions.decision_summary(since=since)
+
+
+def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_path: Path) -> None:
+    """Proposes at 23:58, retries at 00:01 and approves at 00:02.
+
+    Checks the report from midnight counts no new proposal and no decision time, and the report
+    over the whole case counts one proposal decided after 240 seconds.
+    """
+    trail = Trail(tmp_path)
+    trail.add(measures.PROPOSED, "case", MIDNIGHT - timedelta(minutes=2))
+    trail.add(measures.PROPOSED, "case", MIDNIGHT + timedelta(minutes=1))
+    trail.add(measures.APPROVED, "case", MIDNIGHT + timedelta(minutes=2))
+    trail.add(measures.EXECUTED, "case", MIDNIGHT + timedelta(minutes=2))
+
+    new_day = trail.summary(MIDNIGHT)
+    assert (new_day.proposals, new_day.approved, new_day.issues_created) == (0, 0, 0)
+    assert new_day.decision_seconds_median is None
+
+    whole = trail.summary(MIDNIGHT - timedelta(minutes=5))
+    assert (whole.proposals, whole.approved, whole.issues_created) == (1, 1, 1)
+    assert whole.decision_seconds_median == 240
+
+
+@pytest.mark.named_runs
+def test_a_decision_during_the_report_does_not_make_a_proposal_expired(tmp_path: Path) -> None:
+    """Has an operator approve the only proposal, through another connection, between the report's
+    two reads.
+
+    Checks the report shows one moment: the proposal is still open in it, and counted as approved
+    in the next. It never appears as expired undecided.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    request = CreateLinearIssueRequest(**proposal_payload())
+    caller = CallerIdentity(user_id="agent")
+    proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+    approval_id = proposed.approval_request_id
+    elsewhere = gateway_service(gateway_settings(tmp_path))
+    read = service.store.list_events_of_types
+
+    def approved_right_after(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        events = read(*args, **kwargs)
+        proposal = elsewhere.decisions.inspect_approval(approval_id)
+        if proposal.status == "pending_approval":
+            elsewhere.decisions.approve(
+                approval_request_id=approval_id,
+                decision=ApprovalDecision(
+                    request_hash=proposal.request_hash, justification="Reviewed it"
+                ),
+                approver_id=OPERATOR_ID,
+            )
+        return events
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    with patch.object(service.store, "list_events_of_types", approved_right_after):
+        during = service.decisions.decision_summary(since=since)
+    assert (during.proposals, during.open, during.expired_undecided) == (1, 1, 0)
+    after = service.decisions.decision_summary(since=since)
+    assert (after.approved, after.open, after.expired_undecided) == (1, 0, 0)
+
+
+def test_a_proposal_made_again_after_expiry_is_a_new_one(tmp_path: Path) -> None:
+    """Lets a proposal made before midnight expire, and makes the same request again after it,
+    which gives it a new approval id. Retries the new one once.
+
+    Checks the new day counts the new proposal once, timed from when it was made.
+    """
+    trail = Trail(tmp_path)
+    trail.add(measures.PROPOSED, "expired", MIDNIGHT - timedelta(minutes=20))
+    trail.add(measures.PROPOSED, "renewed", MIDNIGHT + timedelta(minutes=1))
+    trail.add(measures.PROPOSED, "renewed", MIDNIGHT + timedelta(minutes=3))
+    trail.add(measures.REJECTED, "renewed", MIDNIGHT + timedelta(minutes=4))
+
+    new_day = trail.summary(MIDNIGHT)
+    assert (new_day.proposals, new_day.rejected) == (1, 1)
+    assert new_day.decision_seconds_median == 180
+    assert trail.summary(MIDNIGHT - timedelta(hours=1)).proposals == 2
+
+
+def test_the_window_starts_exactly_where_it_says(tmp_path: Path) -> None:
+    """Proposes half a second before the window and exactly at its start, and retries both.
+
+    Checks only the second belongs to the window: the stored text is read a second early, and the
+    parsed times decide.
+    """
+    trail = Trail(tmp_path)
+    trail.add(measures.PROPOSED, "before", MIDNIGHT - timedelta(milliseconds=500))
+    trail.add(measures.PROPOSED, "at", MIDNIGHT)
+    for approval_id in ("before", "at"):
+        trail.add(measures.PROPOSED, approval_id, MIDNIGHT + timedelta(minutes=1))
+
+    assert trail.summary(MIDNIGHT).proposals == 1
+
+
+def test_the_summary_counts_each_proposal_with_its_own_decision() -> None:
+    """Summarizes a hand-written trail with known times.
+
+    Three proposals are decided after 60 s, 600 s and 120 s; one is still open; one expired
+    undecided; one was proposed before the window and decided inside it. One of the decided was
+    proposed twice, and a duplicate was prevented on each side of the window start. Checks the
+    counts, the rejection rate, a median of 120 s and a p90 of 600 s by nearest rank, and that the
+    proposal from before the window counts for nothing, not even its decision.
+    """
+    start = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+    def event(kind: str, approval_id: str, seconds: float) -> dict[str, Any]:
+        return {
+            "event_type": kind,
+            "details": {"approval_request_id": approval_id},
+            "created_at": start + timedelta(seconds=seconds),
+        }
+
+    trail = [
+        event(measures.PROPOSED, "before", -60),
+        event(measures.EXISTING_CASE, "before", -30),
+        event(measures.PROPOSED, "fast", 0),
+        event(measures.PROPOSED, "slow", 0),
+        event(measures.PROPOSED, "middle", 0),
+        event(measures.PROPOSED, "fast", 30),
+        event(measures.PROPOSED, "waiting", 10),
+        event(measures.PROPOSED, "lapsed", 10),
+        event(measures.APPROVED, "before", 20),
+        event(measures.APPROVED, "fast", 60),
+        event(measures.EXECUTED, "fast", 61),
+        event(measures.APPROVED, "middle", 120),
+        event(measures.RECONCILED, "middle", 400),
+        event(measures.EXISTING_CASE, "waiting", 500),
+        event(measures.REJECTED, "slow", 600),
+    ]
+
+    summary = measures.summarize(
+        trail,
+        open_approval_ids={"waiting"},
+        since=start,
+        until=start + timedelta(hours=1),
+    )
+
+    assert (summary.proposals, summary.approved, summary.rejected) == (5, 2, 1)
+    assert (summary.open, summary.expired_undecided) == (1, 1)
+    assert summary.rejection_rate == pytest.approx(1 / 3)
+    assert (summary.decision_seconds_median, summary.decision_seconds_p90) == (120, 600)
+    assert (summary.duplicates_prevented, summary.issues_created) == (1, 2)
+
+
+@pytest.mark.named_runs
+def test_the_decision_summary_reports_what_operators_did(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Drives one proposal to an issue, rejects one, leaves one open for a source case that a
+    later run raises again, and lets one expire undecided.
+
+    Checks the summary reports each of them once, a rejection rate of one half, the
+    prevented duplicate and the one issue, that a window starting later counts nothing, and that
+    the operator's summary page shows the same.
+    """
+    approved = propose(client, run_id="run-approved")
+    operator_approve(client, approved)
+    call_tool(
+        client,
+        "create_linear_issue",
+        {
+            **proposal_payload(run_id="run-approved"),
+            "approval": {"approval_request_id": approved},
+        },
+    )
+    rejected = propose(client, run_id="run-rejected")
+    assert decide(client, rejected, reject=True).status_code == 200
+    call_tool(client, "create_linear_issue", for_source("run-open", "Checkout failing"))
+    duplicate = call_tool(client, "create_linear_issue", for_source("run-dup", "Payments down"))
+    assert duplicate["status"] == "existing_case"
+    lapsed = propose(client, run_id="run-lapsed")
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET expires_at = '2000-01-01T00:00:00+00:00' "
+        "WHERE approval_request_id = :lapsed",
+        lapsed=lapsed,
+    )
+
+    decisions = service_of(client).decisions
+    summary = decisions.decision_summary(since=datetime.now(UTC) - timedelta(days=30))
+    assert (summary.proposals, summary.approved, summary.rejected, summary.open) == (4, 1, 1, 1)
+    assert summary.expired_undecided == 1
+    assert summary.rejection_rate == 0.5
+    assert summary.decision_seconds_median is not None and summary.decision_seconds_median >= 0
+    assert (summary.duplicates_prevented, summary.issues_created) == (1, 1)
+    assert decisions.decision_summary(since=datetime.now(UTC)).proposals == 0
+
+    page = client.get("/operator/summary").text
+    assert "<tr><th>Proposals</th><td>4</td></tr>" in page
+    assert "<tr><th>Rejected of decided</th><td>50%</td></tr>" in page
+
+
+def test_the_summary_page_is_for_signed_in_operators_and_known_windows(
+    client: TestClient,
+) -> None:
+    """Opens the summary page without a session, with the agent's credential, and with a window
+    the page does not offer.
+
+    Checks the first two lead to the sign-in, and the last to the default window, rather than to a
+    report over a window nobody chose.
+    """
+    assert client.get("/operator/summary", follow_redirects=False).headers["location"] == (
+        "/operator/login?next=/operator/summary"
+    )
+    sign_in(client)
+    for days in ("7", "90"):
+        assert f"{days} days" in client.get("/operator/summary", params={"days": days}).text
+    odd = client.get("/operator/summary", params={"days": "3650"}, follow_redirects=False)
+    assert odd.status_code == 303 and odd.headers["location"] == "/operator/summary"
+
+
+@pytest.mark.named_runs
+def test_a_run_that_asks_again_is_one_prevented_duplicate(client: TestClient) -> None:
+    """Has one run raise a case that already has an operation three times, and another run once.
+
+    Checks the report counts two duplicates that were not made, and not four calls.
+    """
+    call_tool(client, "create_linear_issue", for_source("run-first", "Checkout failing"))
+    for run_id in ("run-again", "run-again", "run-again", "run-other"):
+        raised = call_tool(client, "create_linear_issue", for_source(run_id, "Payments down"))
+        assert raised["status"] == "existing_case"
+    since = datetime.now(UTC) - timedelta(days=1)
+    summary = service_of(client).decisions.decision_summary(since=since)
+    assert summary.duplicates_prevented == 2
+
+
+def test_a_withdrawn_approval_counts_as_a_rejection_timed_from_the_first_answer() -> None:
+    """Summarizes a proposal approved after 30 s and withdrawn after 90 s.
+
+    Checks it counts as rejected, and that its decision time is the 30 s until somebody first
+    answered it.
+    """
+    start = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    trail = [
+        {"event_type": kind, "details": {"approval_request_id": "a"}, "created_at": at}
+        for kind, at in (
+            (measures.PROPOSED, start),
+            (measures.APPROVED, start + timedelta(seconds=30)),
+            (measures.REJECTED, start + timedelta(seconds=90)),
+        )
+    ]
+
+    summary = measures.summarize(
+        trail, open_approval_ids=set(), since=start, until=start + timedelta(hours=1)
+    )
+
+    assert (summary.approved, summary.rejected, summary.rejection_rate) == (0, 1, 1.0)
+    assert summary.decision_seconds_median == 30

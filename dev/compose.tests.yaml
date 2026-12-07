@@ -1,0 +1,19 @@
+# The database the test suite creates its own databases in, at the address it looks for first:
+#
+#   docker compose -f dev/compose.tests.yaml up -d
+#
+# A file of its own, so a fresh checkout starts it without dev/.env: the development stack in
+# compose.yaml needs its secrets set before Compose reads any of it. Throwaway: it keeps nothing on
+# disk and answers on loopback only.
+name: linear-gateway-tests
+
+services:
+  postgres-test:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: proxy
+      POSTGRES_PASSWORD: test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data

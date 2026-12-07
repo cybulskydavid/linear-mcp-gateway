@@ -1,0 +1,42 @@
+[dependency-groups]
+dev = [
+  "enterprise-mcp-proxy",
+  "pre-commit>=4,<5",
+  "pre-commit-hooks>=5,<7",
+  "pytest>=8.2,<9",
+  "pytest-cov>=5,<7",
+  "ruff==0.16.7",
+]
+
+[tool.uv.workspace]
+members = ["components/*"]
+
+[tool.uv.sources]
+enterprise-mcp-proxy = { workspace = true }
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = [".venv-review", "data"]
+
+[tool.ruff.lint]
+# `E` and `W` are the whole of pycodestyle, so the `line-length` above is enforced rather than
+# only declared. `B` catches real bug shapes, `I` keeps imports ordered, and `UP`, `SIM`, `C4`,
+# `RET` and `ARG` keep the style the codebase already follows from drifting.
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RET", "ARG"]
+# FastAPI's `Depends()` and `Header()` belong in argument defaults: that call site is how the
+# framework declares a dependency, and moving it into the body would disable it.
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# Test doubles and callbacks implement a signature they are handed; an argument one of them
+# ignores is part of the contract it satisfies, not dead code.
+"components/*/tests/*" = ["ARG"]
+
+[tool.pytest.ini_options]
+testpaths = [
+  "components/enterprise-mcp-proxy/tests",
+]
+markers = [
+  "named_runs: names its own runs, so the check that the gateway started them is lifted",
+]

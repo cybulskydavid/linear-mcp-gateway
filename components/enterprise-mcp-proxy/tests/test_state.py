@@ -1,0 +1,521 @@
+"""The state database: its schema, a restore from backup, and what replicas share through it."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from alembic import command
+from sqlalchemy import text
+
+from proxy.storage import (
+    NOTIFICATION_SWEEP_LOCK,
+    ProxyStore,
+    StateDatabaseNotReady,
+    database_engine,
+    migrate,
+)
+from proxy.storage.schema import current_revision, head_revision
+from support import postgres
+from support.gateway_helpers import (
+    MockLinearAdapter,
+    add_event,
+    agent_client,
+    approve_without_executing,
+    create_issue,
+    decide,
+    gateway_app,
+    gateway_settings,
+    gateway_store,
+    operator_approve,
+    propose,
+    service_of,
+    wait_for_state,
+)
+
+
+def _revision(url: str) -> str | None:
+    engine = database_engine(url, pool_size=1)
+    try:
+        return current_revision(engine)
+    finally:
+        engine.dispose()
+
+
+def _has_table(url: str, table: str) -> bool:
+    engine = database_engine(url, pool_size=1)
+    try:
+        with engine.connect() as connection:
+            found = connection.execute(text("SELECT to_regclass(:name)"), {"name": table})
+            return found.scalar_one() is not None
+    finally:
+        engine.dispose()
+
+
+def _migrate(url: str) -> None:
+    engine = database_engine(url, pool_size=1)
+    try:
+        migrate(engine)
+    finally:
+        engine.dispose()
+
+
+def test_a_database_without_the_schema_is_refused_until_it_is_migrated() -> None:
+    """Opens a store on a database nobody has migrated, migrates it, then migrates it again.
+
+    Checks the store refuses it and names the command that fixes it, opens once it is at the
+    head revision, and that a second migration changes nothing.
+    """
+    url = postgres.empty_database()
+    with pytest.raises(StateDatabaseNotReady, match="has no schema.*proxy.admin migrate"):
+        ProxyStore(url)
+
+    _migrate(url)
+    ProxyStore(url).close()
+    head = _revision(url)
+    _migrate(url)
+    assert _revision(url) == head
+
+
+@pytest.mark.named_runs
+def test_a_postgres_url_the_settings_accept_is_one_the_gateway_runs_on(tmp_path: Path) -> None:
+    """Configures the database as `postgres://`, the spelling the settings accept beside
+    `postgresql://`, and runs a gateway and the migration on it.
+
+    Checks the store opens it, and that a proposal is stored there, rather than refusing a URL
+    the configuration let through.
+    """
+    url = postgres.empty_database()
+    short = "postgres://" + url.split("://", 1)[1]
+    _migrate(short)
+    assert _revision(url) == head_revision()
+    with agent_client(gateway_settings(tmp_path, database_url=short)) as client:
+        approval_id = propose(client)
+    assert _revision(short) == head_revision()
+    store = ProxyStore(url)
+    try:
+        assert store.get_proposal(approval_id) is not None
+    finally:
+        store.close()
+
+
+def test_a_gateway_does_not_start_on_a_database_that_is_not_ready(tmp_path: Path) -> None:
+    """Builds the gateway over a database with no schema. Checks it refuses to start rather than
+    create the schema itself: replicas starting together must not race to change it."""
+    settings = gateway_settings(tmp_path, database_url=postgres.empty_database())
+    with pytest.raises(StateDatabaseNotReady):
+        gateway_app(settings)
+    assert not _has_table(settings.database_url.get_secret_value(), "operations")
+
+
+def test_a_database_from_a_later_gateway_is_refused_untouched(tmp_path: Path) -> None:
+    """Opens a database whose revision this gateway does not know, as after rolling it back.
+
+    Checks it is refused with both revisions named, and its revision is left as it was.
+    """
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    engine = database_engine(url, pool_size=1)
+    head = head_revision()
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE alembic_version SET version_num = 'from-the-future'"))
+    engine.dispose()
+
+    with pytest.raises(StateDatabaseNotReady, match="from-the-future") as refused:
+        ProxyStore(url)
+    assert f"needs revision {head}" in str(refused.value)
+    assert _revision(url) == "from-the-future"
+
+
+def test_a_migration_that_fails_leaves_the_database_as_it_was() -> None:
+    """Runs every revision and then fails before the migration commits, then migrates again.
+
+    Checks no table and no revision of the failed one was kept, so the next migration runs from the
+    beginning, and that it then succeeds.
+    """
+    url = postgres.empty_database()
+    upgrade = command.upgrade
+
+    def interrupted(config: object, revision: str) -> None:
+        upgrade(config, revision)  # type: ignore[arg-type]
+        raise RuntimeError("interrupted")
+
+    with patch.object(command, "upgrade", interrupted), pytest.raises(RuntimeError):
+        _migrate(url)
+    assert _revision(url) is None and not _has_table(url, "operations")
+
+    _migrate(url)
+    assert _has_table(url, "operations")
+
+
+def test_runs_that_left_a_trail_before_runs_were_recorded_stay_usable() -> None:
+    """Migrates a database to the revision before runs were recorded, files events under two runs
+    of one caller and under one of those ids for another caller, then migrates to the head.
+
+    Checks each caller's runs are recorded as started when their first event was, and only for
+    the caller who filed under them.
+    """
+    url = postgres.empty_database()
+    engine = database_engine(url, pool_size=1)
+    try:
+        migrate(engine, "0001")
+        filed = [
+            ("agent", "run-a", "2026-01-01T10:00:00+00:00"),
+            ("agent", "run-a", "2026-01-01T11:00:00+00:00"),
+            ("agent", "run-b", "2026-01-02T10:00:00+00:00"),
+            ("another-caller", "run-a", "2026-01-03T10:00:00+00:00"),
+        ]
+        with engine.begin() as connection:
+            for caller_id, run_id, created_at in filed:
+                connection.execute(
+                    text(
+                        "INSERT INTO run_events "
+                        "(run_id, trace_id, caller_id, event_type, details, created_at) "
+                        "VALUES (:run, 'trace', :caller, 'policy.read', '{}', :created_at)"
+                    ),
+                    {"run": run_id, "caller": caller_id, "created_at": created_at},
+                )
+        migrate(engine)
+
+        with engine.connect() as connection:
+            started = connection.execute(
+                text("SELECT caller_id, run_id, started_at FROM runs ORDER BY caller_id, run_id")
+            ).all()
+    finally:
+        engine.dispose()
+    assert [(caller, run, when.isoformat()) for caller, run, when in started] == [
+        filed[0],
+        filed[2],
+        filed[3],
+    ]
+
+
+def test_operations_stored_before_issue_ids_were_keep_the_id_they_were_sent_with() -> None:
+    """Migrates a database to the revision before issue ids were stored, stores an operation whose
+    outcome is unknown and a proposal set aside under the same key, then migrates to the head.
+
+    Checks both have the id a gateway of that revision sent Linear, derived from their key, which
+    is what reconciling the operation looks up.
+    """
+    url = postgres.empty_database()
+    engine = database_engine(url, pool_size=1)
+    try:
+        migrate(engine, "0002")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, "
+                    "request_hash, state, created_at) "
+                    "VALUES ('operation-a', 'approval-a', 'agent', 'hash', 'unknown', now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO past_proposals (idempotency_key, approval_request_id, caller_id, "
+                    "request_hash, state, created_at, replaced_at) VALUES ('operation-a', "
+                    "'approval-before', 'agent', 'hash', 'pending_approval', now(), now())"
+                )
+            )
+        migrate(engine)
+
+        with engine.connect() as connection:
+            ids = connection.execute(
+                text(
+                    "SELECT linear_issue_id FROM operations "
+                    "UNION ALL SELECT linear_issue_id FROM past_proposals"
+                )
+            ).scalars()
+            assert list(ids) == ["803bd912-57b4-4d4a-acb6-2843b01a0408"] * 2
+    finally:
+        engine.dispose()
+
+
+def test_two_migrations_started_together_both_finish() -> None:
+    """Migrates one empty database from two deploy jobs at once. Checks both succeed and the
+    database ends at the head revision: the second waits for the first, then has nothing to do."""
+    url = postgres.empty_database()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(_migrate, [url, url]))
+    engine = database_engine(url, pool_size=1)
+    try:
+        assert current_revision(engine) == head_revision()
+    finally:
+        engine.dispose()
+
+
+def _admin(database_url: str | None, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Runs `python -m proxy.admin` as an operator would, with only the database in its
+    environment."""
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("MCP_", "LINEAR_", "OTEL_"))
+    }
+    if database_url is not None:
+        environment["MCP_DATABASE_URL"] = database_url
+    return subprocess.run(
+        [sys.executable, "-m", "proxy.admin", *arguments],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_the_admin_command_migrates_and_checks_with_the_database_url_alone() -> None:
+    """Checks, migrates and checks again an empty database through the command.
+
+    Checks the first check fails and says what to run, and the rest succeed.
+    """
+    url = postgres.empty_database()
+
+    before = _admin(url, "check")
+    assert before.returncode == 1 and "proxy.admin migrate" in before.stderr
+    for action in ("migrate", "check"):
+        done = _admin(url, action)
+        assert done.returncode == 0, done.stderr
+        assert "up to date" in done.stdout
+
+
+def test_a_password_a_url_has_to_encode_migrates_and_is_never_printed() -> None:
+    """Migrates and checks, through the command, a database whose password has characters a URL
+    percent-encodes, `%` among them.
+
+    Checks both succeed and neither prints the password: Alembic is handed the connection, never
+    the URL, so its configuration has no `%` of the password to take for its own syntax.
+    """
+    url = postgres.database_with_password("never-printed@%:/#?")
+    migrated = _admin(url, "migrate")
+    checked = _admin(url, "check")
+
+    assert migrated.returncode == 0 and checked.returncode == 0
+    assert "up to date" in checked.stdout
+    for run in (migrated, checked):
+        assert "never-printed" not in run.stdout + run.stderr
+
+
+def test_the_admin_command_refuses_without_saying_the_password() -> None:
+    """Runs the command with no database, with a database that is not PostgreSQL, and with one it
+    cannot reach. Checks each exits with an error that says why, and none prints the password."""
+    missing = _admin(None, "check")
+    assert missing.returncode == 1 and "set MCP_DATABASE_URL" in missing.stderr
+
+    other = _admin("sqlite:///state.db", "check")
+    assert other.returncode == 1 and "postgresql://" in other.stderr
+
+    unreachable = _admin("postgresql://proxy:never-printed@127.0.0.1:1/proxy", "check")
+    assert unreachable.returncode == 1 and "Not done" in unreachable.stderr
+    assert "never-printed" not in unreachable.stderr + unreachable.stdout
+
+
+@pytest.mark.named_runs
+def test_a_restored_database_authorizes_nothing(tmp_path: Path) -> None:
+    """Takes a backup while one issue is created, one approval waits to be carried out and one
+    proposal waits for a decision. The gateway then carries out both, and the backup is restored
+    and retired as the runbook says.
+
+    Checks nothing is created a second time: the restored approval is not resumed and says why, the
+    restored proposal can no longer be approved, and the issue created before the backup is still
+    replayed to the agent.
+    """
+    settings = gateway_settings(tmp_path)
+    with agent_client(settings) as client:
+        done = propose(client, run_id="run-done")
+        operator_approve(client, done)
+        approved = propose(client, run_id="run-approved")
+        pending = propose(client, run_id="run-pending")
+        approve_without_executing(tmp_path, approved)
+    backup = tmp_path / "backup"
+    restored_url = postgres.copy_database(tmp_path, into=backup)
+    with agent_client(settings) as client:
+        wait_for_state(client, approved, "completed")
+        operator_approve(client, pending)
+
+    retired = _admin(restored_url, "retire-open-proposals")
+    assert retired.returncode == 0, retired.stderr
+    assert "Set aside 2" in retired.stdout
+    with (
+        patch.object(MockLinearAdapter, "create_issue") as create,
+        agent_client(gateway_settings(backup)) as client,
+    ):
+        service = service_of(client)
+        time.sleep(0.3)
+        assert service.store.list_pending_proposals(limit=10) == []
+        assert service.execution.resumable() == []
+        refused = decide(client, pending, justification="Once more")
+        status = service.decisions.approval_status(approved)
+        replayed = create_issue(client, done, run_id="run-done")
+
+    assert refused.status_code == 409
+    assert status.status == "expired" and "restored from a backup" in status.message
+    assert replayed["idempotent_replay"] is True
+    create.assert_not_called()
+
+
+@pytest.mark.named_runs
+def test_retiring_says_so_when_something_could_still_execute(tmp_path: Path) -> None:
+    """Retires a restored database with a trigger that quietly keeps operations from being deleted.
+
+    Checks the command fails rather than report the database safe to run on.
+    """
+    settings = gateway_settings(tmp_path)
+    with agent_client(settings) as client:
+        propose(client)
+    url = settings.database_url.get_secret_value()
+    engine = database_engine(url, pool_size=1)
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql "
+                "AS 'BEGIN RETURN NULL; END'"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE TRIGGER keep BEFORE DELETE ON operations "
+                "FOR EACH ROW EXECUTE FUNCTION keep()"
+            )
+        )
+    engine.dispose()
+
+    refused = _admin(url, "retire-open-proposals")
+    assert refused.returncode == 1 and "could execute are still there" in refused.stderr
+
+
+def test_writes_from_two_replicas_run_one_at_a_time(tmp_path: Path) -> None:
+    """Holds a write transaction open on one store while a second store, as another replica would,
+    starts its own.
+
+    Checks the second waits until the first commits, so a lookup and the write that follows it
+    never interleave with another replica's.
+    """
+    settings = gateway_settings(tmp_path)
+    first, second = gateway_store(settings), gateway_store(settings)
+    inside, release = threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def hold() -> None:
+        with first.transaction():
+            inside.set()
+            release.wait(5)
+            order.append("first")
+
+    def write() -> None:
+        inside.wait(5)
+        with second.transaction():
+            order.append("second")
+
+    threads = [threading.Thread(target=hold), threading.Thread(target=write)]
+    for thread in threads:
+        thread.start()
+    inside.wait(5)
+    time.sleep(0.2)
+    assert order == []
+    release.set()
+    for thread in threads:
+        thread.join(5)
+    first.close()
+    second.close()
+    assert order == ["first", "second"]
+
+
+def test_reads_in_a_snapshot_see_one_moment(tmp_path: Path) -> None:
+    """Reads a run's trail inside a snapshot, has another replica record an event, and reads again.
+
+    Checks the snapshot does not see the new event, and a read after it does.
+    """
+    settings = gateway_settings(tmp_path)
+    reader, writer = gateway_store(settings), gateway_store(settings)
+    add_event(writer, "run-snap", "event.0")
+    with reader.snapshot():
+        before = reader.list_events_for_run("run-snap")
+        add_event(writer, "run-snap", "event.1")
+        during = reader.list_events_for_run("run-snap")
+    after = reader.list_events_for_run("run-snap")
+    reader.close()
+    writer.close()
+    assert len(before) == len(during) == 1
+    assert len(after) == 2
+
+
+def test_one_replica_at_a_time_holds_the_notification_sweep(tmp_path: Path) -> None:
+    """Has two replicas try for the sweep's lock. Checks the second is refused without waiting
+    while the first holds it, and gets it once the first lets go."""
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    held, wanted = one.lock(NOTIFICATION_SWEEP_LOCK), other.lock(NOTIFICATION_SWEEP_LOCK)
+    try:
+        assert held.acquire() is True
+        assert wanted.acquire() is False
+        held.release()
+        assert wanted.acquire() is True
+    finally:
+        held.release()
+        wanted.release()
+        one.close()
+        other.close()
+
+
+def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
+    tmp_path: Path,
+) -> None:
+    """Has one replica hold Linear for a rate limit and another for a shorter one, then counts
+    refusals of the credential, then starts a gateway.
+
+    Checks every replica sees the longer hold; that a refusal during a hold is not counted again;
+    and that a start lifts the credential's hold and count, while a rate limit Linear set stands.
+    """
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    now = datetime.now(UTC)
+    one.hold_linear("rate_limited", until=now + timedelta(seconds=300), now=now)
+    other.hold_linear("rate_limited", until=now + timedelta(seconds=5), now=now)
+    held = other.linear_backoff()
+    assert held.refusal == "rate_limited" and held.retry_at == now + timedelta(seconds=300)
+
+    later = now + timedelta(seconds=301)
+    waits = {"first_wait": 60.0, "longest": 900.0}
+    assert one.hold_linear_for_credential("credential_refused", now=later, **waits) == 1
+    assert other.hold_linear_for_credential("credential_refused", now=later, **waits) == 1
+    held = one.linear_backoff()
+    assert held.refusal == "credential_refused" and held.credential_refusals == 1
+    assert held.retry_at == later + timedelta(seconds=60)
+
+    other.forget_credential_refusals()
+    held = one.linear_backoff()
+    assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
+
+    one.hold_linear("rate_limited", until=later + timedelta(seconds=90), now=later)
+    other.forget_credential_refusals()
+    assert one.linear_backoff().refusal == "rate_limited"
+    one.close()
+    other.close()
+
+
+def test_a_trail_is_read_through_its_index(tmp_path: Path) -> None:
+    """Explains the query that reads one caller's trail for a run, with sequential scans off.
+
+    Checks it uses the run and caller index: without it, reading a trail would scan every event the
+    gateway has recorded.
+    """
+    store = gateway_store(gateway_settings(tmp_path))
+    try:
+        with store.engine.begin() as connection:
+            connection.execute(text("SET LOCAL enable_seqscan = off"))
+            plan = connection.execute(
+                text(
+                    "EXPLAIN SELECT * FROM run_events WHERE run_id = :run AND caller_id = :caller "
+                    "ORDER BY id ASC"
+                ),
+                {"run": "run-1", "caller": "agent"},
+            ).scalars()
+            assert "run_events_by_run_and_caller" in " ".join(plan)
+    finally:
+        store.close()

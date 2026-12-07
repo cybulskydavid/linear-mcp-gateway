@@ -1,0 +1,750 @@
+"""Approvals the gateway could not carry out at once, and tries again by itself.
+
+Linear being out of reach is the mock adapter's `ensure_ready` refusing. The running-gateway tests
+shorten the schedule, so its passes follow each other within milliseconds.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+from proxy.adapters.errors import LinearRateLimited, LinearUnavailable
+from proxy.errors import LinearCredentialRefused
+from proxy.governance import audit
+from proxy.governance.service import ProxyService
+from proxy.identity.persons import CallerIdentity
+from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.settings import ProxySettings
+from proxy.storage import ProxyStore
+from support.gateway_helpers import (
+    ANOTHER_TEAM,
+    OPERATOR_ID,
+    MockLinearAdapter,
+    agent_client,
+    approve_in_store,
+    approve_without_executing,
+    call_tool,
+    change_state,
+    create_issue,
+    decide,
+    gateway_app,
+    gateway_client,
+    gateway_service,
+    gateway_settings,
+    gateway_store,
+    linear_settings,
+    outcome,
+    proposal_payload,
+    propose,
+    stored,
+    wait_for_state,
+)
+from support.simulated_linear import CLIENT_ID, CLIENT_SECRET, SimulatedLinear, refused_credential
+
+TEAM = "00000000-0000-4000-8000-000000000001"
+
+
+class Linear:
+    """Whether Linear can be called, and how often the gateway asked and created."""
+
+    def __init__(self) -> None:
+        self.reachable = False
+        self.checks = 0
+        self.creations = 0
+
+    def ensure_ready(self) -> None:
+        self.checks += 1
+        if not self.reachable:
+            raise LinearUnavailable()
+
+    def wait_for_checks(self, more: int) -> None:
+        """Returns once the gateway has asked `more` times again: its passes are running."""
+        wanted = self.checks + more
+        deadline = time.monotonic() + 10
+        while self.checks < wanted and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert self.checks >= wanted, "the gateway stopped trying"
+
+
+@pytest.fixture
+def linear() -> Iterator[Linear]:
+    state = Linear()
+    create = MockLinearAdapter.create_issue
+
+    def counted(adapter: MockLinearAdapter, **fields: object) -> object:
+        state.creations += 1
+        return create(adapter, **fields)
+
+    with (
+        patch.object(MockLinearAdapter, "ensure_ready", lambda _: state.ensure_ready()),
+        patch.object(MockLinearAdapter, "create_issue", counted),
+    ):
+        yield state
+
+
+@pytest.fixture
+def quick_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Passes every 50 ms, over approvals at least a second old.
+
+    The grace keeps the order production has: an approval is first the operator's own attempt, and
+    only then the passes'. Without it a pass can claim the approval between that attempt and the
+    page reporting it, and the page shows it executing.
+    """
+    monkeypatch.setattr("proxy.server.RESUME_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr("proxy.server.RESUME_GRACE", timedelta(seconds=1))
+
+
+def _proposals(service: ProxyService, *run_ids: str) -> list[str]:
+    caller = CallerIdentity(user_id="agent")
+    return [
+        service.proposals.create_linear_issue(
+            request=CreateLinearIssueRequest(**proposal_payload(run_id=run_id)), caller=caller
+        ).approval_request_id
+        for run_id in run_ids
+    ]
+
+
+def _approved_proposals(service: ProxyService, *run_ids: str) -> list[str]:
+    """Proposals approved in the store and never executed."""
+    approval_ids = _proposals(service, *run_ids)
+    for approval_id in approval_ids:
+        approve_in_store(service.store, approval_id)
+    return approval_ids
+
+
+def _left_approved(settings: ProxySettings, *run_ids: str) -> list[str]:
+    """The same, left behind by a gateway that has stopped."""
+    service = gateway_service(settings)
+    approval_ids = _approved_proposals(service, *run_ids)
+    service.store.close()
+    return approval_ids
+
+
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_an_approval_is_carried_out_once_linear_can_be_called(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Approves a proposal while Linear cannot be called, lets the gateway fail a few more times,
+    then makes Linear reachable.
+
+    Checks the gateway creates the issue by itself, once, with no agent and no restart, and that
+    nothing was created before.
+    """
+    with agent_client(gateway_settings(tmp_path)) as client:
+        approval_id = propose(client)
+        answer = decide(client, approval_id)
+        assert outcome(answer) == "approved" and "keeps trying" in answer.text
+        linear.wait_for_checks(3)
+        assert linear.creations == 0
+
+        linear.reachable = True
+        wait_for_state(client, approval_id, "completed")
+        time.sleep(0.2)
+        events = client.get("/trace/run-safety").json()["events"]
+
+    assert linear.creations == 1
+    executed = [e for e in events if e["event_type"] == "tool.create_linear_issue.executed"]
+    assert [event["details"]["executed_by"] for event in executed] == ["gateway"]
+
+
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_a_withdrawn_approval_is_not_tried_again(tmp_path: Path, linear: Linear) -> None:
+    """Approves two proposals while Linear cannot be called, withdraws the first, then makes
+    Linear reachable.
+
+    Checks the second is carried out, so the gateway did try, and the first never is.
+    """
+    with agent_client(gateway_settings(tmp_path)) as client:
+        withdrawn, kept = (
+            propose(client, run_id=run_id) for run_id in ("run-withdrawn", "run-kept")
+        )
+        for approval_id in (withdrawn, kept):
+            assert outcome(decide(client, approval_id)) == "approved"
+        rejected = decide(client, withdrawn, reject=True, justification="Changed my mind")
+        assert rejected.status_code == 200
+
+        linear.reachable = True
+        wait_for_state(client, kept, "completed")
+        state = stored(client, withdrawn).state.value
+
+    assert state == "rejected"
+    assert linear.creations == 1
+
+
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_an_unknown_outcome_is_never_tried_again(tmp_path: Path, linear: Linear) -> None:
+    """Loses Linear's answer to one creation, then lets the gateway carry out another approval.
+
+    Checks the passes that executed the second left the first alone: its issue may exist.
+    """
+    linear.reachable = True
+    with agent_client(gateway_settings(tmp_path)) as client:
+        lost, waiting = (propose(client, run_id=run_id) for run_id in ("run-lost", "run-waiting"))
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            assert outcome(decide(client, lost)) == "unknown"
+        linear.reachable = False
+        assert outcome(decide(client, waiting)) == "approved"
+        linear.reachable = True
+        wait_for_state(client, waiting, "completed")
+        state = stored(client, lost).state.value
+
+    assert state == "unknown"
+    assert linear.creations == 1
+
+
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_a_failed_pass_stops_neither_the_gateway_nor_the_next_one(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Starts the gateway on an approval a stop cut off, with the first two reads of the waiting
+    approvals failing as a locked database would.
+
+    Checks the gateway keeps running and a later pass carries the approval out.
+    """
+    settings = gateway_settings(tmp_path)
+    linear.reachable = True
+    (approval_id,) = _left_approved(settings, "run-a")
+    read = ProxyStore.list_unexecuted_approvals
+    failures = [OSError("connection to the database lost")] * 2
+
+    def flaky(self: ProxyStore, **bounds: datetime | None) -> list[str]:
+        if failures:
+            raise failures.pop()
+        return read(self, **bounds)
+
+    with (
+        patch.object(ProxyStore, "list_unexecuted_approvals", flaky),
+        TestClient(gateway_app(settings)) as client,
+    ):
+        wait_for_state(client, approval_id, "completed")
+
+    assert failures == []
+
+
+@pytest.mark.named_runs
+def test_a_stop_waits_for_one_resumed_approval_not_for_all(tmp_path: Path, linear: Linear) -> None:
+    """Starts the gateway on four approvals with a Linear that takes half a second each, and stops
+    it during the first.
+
+    Checks the one in flight finishes, and the others are left approved for the next start.
+    """
+    settings = gateway_settings(tmp_path)
+    linear.reachable = True
+    approval_ids = _left_approved(settings, "run-a", "run-b", "run-c", "run-d")
+    create = MockLinearAdapter.create_issue
+    started = threading.Event()
+
+    def slow(adapter: MockLinearAdapter, **fields: object) -> object:
+        started.set()
+        time.sleep(0.5)
+        return create(adapter, **fields)
+
+    with patch.object(MockLinearAdapter, "create_issue", slow), TestClient(gateway_app(settings)):
+        assert started.wait(10)
+
+    store = gateway_store(settings)
+    proposals = [store.get_proposal(approval_id) for approval_id in approval_ids]
+    # Approved within one tick of the clock, any of them may come first.
+    assert sorted(proposal.state.value for proposal in proposals if proposal is not None) == [
+        "approved",
+        "approved",
+        "approved",
+        "completed",
+    ]
+
+
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_a_creation_that_never_left_is_tried_again(tmp_path: Path, linear: Linear) -> None:
+    """Approves a proposal while no connection to Linear opens, which shows only after the
+    operation was claimed, and lets the connection recover later.
+
+    Checks the claim is released each time, the audit trail says nothing was sent, and the issue
+    is created once by the gateway itself.
+    """
+    linear.reachable = True
+    create = MockLinearAdapter.create_issue
+    connected = threading.Event()
+    attempts = []
+
+    def refused(adapter: MockLinearAdapter, **fields: object) -> object:
+        attempts.append(fields["idempotency_key"])
+        if not connected.is_set():
+            raise LinearUnavailable()
+        return create(adapter, **fields)
+
+    with (
+        patch.object(MockLinearAdapter, "create_issue", refused),
+        agent_client(gateway_settings(tmp_path)) as client,
+    ):
+        approval_id = propose(client)
+        assert outcome(decide(client, approval_id)) == "approved"
+        linear.wait_for_checks(3)
+        connected.set()
+        wait_for_state(client, approval_id, "completed")
+        events = [e["event_type"] for e in client.get("/trace/run-safety").json()["events"]]
+
+    assert linear.creations == 1
+    assert events.count("tool.create_linear_issue.not_sent") == len(attempts) - 1 >= 2
+    assert events.count("tool.create_linear_issue.executed") == 1
+    assert "tool.create_linear_issue.unknown" not in events
+
+
+@pytest.mark.named_runs
+def test_a_released_approval_can_still_be_withdrawn_and_is_used_once(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Approves two proposals while no connection to Linear opens, then withdraws one and carries
+    the other out.
+
+    Checks a released claim leaves a plain approval behind: the withdrawn one is refused for good,
+    and the other is executed once, however often it is resumed.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    withdrawn, kept = _approved_proposals(service, "run-withdrawn", "run-kept")
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=LinearUnavailable()):
+        assert service.execution.resume(withdrawn) is False
+        assert service.execution.resume(kept) is False
+    proposal = service.decisions.inspect_approval(withdrawn)
+    assert proposal.state.value == "approved" and proposal.used_at is None
+
+    service.decisions.reject(
+        approval_request_id=withdrawn,
+        decision=ApprovalDecision(
+            request_hash=proposal.request_hash, justification="Changed my mind"
+        ),
+        approver_id=OPERATOR_ID,
+    )
+    for approval_id in (withdrawn, kept, kept):
+        service.execution.resume(approval_id)
+
+    assert service.decisions.inspect_approval(withdrawn).state.value == "rejected"
+    assert service.decisions.inspect_approval(kept).state.value == "completed"
+    assert linear.creations == 1
+
+
+@pytest.mark.named_runs
+def test_a_pass_stops_at_the_first_connection_that_does_not_open(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Starts the gateway on three approvals while no connection to Linear opens.
+
+    Checks only the first was tried: each would have waited out the connection timeout in turn.
+    """
+    settings = gateway_settings(tmp_path)
+    linear.reachable = True
+    _left_approved(settings, "run-a", "run-b", "run-c")
+
+    with (
+        patch.object(MockLinearAdapter, "create_issue", side_effect=LinearUnavailable()) as create,
+        TestClient(gateway_app(settings)),
+    ):
+        deadline = time.monotonic() + 10
+        while create.call_count == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+
+    assert create.call_count == 1
+
+
+@pytest.mark.named_runs
+def test_an_approval_for_another_target_does_not_hold_up_the_rest(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Resumes an approval given for another Linear team than the gateway now serves.
+
+    Checks it is left alone and does not count as Linear being out of reach, so a pass goes on.
+    """
+    linear.reachable = True
+    (elsewhere,) = _left_approved(gateway_settings(tmp_path), "run-a")
+    now = gateway_service(gateway_settings(tmp_path, linear=linear_settings(team_id=ANOTHER_TEAM)))
+
+    assert now.execution.resume(elsewhere) is True
+    assert now.decisions.inspect_approval(elsewhere).state.value == "approved"
+    assert linear.creations == 0
+
+
+def _refusing() -> SimulatedLinear:
+    """Linear at the network, refusing the gateway's credential until the test sets `answer` to
+    None, as somebody fixing it would."""
+    return SimulatedLinear(answer=refused_credential, prefix="OPS")
+
+
+def _limiting(retry_after: str | None, code: str = "RATELIMITED") -> SimulatedLinear:
+    """Linear at the network, with its rate limit reached until the test sets `answer` to None."""
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    errors = [{"message": "Rate limit exceeded", "extensions": {"code": code}}]
+    return SimulatedLinear(
+        answer=lambda request: httpx2.Response(429, headers=headers, json={"errors": errors}),
+        prefix="OPS",
+    )
+
+
+def _linear_service(tmp_path: Path, linear: SimulatedLinear) -> ProxyService:
+    """A gateway with fresh application credentials, connected to the simulated team."""
+    settings = gateway_settings(
+        tmp_path,
+        linear=linear_settings(team_id=TEAM, client_id=CLIENT_ID, client_secret=CLIENT_SECRET),
+    )
+    return gateway_service(settings, adapter=linear.adapter(TEAM))
+
+
+@pytest.mark.named_runs
+def test_a_refused_credential_keeps_the_approval_for_when_it_is_fixed(tmp_path: Path) -> None:
+    """Approves a proposal while Linear refuses both tokens, then starts the gateway again once
+    its credential works.
+
+    Checks the operator is told it was the credential, the audit trail says nothing was acted on,
+    the operation is `approved` and not `unknown`, and the restarted gateway creates the issue once.
+    """
+    linear = _refusing()
+    service = _linear_service(tmp_path, linear)
+    (approval_id,) = _proposals(service, "run-a")
+    _approve(service, approval_id)
+    outcome = service.decisions.carry_out(approval_id)
+    assert outcome.status == "approved" and "refused the gateway's credential" in outcome.message
+    events = service.store.list_events_for_run("run-a")
+    assert events[-1]["event_type"] == audit.NOT_SENT
+    assert events[-1]["details"]["reason"] == "credential_refused"
+    service.store.close()
+
+    linear.answer = None
+    restarted = _linear_service(tmp_path, linear)
+    restarted.execution.starting()
+    assert restarted.execution.resumable() == [approval_id]
+    for _ in range(2):
+        restarted.execution.resume(approval_id)
+    assert restarted.decisions.approval_status(approval_id).status == "completed"
+    assert linear.requests == 3
+
+
+@pytest.mark.named_runs
+def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> None:
+    """Runs the gateway's pass every thirty seconds for an hour over an approval whose credential
+    Linear keeps refusing, with an agent repeating its call after each.
+
+    Checks Linear is asked a handful of times and the agent is refused without asking it, and that
+    the approval is carried out once the credential works.
+    """
+    linear = _refusing()
+    service = _linear_service(tmp_path, linear)
+    (approval_id,) = _approved_proposals(service, "run-a")
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    request = CreateLinearIssueRequest(
+        **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+    )
+    caller = CallerIdentity(user_id="agent")
+    for _ in range(120):
+        for waiting in service.execution.resumable():
+            service.execution.resume(waiting)
+        with pytest.raises(LinearCredentialRefused):
+            service.proposals.create_linear_issue(request=request, caller=caller)
+        now[0] += timedelta(seconds=30)
+    assert 4 <= linear.requests // 2 <= 8
+    assert linear.requests % 2 == 0
+    assert service.decisions.approval_status(approval_id).status == "approved"
+
+    linear.answer = None
+    now[0] += timedelta(seconds=900)
+    assert service.execution.resumable() == [approval_id]
+    assert service.execution.resume(approval_id) is True
+    assert service.decisions.approval_status(approval_id).status == "completed"
+
+    # A credential that worked in between starts the count again.
+    linear.answer = refused_credential
+    (second,) = _approved_proposals(service, "run-b")
+    assert service.execution.resume(second) is False
+    assert service.execution.resumable() == []
+    now[0] += timedelta(seconds=61)
+    assert service.execution.resumable() == [second]
+
+
+def _approve(service: ProxyService, approval_id: str) -> None:
+    service.decisions.approve(
+        approval_request_id=approval_id,
+        decision=ApprovalDecision(
+            request_hash=service.decisions.inspect_approval(approval_id).request_hash,
+            justification="Checked against SLA",
+        ),
+        approver_id=OPERATOR_ID,
+    )
+
+
+@pytest.mark.named_runs
+def test_an_operators_approval_waits_for_a_refused_credential_too(tmp_path: Path) -> None:
+    """Approves two proposals one after the other while Linear refuses the gateway's tokens, then
+    restores access and lets the wait pass.
+
+    Checks only the first approval reaches Linear, once per token, that both operators are told why
+    nothing was created, and that both approvals are carried out afterwards.
+    """
+    linear = _refusing()
+    service = _linear_service(tmp_path, linear)
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    approval_ids = _proposals(service, "run-a", "run-b")
+    for approval_id in approval_ids:
+        _approve(service, approval_id)
+        outcome = service.decisions.carry_out(approval_id)
+        assert outcome.status == "approved"
+        assert "refused the gateway's credential" in outcome.message
+    assert linear.requests == 2
+
+    linear.answer = None
+    now[0] += timedelta(seconds=61)
+    assert [service.execution.resume(waiting) for waiting in service.execution.resumable()] == [
+        True,
+        True,
+    ]
+    assert {service.decisions.approval_status(one).status for one in approval_ids} == {"completed"}
+
+
+@pytest.mark.named_runs
+def test_a_credential_refused_for_weeks_is_still_tried(tmp_path: Path) -> None:
+    """Has Linear refuse 1100 executions, each after the longest wait.
+
+    Checks the wait never grows past fifteen minutes, nor out of what a number can hold.
+    """
+    linear = _refusing()
+    service = _linear_service(tmp_path, linear)
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    (approval_id,) = _approved_proposals(service, "run-a")
+    for _ in range(1100):
+        assert service.execution.resume(approval_id) is False
+        now[0] += timedelta(seconds=900)
+    assert linear.requests == 2200
+
+
+@pytest.mark.named_runs
+def test_calls_refused_together_count_as_one_refusal(tmp_path: Path) -> None:
+    """Has four executions already on their way when Linear refuses the gateway's tokens.
+
+    Checks the wait is the first one, a minute, and not doubled for each of them.
+    """
+    together = threading.Barrier(4)
+
+    def all_at_once(request: httpx2.Request) -> httpx2.Response:
+        together.wait(10)
+        return refused_credential(request)
+
+    linear = SimulatedLinear(answer=all_at_once)
+    service = _linear_service(tmp_path, linear)
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    approval_ids = _approved_proposals(service, "run-a", "run-b", "run-c", "run-d")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert list(pool.map(service.execution.resume, approval_ids)) == [False] * 4
+    assert linear.requests == 8
+    assert service.execution.resumable() == []
+    now[0] += timedelta(seconds=61)
+    assert len(service.execution.resumable()) == 4
+
+
+@pytest.mark.parametrize("damage", ['"cut-off"', "[]", None], ids=["string", "list", "none"])
+@pytest.mark.usefixtures("quick_schedule")
+@pytest.mark.named_runs
+def test_a_damaged_proposal_does_not_hold_up_the_rest(
+    tmp_path: Path, linear: Linear, damage: str | None
+) -> None:
+    """Starts the gateway on two approvals, the older with a stored request that cannot be read.
+
+    Checks the other is carried out, and the damaged one stays as it is and creates nothing.
+    """
+    settings = gateway_settings(tmp_path)
+    linear.reachable = True
+    damaged, sound = _left_approved(settings, "run-damaged", "run-sound")
+    change_state(
+        settings,
+        "UPDATE operations SET request = CAST(:damage AS jsonb), "
+        "approved_at = '2020-01-01T00:00:00+00:00' WHERE approval_request_id = :id",
+        damage=damage,
+        id=damaged,
+    )
+    with gateway_client(settings) as client:
+        wait_for_state(client, sound, "completed")
+        refused = decide(client, damaged, reject=True)
+        left = stored(client, damaged)
+    assert refused.status_code == 409 and "no stored request" in refused.text
+    assert left.state.value == "approved" and left.request is None
+    assert linear.creations == 1
+
+
+@pytest.mark.parametrize("retry_after,waits", [("90", 90), (None, 60), ("0", 1), ("999999", 3600)])
+@pytest.mark.named_runs
+def test_linears_rate_limit_keeps_the_approval_and_is_respected(
+    tmp_path: Path, retry_after: str | None, waits: int
+) -> None:
+    """Approves two proposals while Linear's rate limit is reached.
+
+    Checks nothing is `unknown`: the operators are told, the trail says nothing was sent, Linear is
+    asked once for both and not again before it said, and then both issues are created.
+    """
+    linear = _limiting(retry_after)
+    service = _linear_service(tmp_path, linear)
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    approval_ids = _proposals(service, "run-a", "run-b")
+    for approval_id in approval_ids:
+        _approve(service, approval_id)
+        outcome = service.decisions.carry_out(approval_id)
+        assert outcome.status == "approved" and "rate limit" in outcome.message
+    assert linear.requests == 1
+    event = service.store.list_events_for_run("run-a")[-1]
+    assert event["event_type"] == audit.NOT_SENT
+    assert event["details"]["reason"] == "rate_limited"
+
+    linear.answer = None
+    now[0] += timedelta(seconds=waits - 0.5)
+    assert service.execution.resumable() == []
+    now[0] += timedelta(seconds=0.5)
+    assert [service.execution.resume(one) for one in service.execution.resumable()] == [True, True]
+    assert {service.decisions.approval_status(one).status for one in approval_ids} == {"completed"}
+    assert linear.requests == 3
+
+
+@pytest.mark.named_runs
+def test_a_429_that_is_not_the_limiters_leaves_the_outcome_unknown(tmp_path: Path) -> None:
+    """Answers a creation with a 429 that has another code, as something between the gateway and
+    Linear could after passing it on. Checks the outcome is unknown, and nothing tries again."""
+    service = _linear_service(tmp_path, _limiting("60", code="UPSTREAM"))
+    (approval_id,) = _proposals(service, "run-a")
+    _approve(service, approval_id)
+    assert service.decisions.carry_out(approval_id).status == "unknown"
+    assert service.execution.resumable() == []
+
+
+@pytest.mark.named_runs
+def test_a_short_rate_limit_does_not_cut_a_longer_wait_short(tmp_path: Path) -> None:
+    """Has two calls already on their way come back with waits of 300 and 5 seconds. Checks nothing
+    asks Linear again before the longer one is over."""
+    service = _linear_service(tmp_path, _refusing())
+    now = [datetime.now(UTC)]
+    service.execution.clock = lambda: now[0]
+    _approved_proposals(service, "run-a")
+    for seconds in (300.0, 5.0):
+        service.execution._unreachable(LinearRateLimited(seconds))
+    now[0] += timedelta(seconds=299)
+    assert service.execution.resumable() == []
+    now[0] += timedelta(seconds=1)
+    assert len(service.execution.resumable()) == 1
+
+
+@pytest.mark.named_runs
+def test_an_outage_costs_one_attempt_per_pass(tmp_path: Path, linear: Linear) -> None:
+    """Asks for the approvals to resume while three wait on a Linear that cannot be called.
+
+    Checks Linear was asked once, not once per approval, and none is offered; then, reachable, all
+    three are.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    assert service.execution.resumable() == []
+    assert linear.checks == 0, "nothing waits, so Linear is not asked"
+    waiting = _approved_proposals(service, "run-a", "run-b", "run-c")
+
+    assert service.execution.resumable() == []
+    assert linear.checks == 1
+
+    linear.reachable = True
+    assert sorted(service.execution.resumable()) == sorted(waiting)
+
+
+@pytest.mark.named_runs
+def test_a_scheduled_pass_leaves_an_approval_just_given_to_its_own_request(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Asks for approvals given at least thirty seconds ago when the only one is new.
+
+    Checks it is left to the request that is carrying it out, while a start, which no request
+    survives, takes it at once.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    waiting = _approved_proposals(service, "run-a")
+
+    half_a_minute_ago = datetime.now(UTC) - timedelta(seconds=30)
+    assert service.execution.resumable(approved_before=half_a_minute_ago) == []
+    assert service.execution.resumable() == waiting
+
+
+@pytest.mark.named_runs
+def test_a_restart_right_after_approval_still_creates_the_issue(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Leaves a proposal approved but unexecuted, as a stop between the two would, then starts a
+    second gateway over the same database.
+
+    Checks the restarted gateway carries the approval out without any agent coming back, and that
+    the agent's eventual retry replays the issue it created.
+    """
+    approval_id = propose(client)
+    approve_without_executing(tmp_path, approval_id)
+
+    with gateway_client(gateway_settings(tmp_path)) as restarted:
+        wait_for_state(restarted, approval_id, "completed")
+
+    retry = create_issue(client, approval_id)
+    assert retry["idempotent_replay"] is True
+
+
+@pytest.mark.named_runs
+def test_a_restart_leaves_an_expired_approval_unexecuted(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Leaves two proposals approved but unexecuted, lets the older one expire, then restarts.
+
+    Waits until the restarted gateway has carried out the live approval, so its pass over the
+    interrupted ones is over, and checks it left the expired one alone: an approval that outlived
+    its proposal is stale, and the operator has to see the request again.
+    """
+    stale, live = (propose(client, run_id=run_id) for run_id in ("run-stale", "run-live"))
+    approve_without_executing(tmp_path, stale)
+    approve_without_executing(tmp_path, live)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET expires_at = '2000-01-01T00:00:00+00:00' "
+        "WHERE approval_request_id = :id",
+        id=stale,
+    )
+
+    with gateway_client(gateway_settings(tmp_path)) as restarted:
+        wait_for_state(restarted, live, "completed")
+        left = stored(restarted, stale)
+
+    assert left.state.value == "approved" and left.used_at is None
+
+
+@pytest.mark.named_runs
+def test_an_approval_waits_while_linear_cannot_be_called(client: TestClient) -> None:
+    """Approves a proposal while the adapter cannot obtain a credential, then lets it recover.
+
+    Checks the approval stays approved rather than unknown, because nothing was sent; that the
+    agent's retry is told Linear cannot be called and nothing was started; and that once Linear
+    can be called, the same retry creates the issue.
+    """
+    payload = proposal_payload()
+    approval_id = propose(client)
+    retry = {**payload, "approval": {"approval_request_id": approval_id}}
+    with patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()):
+        state = outcome(decide(client, approval_id))
+        call_tool(client, "create_linear_issue", retry, error="nothing was sent")
+
+    assert state == "approved"
+    created = call_tool(client, "create_linear_issue", retry)
+    assert created["status"] == "ok" and created["idempotent_replay"] is False
