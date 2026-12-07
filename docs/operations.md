@@ -487,8 +487,22 @@ A restore with replicas still running against the database is not safe: stop the
 
 ## Observe a run
 
-Spans in Jaeger show a run as it happened. `GET /trace/{run_id}`, with the access token of the
-agent that ran it, returns the run's audit events a page at a time. No MCP tool returns them.
+**The audit trail in Jaeger.**
+- Every audit event is also a span named `audit <event type>`, such as
+  `audit tool.create_linear_issue.approved`. It sits in the trace of the request that caused it,
+  carrying the event's details as `audit.*` attributes: who proposed and approved, the
+  justification, the issue.
+- To see one run's whole trail across its requests, search the `enterprise-mcp-proxy` service by
+  the tag `mcp.run_id=<run id>`.
+- To see every decision, search by operation `audit tool.create_linear_issue.approved` (or
+  `.rejected`).
+- Keep the collector's storage as private as the database: the spans carry operators'
+  justifications. The development stack's Jaeger keeps spans in memory only, so they are gone
+  when it restarts.
+
+The database stays the record. `GET /trace/{run_id}`, with the access token of the agent that ran
+it, returns the run's events a page at a time, including any a collector dropped. No MCP tool
+returns them.
 
 Spans go to an OpenTelemetry collector when `OTEL_EXPORTER_OTLP_ENDPOINT` (or
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, and nowhere otherwise. The standard `OTEL_*` variables

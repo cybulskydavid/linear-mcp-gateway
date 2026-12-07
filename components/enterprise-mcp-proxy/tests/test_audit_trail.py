@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.governance.audit import record_event
 from support.gateway_helpers import (
     AGENT_ID,
     OPERATOR_ID,
@@ -204,6 +205,73 @@ def test_the_largest_stored_cursor_is_accepted_and_ends_the_trail(client: TestCl
     response = client.get("/trace/run-cursor", params={"after": BIGINT_MAX})
     assert response.status_code == 200
     assert response.json()["events"] == [] and response.json()["next_after"] is None
+
+
+def _audit_spans(recorded_spans) -> list[Any]:
+    return [
+        span for span in recorded_spans.get_finished_spans() if span.name.startswith("audit ")
+    ]
+
+
+@pytest.mark.named_runs
+def test_every_event_of_the_trail_is_a_span_too(client: TestClient, recorded_spans) -> None:
+    """Reads the policy, proposes a creation and has the operator approve it, then compares the
+    run's trail from `GET /trace` with the `audit` spans.
+
+    Checks each stored event has one span carrying its id, type, run and caller, that the
+    operator's approval carries who approved and why, and that it sits in the trace of the
+    approval that caused it, under its `governance.approve` span.
+    """
+    call_tool(client, "read_policy", {"run_id": "run-safety"})
+    challenge = create_issue(client)
+    operator_approve(client, challenge["approval_request_id"])
+    trail = client.get("/trace/run-safety").json()["events"]
+
+    spans = {span.attributes["audit.event_id"]: span for span in _audit_spans(recorded_spans)}
+    assert sorted(spans) == sorted(event["event_id"] for event in trail)
+    for event in trail:
+        span = spans[event["event_id"]]
+        assert span.name == f"audit {event['event_type']}"
+        assert span.attributes["audit.event_type"] == event["event_type"]
+        assert span.attributes["audit.caller_id"] == event["caller_id"] == AGENT_ID
+        assert span.attributes["mcp.run_id"] == "run-safety"
+
+    approved = next(
+        span for span in spans.values() if span.name == "audit tool.create_linear_issue.approved"
+    )
+    assert approved.attributes["audit.approver_id"] == OPERATOR_ID
+    assert approved.attributes["audit.justification"] == "Checked against SLA"
+    assert approved.attributes["audit.approval_request_id"] == challenge["approval_request_id"]
+    approval = next(
+        span
+        for span in recorded_spans.get_finished_spans()
+        if span.name == "governance.approve"
+    )
+    assert approved.parent is not None
+    assert approved.parent.span_id == approval.context.span_id
+
+
+def test_an_event_whose_transaction_rolls_back_is_no_span(tmp_path: Path, recorded_spans) -> None:
+    """Records an event in a transaction that then fails, and another in one that commits.
+
+    Checks only the committed one becomes a span: a trace viewer must never show an event the
+    database threw away.
+    """
+    store = gateway_store(gateway_settings(tmp_path))
+    try:
+        with pytest.raises(RuntimeError), store.transaction() as transaction:
+            record_event(
+                transaction, "test.rolled_back", run_id="run-x", caller_id=AGENT_ID, details={}
+            )
+            raise RuntimeError("the change failed")
+        add_event(store, "run-x", "test.committed")
+    finally:
+        store.close()
+
+    assert [span.name for span in _audit_spans(recorded_spans)] == ["audit test.committed"]
+    assert read_state(gateway_settings(tmp_path), "SELECT event_type FROM run_events") == [
+        ("test.committed",)
+    ]
 
 
 @pytest.mark.named_runs

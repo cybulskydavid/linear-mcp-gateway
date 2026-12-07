@@ -7,6 +7,7 @@ transaction `now()` is a single moment, so everything it decides about expiry ag
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -37,6 +38,20 @@ class StoreTransaction:
 
     def __init__(self, connection: Connection) -> None:
         self._connection = connection
+        self._after_commit: list[Callable[[], None]] = []
+
+    def after_commit(self, action: Callable[[], None]) -> None:
+        """Have `action` run once this transaction has committed, and never if it rolls back.
+
+        For what tells the world about a change, such as a span: it must not report a change the
+        database then threw away.
+        """
+        self._after_commit.append(action)
+
+    def committed(self) -> None:
+        """Run what waited for the commit; `ProxyStore` calls it once the commit has succeeded."""
+        for action in self._after_commit:
+            action()
 
     def _run(self, statement: str, parameters: dict[str, Any] | None = None):
         return self._connection.execute(text(statement), parameters or {})
@@ -311,10 +326,11 @@ class StoreTransaction:
         caller_id: str,
         event_type: str,
         details: dict[str, str],
-    ) -> None:
-        self._run(
+    ) -> int:
+        """Store one audit event and return its id, the cursor `GET /trace` pages by."""
+        return self._run(
             "INSERT INTO run_events (run_id, trace_id, caller_id, event_type, details, created_at) "
-            "VALUES (:run_id, :trace_id, :caller_id, :event_type, :details, :now)",
+            "VALUES (:run_id, :trace_id, :caller_id, :event_type, :details, :now) RETURNING id",
             {
                 "run_id": run_id,
                 "trace_id": trace_id,
@@ -323,4 +339,4 @@ class StoreTransaction:
                 "details": Jsonb(details),
                 "now": datetime.now(UTC),
             },
-        )
+        ).scalar_one()

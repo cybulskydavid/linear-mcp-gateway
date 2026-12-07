@@ -506,6 +506,17 @@ installs a `TracerProvider` in `proxy.observability.telemetry`, which exports ov
 Spans are exported from a background thread, never from the request. Telemetry never reduces
 reliability: export failures are logged rather than raised into a governed request.
 
+**The audit trail is in the spans too.**
+- Every run event becomes a span named `audit <event type>`, under the span of the request or
+  background step that caused it, once the event's transaction has committed. A change the
+  database rolled back is never reported.
+- Its attributes are the event's: `audit.event_id` (the row's id), `audit.event_type`,
+  `audit.caller_id` and `mcp.run_id`, plus every detail under `audit.`, such as
+  `audit.approver_id` and `audit.justification`.
+- The rows stay the record the gateway relies on. The spans are a view of them, which an exporter
+  may drop or a sampler skip, and which go wherever the collector keeps them: treat that store as
+  holding operators' justifications.
+
 ## Known gaps
 
 State them rather than let them be discovered.

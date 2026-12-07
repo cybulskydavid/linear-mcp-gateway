@@ -126,7 +126,10 @@ class ProxyStore:
         """Group state changes with their audit events: all of them commit, or none does."""
         with self._engine.begin() as connection:
             connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": WRITE_LOCK})
-            yield StoreTransaction(connection)
+            transaction = StoreTransaction(connection)
+            yield transaction
+        # Reached only when the block raised nothing and the commit succeeded.
+        transaction.committed()
 
     @contextmanager
     def snapshot(self) -> Iterator[None]:
