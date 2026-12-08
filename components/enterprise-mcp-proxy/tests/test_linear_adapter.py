@@ -675,6 +675,7 @@ def test_only_a_connection_never_opened_counts_as_nothing_sent(failure, certain)
     Checks that only failures before a connection opened are reported as Linear being unavailable,
     which lets the creation be tried again. After that, Linear may have received the request.
     """
+
     def respond(request):
         raise failure
 

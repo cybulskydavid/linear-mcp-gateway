@@ -360,12 +360,8 @@ class ProposalIntake:
             approval_request_id=bound.approval_request_id,
             state=bound.state.value,
             issue=created_issue(bound),
-            justification=(
-                bound.justification if bound.state is OperationState.rejected else None
-            ),
-            message=(
-                _REJECTED_CASE if bound.state is OperationState.rejected else _EXISTING_CASE
-            ),
+            justification=(bound.justification if bound.state is OperationState.rejected else None),
+            message=(_REJECTED_CASE if bound.state is OperationState.rejected else _EXISTING_CASE),
             adapter_called=False,
         )
 

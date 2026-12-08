@@ -103,12 +103,7 @@ def _register_sign_in(app: FastAPI, sessions: OperatorSessions, oidc: OidcClient
     @app.get("/operator/callback", include_in_schema=False)
     def callback(request: Request, code: str | None = None, state: str | None = None) -> Response:
         started = sessions.started_login(request)
-        if (
-            started is None
-            or not code
-            or not state
-            or not same_token(state, started["state"])
-        ):
+        if started is None or not code or not state or not same_token(state, started["state"]):
             return views.page(
                 "Sign-in failed",
                 "<p>This sign-in was not started here, or took too long. "
@@ -273,9 +268,7 @@ def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: Opera
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
         title = "Approved" if decision == "approve" else "Rejected"
-        return views.page(
-            title, views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name
-        )
+        return views.page(title, views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name)
 
     @app.post("/operator/proposals/{approval_request_id}/reconcile", include_in_schema=False)
     async def reconcile(
@@ -326,6 +319,4 @@ def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: Opera
             )
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
-        return views.page(
-            "Closed", views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name
-        )
+        return views.page("Closed", views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name)

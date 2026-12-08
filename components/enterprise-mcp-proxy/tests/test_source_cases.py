@@ -283,10 +283,7 @@ def test_a_rejected_source_case_stays_decided(client: TestClient) -> None:
     than asking the operator about the same case again.
     """
     first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout failing"))
-    assert (
-        decide(client, first["approval_request_id"], reject=True).status_code
-        == 200
-    )
+    assert decide(client, first["approval_request_id"], reject=True).status_code == 200
 
     again = call_tool(client, "create_linear_issue", for_source("run-b", "Payments broken"))
     assert again["status"] == "existing_case"

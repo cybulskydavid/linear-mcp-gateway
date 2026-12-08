@@ -123,9 +123,7 @@ def queue(waiting: PendingProposalsResponse) -> str:
     return body
 
 
-def unfinished(
-    which: Unfinished, operations: list[StoredOperation], next_after: str | None
-) -> str:
+def unfinished(which: Unfinished, operations: list[StoredOperation], next_after: str | None) -> str:
     """A page of one of these lists, with a link to its next; nothing if it is empty."""
     if not operations:
         return ""
@@ -270,7 +268,7 @@ def decision_forms(
             + _form(
                 f"{action}/reconcile",
                 principal,
-                '<p><label>Issue key, if you found it yourself (optional)<br><input '
+                "<p><label>Issue key, if you found it yourself (optional)<br><input "
                 'name="issue_id" maxlength="128"></label></p>'
                 "<button>Look it up and settle the operation</button>",
             )

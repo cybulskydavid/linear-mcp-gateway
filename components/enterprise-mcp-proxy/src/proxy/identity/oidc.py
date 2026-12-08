@@ -260,9 +260,7 @@ class IssuerKeys:
     def _fetch_is_due(self, kid: str | None) -> bool:
         wanted = self._age() >= KEYS_MAX_AGE_SECONDS or self._find(kid) is None
         interval = (
-            _FIRST_KEYS_INTERVAL_SECONDS
-            if self._fetched is None
-            else _KEY_REFRESH_INTERVAL_SECONDS
+            _FIRST_KEYS_INTERVAL_SECONDS if self._fetched is None else _KEY_REFRESH_INTERVAL_SECONDS
         )
         return wanted and self._clock() - self._attempted_at >= interval
 

@@ -99,9 +99,7 @@ class OperatorSessions:
         self._set_cookie(response, LOGIN_COOKIE, token, _LOGIN_SECONDS)
 
     def started_login(self, request: Request) -> dict[str, Any] | None:
-        return self._signer.load(
-            "login", request.cookies.get(LOGIN_COOKIE), max_age=_LOGIN_SECONDS
-        )
+        return self._signer.load("login", request.cookies.get(LOGIN_COOKIE), max_age=_LOGIN_SECONDS)
 
     def end_login(self, response: Response) -> None:
         response.delete_cookie(LOGIN_COOKIE, path=_COOKIE_PATH)

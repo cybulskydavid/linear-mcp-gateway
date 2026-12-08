@@ -409,9 +409,7 @@ def test_an_approval_for_a_target_no_longer_served_is_refused(tmp_path: Path) ->
     [" " * 8, "\n\t \n\t \n", "\u200b" * 8, "\u00a0\u2003" * 4, "\u3164" * 8, "\u2800" * 8],
 )
 @pytest.mark.parametrize("field", ["title", "description"])
-def test_text_nobody_could_read_is_not_proposed(
-    client: TestClient, field: str, blank: str
-) -> None:
+def test_text_nobody_could_read_is_not_proposed(client: TestClient, field: str, blank: str) -> None:
     """Proposes an issue whose title or description is only spaces, or characters that show nothing.
 
     Checks it is refused as input, before there is a hash to approve.
@@ -432,9 +430,7 @@ def test_text_shown_in_another_order_is_not_proposed(
 
 
 @pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\u2029"])
-def test_a_title_of_more_than_one_line_is_not_proposed(
-    client: TestClient, line_break: str
-) -> None:
+def test_a_title_of_more_than_one_line_is_not_proposed(client: TestClient, line_break: str) -> None:
     """Proposes a title with a line break inside it, and one that ends in it.
 
     Checks both are refused as input, and that nothing waits for a decision.

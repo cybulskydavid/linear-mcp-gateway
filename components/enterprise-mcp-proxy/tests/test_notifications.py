@@ -217,9 +217,7 @@ def test_a_failed_notification_is_sent_again_and_never_logs_the_webhook(
 
     assert "hooks.example.test" not in caplog.text and "webhook-secret" not in caplog.text
     failed, *delivered = (
-        span
-        for span in recorded_spans.get_finished_spans()
-        if span.name == "notifications.webhook"
+        span for span in recorded_spans.get_finished_spans() if span.name == "notifications.webhook"
     )
     assert failed.attributes["error.type"] == ("500" if failure == 500 else "ConnectError")
     assert [span.attributes["http.response.status_code"] for span in delivered] == [200, 200]

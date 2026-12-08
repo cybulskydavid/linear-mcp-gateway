@@ -185,7 +185,5 @@ class RateLimited(ProxyError):
     """The caller has spent its tool-call budget; the next call is allowed after the wait."""
 
     def __init__(self, *, retry_after_seconds: int) -> None:
-        super().__init__(
-            f"Tool call rate limit exceeded. Retry in {retry_after_seconds} seconds."
-        )
+        super().__init__(f"Tool call rate limit exceeded. Retry in {retry_after_seconds} seconds.")
         self.retry_after_seconds = retry_after_seconds

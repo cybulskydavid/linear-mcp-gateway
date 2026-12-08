@@ -147,6 +147,7 @@ def test_catalog_carries_a_freshness_hint_a_modern_client_can_use(tmp_path, monk
     runs is re-read on every connection. The policy read keeps that default on purpose, because it
     is audited and a cached read is an audit event that never happened.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             async with _host(base_url, token) as host:
@@ -169,6 +170,7 @@ def test_native_first_call_delivers_url_elicitation_without_side_effect(tmp_path
     the call still comes back an error saying the operator has not decided, and that no execution
     event was recorded.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             seen = []
@@ -193,6 +195,7 @@ def test_native_client_can_abandon_but_never_authorize(tmp_path, monkeypatch, an
 
     Both must report the call was dismissed at the client and leave no execution event.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             async with _host(base_url, token, answer=answer) as host:
@@ -212,15 +215,16 @@ def test_native_retry_executes_only_after_operator_decision(tmp_path, monkeypatc
     pointed at the operation that created its issue rather than proposed again, and that only one
     execution event was recorded for the run.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             seen = []
             async with _host(base_url, token, seen=seen) as host:
                 first = await host.call_tool("create_linear_issue", _NATIVE_ARGS)
                 assert first.is_error
-                approval_id = re.search(
-                    r"/approvals/([0-9a-f-]{36})/pending$", seen[0].url
-                ).group(1)
+                approval_id = re.search(r"/approvals/([0-9a-f-]{36})/pending$", seen[0].url).group(
+                    1
+                )
 
                 await _operator_approves(base_url, approval_id)
 
@@ -263,7 +267,7 @@ def test_a_paused_call_resumes_on_another_replica(tmp_path, monkeypatch):
                 paused = await host.session.call_tool(
                     "create_linear_issue", _NATIVE_ARGS, allow_input_required=True
                 )
-            (key, pause), = paused.input_requests.items()
+            ((key, pause),) = paused.input_requests.items()
             approval_id = re.search(r"/approvals/([0-9a-f-]{36})/pending$", pause.params.url)[1]
             await _operator_approves(first, approval_id)
             resumed = {
@@ -300,6 +304,7 @@ def test_modern_host_without_url_elicitation_receives_application_level_status(
     event an MCP call caused records `2026-07-28` while the operator's decision and the execution
     it triggered record no version.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             async with _host(base_url, token, url_elicitation=False) as host:
@@ -348,6 +353,7 @@ def test_legacy_era_host_still_receives_application_level_status(tmp_path, monke
 
     A handshake-era host cannot receive the native result; it must not get a server error.
     """
+
     async def run():
         async with running_proxy(tmp_path, monkeypatch) as (base_url, token):
             async with _host(base_url, token, mode="legacy") as host:

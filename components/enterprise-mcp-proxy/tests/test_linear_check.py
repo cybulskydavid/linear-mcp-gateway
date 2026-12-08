@@ -192,7 +192,8 @@ def test_a_description_stored_otherwise_is_noted_and_not_held_against_the_team(
 
 
 @pytest.mark.parametrize(
-    "search", [_lost(httpx2.ReadTimeout), lambda request: graphql_data({"issues": {"nodes": []}})],
+    "search",
+    [_lost(httpx2.ReadTimeout), lambda request: graphql_data({"issues": {"nodes": []}})],
     ids=["search-fails", "search-finds-nothing"],
 )
 def test_issues_that_cannot_be_counted_are_unresolved(search: Answer) -> None:

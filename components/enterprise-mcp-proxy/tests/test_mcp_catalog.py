@@ -338,6 +338,4 @@ def test_the_escalation_reads_the_policy_once_under_its_run(client: TestClient) 
     assert policy["content"] == load_policy(None).content
     run_id = policy["run_id"]
     events = client.get(f"/trace/{run_id}").json()["events"]
-    assert [(event["run_id"], event["event_type"]) for event in events] == [
-        (run_id, "policy.read")
-    ]
+    assert [(event["run_id"], event["event_type"]) for event in events] == [(run_id, "policy.read")]
