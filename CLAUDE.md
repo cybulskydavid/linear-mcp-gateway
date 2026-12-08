@@ -25,6 +25,14 @@ the pre-commit hooks run on what you changed. They do not run the tests.
 | `refactor-safely` | for a change of structure, not behaviour |
 | `review-runtime-safety` | to review code for async, resource, growth and validation problems |
 
+`.claude/settings.json` also enables Anthropic's `example-skills` plugin from `anthropics/skills`.
+Its `mcp-builder` skill is written for MCP servers in general. Where it disagrees with this
+repository, this repository wins:
+
+- Do not use MCP logging. The `2026-07-28` revision removed it.
+- Never ask a client for a credential.
+- Do not add a tool for each Linear endpoint. Every tool goes through governance.
+
 ## Where code goes
 
 | Package, under `proxy/` | Holds | May import |
