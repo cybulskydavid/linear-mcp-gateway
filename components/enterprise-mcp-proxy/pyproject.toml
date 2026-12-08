@@ -28,9 +28,6 @@ dependencies = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.setuptools.package-data]
-proxy = ["migrations/*.mako"]
-
 [tool.ruff]
 extend = "../../pyproject.toml"
 src = ["src", "tests"]
