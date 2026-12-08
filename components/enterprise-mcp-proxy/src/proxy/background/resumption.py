@@ -12,7 +12,7 @@ from anyio.abc import TaskGroup
 from proxy.background.notifications import AttentionMonitor
 from proxy.governance.execution import OperationExecution
 
-_logger = logging.getLogger("proxy.server")
+_logger = logging.getLogger(__name__)
 
 
 class ApprovalResumer:

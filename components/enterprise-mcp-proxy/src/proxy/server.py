@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from functools import partial
@@ -32,8 +31,6 @@ from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
 from proxy.settings import ProxySettings, load_settings
 from proxy.storage import ProxyStore
-
-_logger = logging.getLogger(__name__)
 
 # FastAPI reads a request body before it resolves the dependencies that check the credential, so
 # without a limit in front of the routes an unauthenticated caller decides how much the gateway
