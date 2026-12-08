@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeGuard
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -67,22 +67,30 @@ IssueTitle = Annotated[
     str, Field(min_length=5, max_length=140, pattern=r"\S"), _READABLE, _SINGLE_LINE
 ]
 IssueDescription = Annotated[str, Field(min_length=5, max_length=4000, pattern=r"\S"), _READABLE]
+Justification = Annotated[str, Field(min_length=3, max_length=500, pattern=r"\S"), _READABLE]
+# An id a caller or an operator hands back, to name an approval or an issue.
+ReferenceId = Annotated[str, Field(min_length=1, max_length=128), _STORABLE]
 # Linear's priority scale: 0 is no priority, then 1, urgent, to 4, low. An operation is stored,
 # hashed and sent on it, so an operation proposed before priorities had names keeps its key.
 LINEAR_PRIORITY = {"none": 0, "urgent": 1, "high": 2, "medium": 3, "low": 4}
 _PRIORITY_NAMES = {level: name for name, level in LINEAR_PRIORITY.items()}
 
 
+def _is_number(value: object) -> TypeGuard[int]:
+    """Whether a value is an integer that is not a boolean, which Python counts as one."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def priority_name(level: object) -> str:
     """A priority on Linear's scale, by its name; anything else as it is."""
-    if isinstance(level, int) and not isinstance(level, bool) and level in _PRIORITY_NAMES:
+    if _is_number(level) and level in _PRIORITY_NAMES:
         return _PRIORITY_NAMES[level]
     return str(level)
 
 
 def _by_name(value: object) -> object:
     """A priority Linear reports, or that a stored request holds, as the name an agent reads."""
-    return priority_name(value) if isinstance(value, int) and not isinstance(value, bool) else value
+    return priority_name(value) if _is_number(value) else value
 
 
 # What an agent chooses from. Names say what they mean; Linear's numbers, where 1 is the most
@@ -146,10 +154,7 @@ class SearchLinearIssuesResponse(BaseModel):
 class ApprovalPayload(BaseModel):
     """Approval details submitted on retry for mutating calls."""
 
-    approval_request_id: Annotated[str, Field(min_length=1, max_length=128), _STORABLE]
-
-
-Justification = Annotated[str, Field(min_length=3, max_length=500, pattern=r"\S"), _READABLE]
+    approval_request_id: ReferenceId
 
 
 class ApprovalDecision(BaseModel):
@@ -159,7 +164,7 @@ class ApprovalDecision(BaseModel):
 
 class ReconciliationDecision(BaseModel):
     # Omitted, the issue is looked up by the id the operation gave it on creation.
-    issue_id: Annotated[str, Field(min_length=1, max_length=128), _STORABLE] | None = None
+    issue_id: ReferenceId | None = None
 
 
 class ClosingDecision(BaseModel):
