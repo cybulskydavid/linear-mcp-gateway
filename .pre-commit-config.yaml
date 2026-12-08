@@ -17,6 +17,24 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+      # Both run through Python: an application control policy may block their executables.
+      - id: mypy
+        name: Type check
+        entry: uv run --frozen python -m mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true
+      - id: import-linter
+        name: Check import contracts
+        entry: >-
+          uv run --frozen python -c
+          "import sys; from importlinter.cli import lint_imports_command;
+          sys.exit(lint_imports_command())"
+        language: system
+        types_or: [python, pyi, toml]
+        pass_filenames: false
+        require_serial: true
       - id: check-yaml
         name: Check YAML
         entry: uv run --frozen python -m pre_commit_hooks.check_yaml

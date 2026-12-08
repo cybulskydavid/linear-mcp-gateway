@@ -82,8 +82,9 @@ At the top are what composes and configures the gateway (`server.py`, `settings.
 operator's commands on the database, and `linear_check.py`.
 
 The packages depend one way: `interfaces` on everything below it, `governance` on `identity`,
-`adapters`, `storage` and `observability`, and none of those on `governance`. `test_layers.py`
-fails a change that imports against that direction.
+`adapters`, `storage` and `observability`, and none of those on `governance`. The import contracts
+in `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
+direction, directly or through another module.
 
 ## Trust boundaries
 

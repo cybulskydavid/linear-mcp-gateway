@@ -23,7 +23,8 @@ If the check was not run, or failed, say so.
 | `adapters` | calls to Linear | `observability` |
 | `storage`, `observability` | the database; traces and outbound calls | nothing above |
 
-`tests/test_layers.py` is the authority. Do not widen it to make an import work.
+The import contracts in `pyproject.toml` are the authority, and they count indirect imports. Do not
+widen them or add to `ignore_imports` to make an import work.
 
 ## How to write it
 
@@ -33,7 +34,9 @@ If the check was not run, or failed, say so.
 - Do not block the event loop: database and HTTP calls that are synchronous run in a worker thread.
 - Bound everything that grows: pages, queues, caches, sessions, retries.
 - A function that trips a complexity rule is split, not exempted. The exemptions in
-  `pyproject.toml` list older code; do not add to them.
+  `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
+- Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
+  reason beside it.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 

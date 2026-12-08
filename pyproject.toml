@@ -1,6 +1,8 @@
 [dependency-groups]
 dev = [
   "enterprise-mcp-proxy",
+  "import-linter>=2.17,<3",
+  "mypy>=2.4,<3",
   "pre-commit>=4,<5",
   "pre-commit-hooks>=5,<7",
   "pytest>=8.2,<9",
@@ -65,6 +67,106 @@ ignore = ["B008"]
 "components/enterprise-mcp-proxy/tests/test_mcp_hosts.py" = ["PLR0913"]
 "components/enterprise-mcp-proxy/tests/test_settings.py" = ["PLW1510"]
 "components/enterprise-mcp-proxy/tests/test_state.py" = ["PLW1510", "RUF043"]
+
+[tool.importlinter]
+root_package = "proxy"
+
+# The modules at the top, such as `server`, `settings` and `models`, are no layer: they compose the
+# gateway or hold what every layer shares. An indirect import counts, so a layer cannot reach a
+# higher one through them either.
+[[tool.importlinter.contracts]]
+name = "Packages depend downwards"
+type = "layers"
+layers = [
+  "proxy.interfaces",
+  "proxy.background",
+  "proxy.governance",
+  "proxy.identity | proxy.adapters",
+  "proxy.storage | proxy.observability",
+]
+# `settings` composes the configuration of every part of the gateway, Linear's included.
+ignore_imports = ["proxy.settings -> proxy.adapters.linear_config"]
+
+[[tool.importlinter.contracts]]
+name = "Only governance and background use the database"
+type = "forbidden"
+source_modules = ["proxy.identity", "proxy.adapters"]
+forbidden_modules = ["proxy.storage"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Background loops do not authenticate"
+type = "forbidden"
+source_modules = ["proxy.background"]
+forbidden_modules = ["proxy.identity"]
+allow_indirect_imports = true
+
+[tool.mypy]
+files = ["components/enterprise-mcp-proxy/src", "dev"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+# What the code already did when the type checker was added. Remove an entry when its module is
+# fixed; do not add one for new code.
+[[tool.mypy.overrides]]
+module = "proxy.adapters.linear_responses"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.admin"
+disable_error_code = ["no-untyped-call", "no-untyped-def"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.audit"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.decisions"
+disable_error_code = ["arg-type", "attr-defined"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.proposals"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.settlement"
+disable_error_code = ["arg-type", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = "proxy.identity.oidc"
+disable_error_code = ["list-item"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.bearer"
+disable_error_code = ["no-any-return", "no-untyped-def"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.mcp_layer"
+disable_error_code = ["arg-type", "return-value"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.operator_web.actions"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.migrations.*"
+disable_error_code = ["type-arg"]
+
+[[tool.mypy.overrides]]
+module = "proxy.server"
+disable_error_code = ["no-untyped-def", "return-value"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.records"
+disable_error_code = ["prop-decorator"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.store"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.transaction"
+disable_error_code = ["no-any-return", "no-untyped-def"]
 
 [tool.pytest.ini_options]
 testpaths = [
