@@ -404,7 +404,10 @@ def test_an_approval_for_a_target_no_longer_served_is_refused(tmp_path: Path) ->
         assert decide(client, approval_id, reject=True).status_code == 200
 
 
-@pytest.mark.parametrize("blank", [" " * 8, "\n\t \n\t \n", "\u200b" * 8, "\u00a0\u2003" * 4])
+@pytest.mark.parametrize(
+    "blank",
+    [" " * 8, "\n\t \n\t \n", "\u200b" * 8, "\u00a0\u2003" * 4, "\u3164" * 8, "\u2800" * 8],
+)
 @pytest.mark.parametrize("field", ["title", "description"])
 def test_text_nobody_could_read_is_not_proposed(
     client: TestClient, field: str, blank: str
@@ -414,6 +417,45 @@ def test_text_nobody_could_read_is_not_proposed(
     Checks it is refused as input, before there is a hash to approve.
     """
     create_issue(client, error="Invalid arguments", **{field: blank})
+
+
+@pytest.mark.parametrize("control", list("‪‫‬‭‮⁦⁧⁨⁩"))
+@pytest.mark.parametrize("field", ["title", "description"])
+def test_text_shown_in_another_order_is_not_proposed(
+    client: TestClient, field: str, control: str
+) -> None:
+    """Proposes an issue whose title or description has a character that reorders what follows it.
+
+    Checks it is refused as input: an operator would approve something other than what they read.
+    """
+    create_issue(client, error="Invalid arguments", **{field: f"Checkout fails {control}for EU"})
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", " ", " "])
+def test_a_title_of_more_than_one_line_is_not_proposed(
+    client: TestClient, line_break: str
+) -> None:
+    """Proposes a title with a line break inside it, and one that ends in it.
+
+    Checks both are refused as input, and that nothing waits for a decision.
+    """
+    create_issue(client, error="Invalid arguments", title=f"Checkout fails{line_break}for EU")
+    create_issue(client, error="Invalid arguments", title=f"Checkout fails{line_break}")
+    assert service_of(client).decisions.pending_proposals(limit=10, after=None).proposals == []
+
+
+@pytest.mark.named_runs
+def test_right_to_left_text_and_a_description_of_several_lines_are_proposed(
+    client: TestClient,
+) -> None:
+    """Proposes a Hebrew title with a right-to-left mark, and a description of several lines.
+
+    Checks it waits for a decision with the title as sent, so the stricter rules refuse neither.
+    """
+    title = "תשלום נכשל‏ (EU)"
+    create_issue(client, title=title, description="First line\n\nSecond line")
+    proposals = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
+    assert [proposal.title for proposal in proposals] == [title]
 
 
 @pytest.mark.parametrize("field", ["title", "description"])

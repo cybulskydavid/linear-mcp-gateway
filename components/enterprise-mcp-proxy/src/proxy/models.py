@@ -18,16 +18,39 @@ def _storable(text: str) -> str:
     return text
 
 
+# Characters Python counts as printable that show nothing: the Hangul fillers and the blank
+# Braille pattern. Unicode may hold others.
+_BLANK_THOUGH_PRINTABLE = frozenset("ᅟᅠ⠀ㅤﾠ")
+# The embeddings, overrides and isolates, which can show text in another order than it is stored
+# and sent in. The marks right-to-left text is written with, such as U+200F, are not among them.
+_REORDERING = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+
+
 def _with_something_to_read(text: str) -> str:
-    """Refuse text a person would see as empty, spaces and characters that show nothing, and text
-    that cannot be stored."""
-    if not any(character.isprintable() and not character.isspace() for character in text):
+    """Refuse text a person would see as empty, spaces and characters that show nothing, text they
+    could read in another order than it is written, and text that cannot be stored."""
+    if not any(
+        character.isprintable()
+        and not character.isspace()
+        and character not in _BLANK_THOUGH_PRINTABLE
+        for character in text
+    ):
         raise ValueError("must contain at least one visible character")
+    if not _REORDERING.isdisjoint(text):
+        raise ValueError("must not contain characters that change the direction of text")
     return _storable(text)
+
+
+def _on_one_line(text: str) -> str:
+    """Refuse a line break of any kind, a trailing one included."""
+    if text.splitlines() != [text]:
+        raise ValueError("must be a single line")
+    return text
 
 
 _STORABLE = AfterValidator(_storable)
 _READABLE = AfterValidator(_with_something_to_read)
+_SINGLE_LINE = AfterValidator(_on_one_line)
 POLICY_URI = "support://policies/ticket_routing.md"
 RunId = Annotated[
     str,
@@ -40,7 +63,9 @@ RunId = Annotated[
 ]
 SearchQuery = Annotated[str, Field(min_length=1, max_length=300, pattern=r"\S"), _READABLE]
 SearchLimit = Annotated[int, Field(ge=1, le=20)]
-IssueTitle = Annotated[str, Field(min_length=5, max_length=140, pattern=r"\S"), _READABLE]
+IssueTitle = Annotated[
+    str, Field(min_length=5, max_length=140, pattern=r"\S"), _READABLE, _SINGLE_LINE
+]
 IssueDescription = Annotated[str, Field(min_length=5, max_length=4000, pattern=r"\S"), _READABLE]
 # Linear's priority scale: 0 is no priority, then 1, urgent, to 4, low. An operation is stored,
 # hashed and sent on it, so an operation proposed before priorities had names keeps its key.
