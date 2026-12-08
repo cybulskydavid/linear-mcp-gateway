@@ -24,10 +24,11 @@ the pre-commit hooks run on what you changed. They do not run the tests.
 | `new-migration` | for any change to the database schema |
 | `refactor-safely` | for a change of structure, not behaviour |
 | `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+| `mcp-builder` | Anthropic's guide to MCP servers, from `anthropics/skills` at `c82f95b` |
 
-`.claude/settings.json` also enables Anthropic's `example-skills` plugin from `anthropics/skills`.
-Its `mcp-builder` skill is written for MCP servers in general. Where it disagrees with this
-repository, this repository wins:
+`mcp-builder` is kept as published, under the Apache 2.0 licence beside it, so do not edit it;
+replace it from a newer commit instead. It is written for MCP servers in general. Where it
+disagrees with this repository, this repository wins:
 
 - Do not use MCP logging. The `2026-07-28` revision removed it.
 - Never ask a client for a credential.
