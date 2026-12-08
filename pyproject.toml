@@ -102,7 +102,7 @@ forbidden_modules = ["proxy.identity"]
 allow_indirect_imports = true
 
 [tool.mypy]
-files = ["components/enterprise-mcp-proxy/src", "dev"]
+files = ["components/enterprise-mcp-proxy/src", "dev", ".claude/hooks"]
 strict = true
 plugins = ["pydantic.mypy"]
 

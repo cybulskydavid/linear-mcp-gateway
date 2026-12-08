@@ -12,6 +12,19 @@ not try to get around the policy.
 
 If the check was not run, or failed, say so.
 
+Hooks in `.claude/settings.json` hold you to part of this: a Python file is formatted and linted
+as soon as you write it, an edit to a revision on `origin/main` is refused, and before you finish
+the pre-commit hooks run on what you changed. They do not run the tests.
+
+## Skills
+
+| Skill | When |
+|---|---|
+| `add-behaviour` | before adding or changing what the gateway does |
+| `new-migration` | for any change to the database schema |
+| `refactor-safely` | for a change of structure, not behaviour |
+| `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+
 ## Where code goes
 
 | Package, under `proxy/` | Holds | May import |
