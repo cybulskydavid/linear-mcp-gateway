@@ -11,6 +11,12 @@ repos:
         language: system
         types_or: [python, pyi]
         require_serial: true
+      - id: ruff-format
+        name: Ruff format
+        entry: uv run --frozen ruff format --check
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
       - id: check-yaml
         name: Check YAML
         entry: uv run --frozen python -m pre_commit_hooks.check_yaml
