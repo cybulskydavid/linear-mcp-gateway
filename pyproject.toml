@@ -19,10 +19,7 @@ enterprise-mcp-proxy = { workspace = true }
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-# `.claude/skills/mcp-builder` is Anthropic's skill, kept as published so it can be compared with
-# the original. `force-exclude` keeps it out when pre-commit names its files.
-extend-exclude = [".venv-review", "data", ".claude/skills/mcp-builder"]
-force-exclude = true
+extend-exclude = [".venv-review", "data"]
 
 [tool.ruff.lint]
 # `E` and `W` are the whole of pycodestyle, so the `line-length` above is enforced rather than
