@@ -58,6 +58,11 @@ widen them or add to `ignore_imports` to make an import work.
   `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
 - Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
   reason beside it.
+- CI holds you to the last two rules: `dev/ratchet.py` refuses a pull request that exempts more
+  from Ruff, mypy or the import contracts than its base, adds a suppression without codes and a
+  reason, or changes a released revision. Run it as
+  `uv run --frozen python dev/ratchet.py --base origin/<target branch>`. Only a person lets a
+  loosening through, with the `loosens-checks` label.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 

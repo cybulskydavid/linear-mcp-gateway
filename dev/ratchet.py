@@ -1,0 +1,379 @@
+"""Refuse a change that loosens the checks instead of fixing the code.
+
+    python dev/ratchet.py --base origin/<branch the change is for> [--released origin/main]
+
+It compares the working tree with where it left `--base`, and fails when the change:
+
+- exempts more from Ruff: a rule no longer selected, a rule ignored everywhere or in one more file,
+  a path excluded, a complexity limit raised, or a configuration below the root that does not
+  extend the root one;
+- exempts more from mypy: a new override, fewer files checked, or any other change to
+  `[tool.mypy]`;
+- weakens an import contract: removes it, ignores more imports, or lets indirect imports through;
+- adds a file whose settings take precedence over `pyproject.toml`, such as `mypy.ini`;
+- adds a `# noqa` or `# type: ignore` that does not name its codes and give a reason, silences a
+  complexity rule inline, or configures Ruff or mypy in a comment;
+- changes or removes an Alembic revision that is on `--released`, where a database may already be.
+
+A loosening that is right is a person's decision: CI lets it through when the pull request has the
+`loosens-checks` label. Only the standard library is used, so CI runs this without installing the
+project.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import re
+import subprocess
+import sys
+import tokenize
+import tomllib
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+REVISIONS = "components/enterprise-mcp-proxy/src/proxy/migrations/versions/"
+PYTHON = ("*.py", "*.pyi")
+# Each of these, beside `pyproject.toml`, takes precedence over it for a tool it configures.
+PRECEDING = ("mypy.ini", ".mypy.ini", "setup.cfg", ".importlinter", "ruff.toml", ".ruff.toml")
+RUFF_FILES = ("ruff.toml", ".ruff.toml")
+# The Ruff settings that hold limits, such as the most branches a function may have.
+LIMITS = ("mccabe", "pylint")
+COMPLEXITY = re.compile(r"C90\d|PLR09\d\d|PLR1702")
+NOQA = re.compile(
+    r"#\s*noqa\b(?::\s*(?P<codes>[A-Z]+\d+(?:\s*,\s*[A-Z]+\d+)*))?(?P<rest>.*)", re.IGNORECASE
+)
+TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[(?P<codes>[^\]]*)\])?(?P<rest>.*)")
+CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:", re.IGNORECASE)
+REASON = re.compile(r"[A-Za-z]{2,}")
+HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
+LABEL = "loosens-checks"
+
+Table = dict[str, Any]
+
+
+class Unreadable(Exception):
+    """Git or a configuration file could not be read, so nothing was compared."""
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode:
+        raise Unreadable(f"git {args[0]} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def _parsed(text: str, where: str) -> Table:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise Unreadable(f"{where} is not valid TOML: {exc}") from exc
+
+
+def _toml_at(root: Path, commit: str, path: str) -> Table:
+    """A TOML file as it was at a commit; nothing if it did not exist there."""
+    listed = _git(root, "ls-tree", "--name-only", commit, "--", path)
+    if not listed.strip():
+        return {}
+    return _parsed(_git(root, "show", f"{commit}:{path}"), f"{path} at {commit}")
+
+
+def _toml_here(root: Path, path: str) -> Table:
+    file = root / path
+    return _parsed(file.read_text(encoding="utf-8"), path) if file.is_file() else {}
+
+
+def _tool(document: Table, name: str) -> Table:
+    tool: Table = document.get("tool", {}).get(name, {})
+    return tool
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value]
+
+
+# Ruff
+
+
+def _listed(config: Table, key: str) -> set[str]:
+    """What a Ruff setting lists, at the top level or under `lint`, its `extend-` form included."""
+    found: set[str] = set()
+    for table in (config, config.get("lint", {})):
+        for name in (key, f"extend-{key}"):
+            found.update(table.get(name, []))
+    return found
+
+
+def _per_file(config: Table) -> set[tuple[str, str]]:
+    """Each file pattern with each rule it is exempt from."""
+    pairs: set[tuple[str, str]] = set()
+    for table in (config, config.get("lint", {})):
+        for name in ("per-file-ignores", "extend-per-file-ignores"):
+            for pattern, codes in table.get(name, {}).items():
+                pairs.update((pattern, code) for code in codes)
+    return pairs
+
+
+def _limits(config: Table) -> Table:
+    lint = config.get("lint", {})
+    limits: Table = {}
+    for section in LIMITS:
+        for key, value in {**config.get(section, {}), **lint.get(section, {})}.items():
+            limits[f"{section}.{key}"] = value
+    return limits
+
+
+def _raised(before: Any, after: Any) -> bool:
+    """Whether a limit allows more now: a lower number is stricter, any other change is not."""
+    if isinstance(before, int | float) and isinstance(after, int | float):
+        return after > before
+    return bool(after != before)
+
+
+def ruff_loosening(where: str, base: Table, head: Table) -> list[str]:
+    """How a Ruff configuration exempts more than it did."""
+    found = [
+        f"{where}: Ruff no longer selects {code}"
+        for code in sorted(_listed(base, "select") - _listed(head, "select"))
+    ]
+    found += [
+        f"{where}: Ruff ignores {code}"
+        for code in sorted(_listed(head, "ignore") - _listed(base, "ignore"))
+    ]
+    found += [
+        f"{where}: Ruff ignores {code} in {pattern}"
+        for pattern, code in sorted(_per_file(head) - _per_file(base))
+    ]
+    found += [
+        f"{where}: Ruff excludes {path}"
+        for path in sorted(_listed(head, "exclude") - _listed(base, "exclude"))
+    ]
+    before = _limits(base)
+    found += [
+        f"{where}: Ruff's {name} is now {value!r}"
+        for name, value in sorted(_limits(head).items())
+        if name not in before or _raised(before[name], value)
+    ]
+    return found
+
+
+def _ruff_config(document: Table, path: str) -> Table:
+    if PurePosixPath(path).name in RUFF_FILES:
+        return document
+    return _tool(document, "ruff")
+
+
+def _is_ruff_config(path: str) -> bool:
+    """Whether Ruff reads the file; one at the root other than `pyproject.toml` is in PRECEDING."""
+    name = PurePosixPath(path).name
+    return name == "pyproject.toml" or (name in RUFF_FILES and "/" in path)
+
+
+def _ruff_findings(root: Path, since: str) -> list[str]:
+    here = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    before = _git(root, "ls-tree", "-r", "--name-only", since).splitlines()
+    found: list[str] = []
+    for path in sorted({*here, *before}):
+        if not _is_ruff_config(path):
+            continue
+        new = _ruff_config(_toml_here(root, path), path)
+        if path != "pyproject.toml" and new and "extend" not in new:
+            found.append(f"{path}: a Ruff configuration below the root must extend the root one")
+        found += ruff_loosening(path, _ruff_config(_toml_at(root, since, path), path), new)
+    return found
+
+
+# mypy and import-linter
+
+
+def _overrides(mypy: Table) -> set[tuple[str, str, str]]:
+    """Each module an override names, with each setting it gives that module."""
+    items: set[tuple[str, str, str]] = set()
+    for override in mypy.get("overrides", []):
+        settings = {key: value for key, value in override.items() if key != "module"}
+        for module in _as_list(override.get("module", [])):
+            for key, value in settings.items():
+                items.update((module, key, repr(each)) for each in _as_list(value))
+    return items
+
+
+def mypy_loosening(base: Table, head: Table) -> list[str]:
+    """How `[tool.mypy]` checks less than it did."""
+    found = [
+        f"mypy: {module} has {key} = {value}"
+        for module, key, value in sorted(_overrides(head) - _overrides(base))
+    ]
+    found += [
+        f"mypy no longer checks {path}"
+        for path in sorted(
+            set(_as_list(base.get("files", []))) - set(_as_list(head.get("files", [])))
+        )
+    ]
+    settled = {key: value for key, value in base.items() if key not in {"overrides", "files"}}
+    current = {key: value for key, value in head.items() if key not in {"overrides", "files"}}
+    found += [
+        f"mypy: {key} changed in [tool.mypy]"
+        for key in sorted(settled.keys() | current.keys())
+        if settled.get(key) != current.get(key)
+    ]
+    return found
+
+
+def contracts_loosening(base: Table, head: Table) -> list[str]:
+    """How the import contracts allow more than they did. A new contract, or one whose layers or
+    modules change, is a design change for review, not a loosening this can judge."""
+    now = {contract.get("name"): contract for contract in head.get("contracts", [])}
+    found: list[str] = []
+    for contract in base.get("contracts", []):
+        name = contract.get("name")
+        current = now.get(name)
+        if current is None:
+            found.append(f"import contract {name!r} is gone")
+            continue
+        ignored = set(current.get("ignore_imports", [])) - set(contract.get("ignore_imports", []))
+        found += [f"import contract {name!r} ignores {each}" for each in sorted(ignored)]
+        if current.get("allow_indirect_imports") and not contract.get("allow_indirect_imports"):
+            found.append(f"import contract {name!r} now allows indirect imports")
+    return found
+
+
+# Suppressions written in the code
+
+
+def added_lines(diff: str) -> dict[str, set[int]]:
+    """The lines each file gained, by their number in the new file, from `git diff -U0`."""
+    added: dict[str, set[int]] = {}
+    path: str | None = None
+    in_header = False
+    line = 0
+    for text in diff.splitlines():
+        if text.startswith("diff --git "):
+            in_header, path = True, None
+        elif in_header and text.startswith("+++ "):
+            path = text.removeprefix("+++ b/") if text.startswith("+++ b/") else None
+        elif hunk := HUNK.match(text):
+            in_header, line = False, int(hunk["start"])
+        elif not in_header and text.startswith("+") and path is not None:
+            added.setdefault(path, set()).add(line)
+            line += 1
+    return added
+
+
+def _comment_problems(comment: str) -> list[str]:
+    if CONFIGURING_COMMENT.search(comment):
+        return ["configures Ruff or mypy in a comment; configure them in pyproject.toml"]
+    problems: list[str] = []
+    for pattern, name in ((NOQA, "noqa"), (TYPE_IGNORE, "type: ignore")):
+        match = pattern.search(comment)
+        if match is None:
+            continue
+        codes = [code for code in re.split(r"[,\s]+", match["codes"] or "") if code]
+        if not codes:
+            problems.append(f"`# {name}` does not name the codes it silences")
+        elif not REASON.search(match["rest"]):
+            problems.append(f"`# {name}` gives no reason")
+        problems += [
+            f"silences {code} inline; split the function instead"
+            for code in codes
+            if COMPLEXITY.fullmatch(code.upper())
+        ]
+    return problems
+
+
+def suppression_problems(path: str, source: str, lines: set[int]) -> list[str]:
+    """What is wrong with the suppressions in the comments on the given lines of a file."""
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return [f"{path}: cannot be read as Python, so its suppressions were not checked"]
+    return [
+        f"{path}:{token.start[0]}: {problem}"
+        for token in tokens
+        if token.type == tokenize.COMMENT and token.start[0] in lines
+        for problem in _comment_problems(token.string)
+    ]
+
+
+def _suppression_findings(root: Path, since: str) -> list[str]:
+    diff = _git(root, "diff", "--unified=0", "--no-color", "--no-ext-diff", "-M", since, "--")
+    added = {
+        path: lines for path, lines in added_lines(diff).items() if path.endswith((".py", ".pyi"))
+    }
+    new_files = _git(root, "ls-files", "--others", "--exclude-standard", "--", *PYTHON)
+    found: list[str] = []
+    for path in sorted({*added, *new_files.splitlines()}):
+        file = root / path
+        if not file.is_file():
+            continue
+        source = file.read_text(encoding="utf-8", errors="replace")
+        lines = added.get(path) or set(range(1, len(source.splitlines()) + 1))
+        found += suppression_problems(path, source, lines)
+    return found
+
+
+# Released revisions
+
+
+def _released_findings(root: Path, released: str) -> list[str]:
+    changed = _git(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=DMT", released, "--", REVISIONS
+    )
+    return [
+        f"{path} is on {released}, so a database may already be at it: add a revision instead"
+        for path in changed.splitlines()
+    ]
+
+
+def findings(root: Path, base: str, released: str) -> list[str]:
+    """Every way the working tree loosens the checks it had where it left `base`."""
+    since = _git(root, "merge-base", base, "HEAD").strip()
+    old, new = _toml_at(root, since, "pyproject.toml"), _toml_here(root, "pyproject.toml")
+    found = [
+        f"{name} would take precedence over pyproject.toml; configure the tools there"
+        for name in PRECEDING
+        if (root / name).exists()
+    ]
+    found += _ruff_findings(root, since)
+    found += mypy_loosening(_tool(old, "mypy"), _tool(new, "mypy"))
+    found += contracts_loosening(_tool(old, "importlinter"), _tool(new, "importlinter"))
+    found += _suppression_findings(root, since)
+    found += _released_findings(root, released)
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--base", required=True, help="the branch the change is for")
+    parser.add_argument(
+        "--released", default="origin/main", help="the branch whose revisions are released"
+    )
+    args = parser.parse_args(argv)
+    try:
+        found = findings(ROOT, args.base, args.released)
+    except Unreadable as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    for finding in found:
+        print(finding)
+    if found:
+        print(
+            f"\nFix the code rather than loosen the checks. If loosening is right, a person adds "
+            f"the {LABEL} label to the pull request.",
+            file=sys.stderr,
+        )
+        return 1
+    print("Nothing loosens the checks.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

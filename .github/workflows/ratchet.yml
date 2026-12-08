@@ -1,0 +1,28 @@
+name: Ratchet
+
+on:
+  pull_request:
+    # The `loosens-checks` label lets a loosening through, so adding or removing it runs again.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ratchet-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ratchet:
+    name: Checks are not loosened
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The comparison needs the base branch with its history, and `main` for the revisions.
+          fetch-depth: 0
+      - name: Refuse looser checks
+        # Whether a loosening is right is a person's decision, made by labelling the pull request.
+        continue-on-error: ${{ contains(github.event.pull_request.labels.*.name, 'loosens-checks') }}
+        run: python3 dev/ratchet.py --base "origin/${GITHUB_BASE_REF}" --released origin/main
