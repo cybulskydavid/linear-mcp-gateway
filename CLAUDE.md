@@ -1,0 +1,45 @@
+# Claude Code instructions
+
+The rules for this repository, shared with other assistants:
+
+@.github/copilot-instructions.md
+
+## Before you say a change works
+
+Run `uv run --frozen python dev/check.py`. It runs the hooks and the whole test suite, as CI does.
+On Windows, if importing SQLAlchemy fails with an application control error, add `--container`. Do
+not try to get around the policy.
+
+If the check was not run, or failed, say so.
+
+## Where code goes
+
+| Package, under `proxy/` | Holds | May import |
+|---|---|---|
+| `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
+| `background` | loops that run beside requests | `governance`, `adapters`, `storage`, `observability` |
+| `governance` | what may happen to an operation, and when | `identity`, `adapters`, `storage`, `observability` |
+| `identity` | who is calling | `observability` |
+| `adapters` | calls to Linear | `observability` |
+| `storage`, `observability` | the database; traces and outbound calls | nothing above |
+
+`tests/test_layers.py` is the authority. Do not widen it to make an import work.
+
+## How to write it
+
+- Validate where data enters the gateway, once. A new rule needs a way it can go wrong that you can
+  name, and a test of it.
+- Whoever opens a connection, client, lock or task closes it, in `finally` or a context manager.
+- Do not block the event loop: database and HTTP calls that are synchronous run in a worker thread.
+- Bound everything that grows: pages, queues, caches, sessions, retries.
+- A function that trips a complexity rule is split, not exempted. The exemptions in
+  `pyproject.toml` list older code; do not add to them.
+- Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
+  commit.
+
+## How to change it
+
+- A refactor changes no behaviour, and goes in a pull request of its own.
+- Keep a pull request small enough to review: about 500 changed lines of code, tests aside. Split a
+  larger change, or say why it cannot be split.
+- Do what was asked. Name other problems you find instead of fixing them on the way.

@@ -103,13 +103,15 @@ database lock allows. The full list is under [Known gaps](docs/architecture.md#k
 ```shell
 uv sync --locked
 uv run --frozen python -m pre_commit install --hook-type pre-commit
-docker compose -f dev/compose.tests.yaml up -d
-uv run --frozen ruff check
-uv run --frozen pytest
+uv run --frozen python dev/check.py
 ```
 
+That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
+for a machine that cannot run them itself.
+
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
-names, or on the one `dev/compose.tests.yaml` starts above, which needs no configuration. CI runs
+names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no
+configuration. CI runs
 the same checks on Linux, with the hooks of `pre-commit`. The suite drives a real gateway with a real MCP client. In VS Code, install the
 recommended extensions and choose this repository's `.venv` as the interpreter.
 
