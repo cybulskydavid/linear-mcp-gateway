@@ -20,10 +20,10 @@ def _storable(text: str) -> str:
 
 # Characters Python counts as printable that show nothing: the Hangul fillers and the blank
 # Braille pattern. Unicode may hold others.
-_BLANK_THOUGH_PRINTABLE = frozenset("ᅟᅠ⠀ㅤﾠ")
+_BLANK_THOUGH_PRINTABLE = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 # The embeddings, overrides and isolates, which can show text in another order than it is stored
 # and sent in. The marks right-to-left text is written with, such as U+200F, are not among them.
-_REORDERING = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
+_REORDERING = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def _with_something_to_read(text: str) -> str:

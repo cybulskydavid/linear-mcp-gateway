@@ -419,7 +419,7 @@ def test_text_nobody_could_read_is_not_proposed(
     create_issue(client, error="Invalid arguments", **{field: blank})
 
 
-@pytest.mark.parametrize("control", list("‪‫‬‭‮⁦⁧⁨⁩"))
+@pytest.mark.parametrize("control", list("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))
 @pytest.mark.parametrize("field", ["title", "description"])
 def test_text_shown_in_another_order_is_not_proposed(
     client: TestClient, field: str, control: str
@@ -431,7 +431,7 @@ def test_text_shown_in_another_order_is_not_proposed(
     create_issue(client, error="Invalid arguments", **{field: f"Checkout fails {control}for EU"})
 
 
-@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", " ", " "])
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\u2029"])
 def test_a_title_of_more_than_one_line_is_not_proposed(
     client: TestClient, line_break: str
 ) -> None:
@@ -452,7 +452,7 @@ def test_right_to_left_text_and_a_description_of_several_lines_are_proposed(
 
     Checks it waits for a decision with the title as sent, so the stricter rules refuse neither.
     """
-    title = "תשלום נכשל‏ (EU)"
+    title = "תשלום נכשל\u200f (EU)"
     create_issue(client, title=title, description="First line\n\nSecond line")
     proposals = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
     assert [proposal.title for proposal in proposals] == [title]
