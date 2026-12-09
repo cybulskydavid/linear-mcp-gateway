@@ -185,9 +185,14 @@ def test_import_contracts_that_check_more_are_accepted() -> None:
                 "name": "layers",
                 "type": "layers",
                 "layers": ["proxy.web", "proxy.core | proxy.jobs", "proxy.store", "proxy.shared"],
+            },
+            {
+                "name": "within",
+                "type": "layers",
+                "layers": ["api", "db"],
+                "containers": ["a", "b"],
                 "exhaustive": True,
             },
-            {"name": "within", "type": "layers", "layers": ["api", "db"], "containers": ["a", "b"]},
             {
                 "name": "forbidden",
                 "type": "forbidden",

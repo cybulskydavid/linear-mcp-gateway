@@ -113,8 +113,10 @@ uv run --frozen python dev/check.py
 That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
 for a machine that cannot run them itself. To run the same check in Docker before each push,
 install the optional hook with `uv run --frozen python -m pre_commit install --hook-type pre-push`.
-It checks the working tree, so it refuses a push of a commit that is not checked out, or one that
-leaves changes uncommitted.
+It is a local convenience; CI is the check that counts. It checks the working tree, and before a
+push of one branch it refuses when that commit is not checked out or changes are uncommitted. When
+a push sends several branches it sees only the first, and when the remote has none of the history
+it cannot tell what is sent: push one branch at a time.
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant

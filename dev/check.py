@@ -44,7 +44,11 @@ def _git(*args: str) -> str:
 
 
 def _not_what_is_pushed() -> str | None:
-    """Why the working tree is not the code a push sends, when pre-commit runs this before one."""
+    """Why the working tree is not the code a push sends, when pre-commit runs this before one.
+
+    pre-commit names only the first branch a push sends, and none when the remote has none of its
+    history; then the working tree is checked as it is.
+    """
     pushed = os.environ.get("PRE_COMMIT_TO_REF")
     if not pushed:
         return None
