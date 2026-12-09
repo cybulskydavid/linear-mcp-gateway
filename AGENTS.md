@@ -70,7 +70,8 @@ where Codex does. Change both copies together: a test fails while they differ.
 The skills hold general rules for Python in vertical slices. These are this repository's:
 
 - Calls to Linear run in a worker thread, under the adapter's concurrency limit.
-- A new or changed tool changes the catalog that `tests/test_mcp_catalog.py` pins.
+- A new or changed tool changes the catalog tests: `tests/test_mcp_catalog.py` checks the schemas,
+  and `tests/test_proxy_server.py` the exact list of tool names.
 - A revision is written by hand beside the newest one (there is no `alembic.ini`), uses only `op`
   and SQL with bound parameters, and never commits. A revision on `origin/main` or an
   `origin/feat/X.Y.Z` branch is released. Replicas are stopped to upgrade, and operators roll back

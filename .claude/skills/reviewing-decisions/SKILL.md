@@ -23,6 +23,15 @@ Skip what a check already decides, such as formatting. A change to what a check 
 decision: a new `# noqa`, `# type: ignore` or ignore entry, a rule or import contract removed or
 weakened, a change to hooks or CI.
 
+Where the change touches them, also check three runtime faults no check decides:
+
+- cancellation or an error that leaves a resource open, such as a connection, lock or task;
+- transaction boundaries: a read that decides a write left outside it, or a network call held
+  inside it;
+- an event or notification sent before the commit.
+
+Report each with `file:line` and its trigger, ahead of the decisions.
+
 ## 3. For each decision
 
 **Why this and not the alternative?** Name the alternative. Then:
