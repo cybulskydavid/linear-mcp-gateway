@@ -221,7 +221,7 @@ def proposal_details(proposal: StoredOperation, stored: dict[str, Any]) -> str:
     )
 
 
-def decision_forms(
+def decision_forms(  # noqa: PLR0913 - each part of the forms is a keyword argument
     proposal: StoredOperation,
     principal: OperatorPrincipal,
     *,

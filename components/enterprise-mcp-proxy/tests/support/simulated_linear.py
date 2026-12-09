@@ -75,9 +75,9 @@ def linear_markdown(text: str) -> str:
             lines += ["", ""]
         previous = bullet
         if bullet:
-            line = "* " + line[2:]
+            line = "* " + line[2:]  # noqa: PLW2901 - the line is rewritten in place
         if _URL_ALONE.fullmatch(line):
-            line = f"[{line}](<{line}>)"
+            line = f"[{line}](<{line}>)"  # noqa: PLW2901 - the line is rewritten in place
         lines.append(line)
     return "\n".join(lines)
 
@@ -94,7 +94,7 @@ class SimulatedLinear:
     `missing` is the message for an issue the team does not hold.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - each behaviour of the simulation is a keyword
         self,
         *,
         answer: Answer | None = None,
@@ -144,7 +144,7 @@ class SimulatedLinear:
             **options,
         )
 
-    def handle(self, request: httpx2.Request) -> httpx2.Response:
+    def handle(self, request: httpx2.Request) -> httpx2.Response:  # noqa: PLR0911 - one answer per kind of request
         if request.url.path == "/oauth/token":
             return self._token(request)
         self.graphql_authorizations.append(request.headers["Authorization"])

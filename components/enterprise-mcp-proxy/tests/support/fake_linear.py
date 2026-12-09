@@ -36,16 +36,16 @@ class MockLinearAdapter(LinearAdapter):
         ),
     )
 
-    def search_issues(self, *, query: str, limit: int) -> list[AdapterIssue]:  # noqa: ARG002
+    def search_issues(self, *, query: str, limit: int) -> list[AdapterIssue]:
         return list(self._BACKLOG[:limit])
 
     def create_issue(
         self,
         *,
         title: str,
-        description: str,  # noqa: ARG002 - part of the LinearAdapter contract; the mock ignores it
+        description: str,  # part of the LinearAdapter contract; the mock ignores it
         priority: int,
-        issue_id: str,  # noqa: ARG002 - part of the LinearAdapter contract; the mock ignores it
+        issue_id: str,  # part of the LinearAdapter contract; the mock ignores it
         idempotency_key: str,
     ) -> AdapterIssue:
         digest = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:6].upper()

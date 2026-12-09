@@ -137,7 +137,7 @@ def _register_sign_in(app: FastAPI, sessions: OperatorSessions, oidc: OidcClient
         return response
 
 
-def _register_review(app: FastAPI, sessions: OperatorSessions, service: ProxyService) -> None:
+def _register_review(app: FastAPI, sessions: OperatorSessions, service: ProxyService) -> None:  # noqa: C901 - one branch per review page; to split in step 9
     """The pages that only show: the queue, the unfinished operations, and one proposal."""
 
     def unfinished(which: Unfinished, after: str | None = None) -> str:
@@ -238,14 +238,14 @@ def _register_review(app: FastAPI, sessions: OperatorSessions, service: ProxySer
         )
 
 
-def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: OperatorActions) -> None:
+def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: OperatorActions) -> None:  # noqa: C901 - one branch per decision; to split in step 9
     """The forms that change something."""
 
     def acting(principal: OperatorPrincipal) -> dict[str, str]:
         return {"approver_id": sessions.filed_under(principal), "approver_name": principal.name}
 
     @app.post("/operator/proposals/{approval_request_id}", include_in_schema=False)
-    async def decide(
+    async def decide(  # noqa: PLR0913, PLR0917 - the form's fields are the route's arguments
         request: Request,
         approval_request_id: str,
         decision: Annotated[str, Form()],

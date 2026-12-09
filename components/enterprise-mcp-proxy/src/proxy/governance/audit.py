@@ -38,7 +38,7 @@ def trace_id(run_id: str) -> str:
     return f"trace-{hashlib.sha256(run_id.encode('utf-8')).hexdigest()[:16]}"
 
 
-def record_event(
+def record_event(  # noqa: PLR0913 - each part of an event is a keyword argument
     into: StoreTransaction,
     event_type: str,
     *,

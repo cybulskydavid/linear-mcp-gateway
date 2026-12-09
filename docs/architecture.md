@@ -158,7 +158,8 @@ The import contracts move to this as the code does.
 behaviour:
 1. This decision.
 2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
-3. The exemption check follows files that move. Done, in the pull request that set up the checks.
+3. Dropped. It taught an exemption check to follow moved files; that check is gone, and review
+   reads moved exemptions.
 4. Types the checker can follow. It flags three places, in `governance/settlement.py` and
    `interfaces/mcp_layer.py`, as possibly `None` or of the wrong type; none of them fails at run
    time, so this changes no behaviour.
@@ -716,6 +717,13 @@ State them rather than let them be discovered.
 - **Writes are serialized across replicas.** Every write transaction takes one advisory lock, so
   replicas add capacity for reads, MCP sessions and calls to Linear, not for writes. A database
   that fails takes every replica with it; its availability is PostgreSQL's.
+- **Only review stops a change that loosens a check.** Ruff refuses a `# noqa` without a rule and
+  mypy a `# type: ignore` without a code, and CI refuses a change to a released migration. A new
+  exemption, a rule taken out, a weaker import contract or a workflow that checks less is visible
+  in the diff, and the pull request template asks about it, but nothing refuses it.
+- **No dependency update is proposed before 1.0.0 is released.** GitHub reads
+  `.github/dependabot.yml` from the default branch only, and `main` has none until then; a
+  vulnerable dependency is noticed only by whoever looks.
 - **A restore is safe only with the step after it.** Nothing in the database tells the gateway
   that it was restored, so `retire-open-proposals` has to run before the first replica starts on
   it, and what happened after the backup is lost with the database it replaced, unless that is kept.

@@ -416,7 +416,7 @@ def _csrf_as(client: TestClient, operator: str) -> str:
     return form_fields(client.get("/operator").text)["csrf"]
 
 
-def decide(
+def decide(  # noqa: PLR0913 - each part of a decision is a keyword argument
     client: TestClient,
     approval_id: str,
     operator: str = OPERATOR_SUBJECT,

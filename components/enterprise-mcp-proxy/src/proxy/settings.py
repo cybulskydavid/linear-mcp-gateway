@@ -159,10 +159,10 @@ class ProxySettings(BaseSettings):
         validate_issuer(self.oauth_issuer, "MCP_OAUTH_ISSUER")
         validate_issuer(self.operator_issuer, "MCP_OIDC_ISSUER")
         session_secret = self.operator_session_secret.get_secret_value()
-        if len(session_secret) < 32:
+        if len(session_secret) < 32:  # noqa: PLR2004 - the shortest secret allowed
             raise ValueError("MCP_OPERATOR_SESSION_SECRET must have 32 or more characters")
         state_secret = self.request_state_secret.get_secret_value()
-        if len(state_secret) < 32:
+        if len(state_secret) < 32:  # noqa: PLR2004 - the shortest secret allowed
             raise ValueError("MCP_REQUEST_STATE_SECRET must have 32 or more characters")
         if self.notify_webhook_url is not None:
             webhook = self.notify_webhook_url.get_secret_value()

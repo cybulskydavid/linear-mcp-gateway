@@ -84,11 +84,11 @@ class LinearGraphQLAdapter(LinearAdapter):
     def _request(self, operation: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         authorization = self._credential.authorization()
         response = self._post(operation, query, variables, authorization)
-        if response.status_code == 401:
+        if response.status_code == 401:  # noqa: PLR2004 - HTTP 401, a refused credential
             # Linear checks credentials before executing the operation, so one resend is safe.
             authorization = self._credential.authorization(rejected=authorization)
             response = self._post(operation, query, variables, authorization, resend_count=1)
-        if response.status_code == 401:
+        if response.status_code == 401:  # noqa: PLR2004 - HTTP 401, a refused credential
             raise LinearRefusedCredential()
         return graphql_data(response)
 
