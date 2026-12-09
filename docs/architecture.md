@@ -86,6 +86,86 @@ The packages depend one way: `interfaces` on everything below it, `governance` o
 in `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
+### Target layout, before 1.0.0
+
+The packages above grew around one operation, creating a Linear issue, and Linear runs through
+the core. `governance/execution.py` calls the Linear adapter, the audit events are named after the
+tool, and the schema has `linear_issue_id` and a `linear_backoff` table. Before 1.0.0 the code
+moves to the layout below. Until a step has landed, the tables above describe the code.
+
+**Decisions, and why.**
+
+- **The core is generic over operations.** Every governed operation, whatever it reaches, goes
+  through the same proposal, decision, execution and settlement, and leaves the same evidence. If
+  an operation brought its own lifecycle, each copy would need its own review of those controls.
+- **A slice is one kind of operation, not one integration.** Risk, policy and evidence are
+  decided per operation. No operation reaches two integrations, and an agent combines them where
+  it needs to. The client of an integration lives apart from the slices that use it, so a change in
+  how Linear is reached, such as through Linear's MCP server instead of GraphQL, does not touch the
+  core.
+- **The interfaces stay technical packages.** MCP, the REST endpoints and the operator's pages each
+  have one way to authenticate and one way to turn a refusal into a response. Within `mcp/`,
+  each tool has a module of its own.
+- **`shared` holds only what has no business meaning.** It imports nothing from the gateway. An
+  operation, an approval or an issue never goes there: code that names one belongs to the core or
+  to a slice.
+- **There is no switch in the gateway to halt an agent.** Nothing changes in Linear unless a
+  person approves that one operation. To stop an agent altogether, its client is withdrawn in the
+  identity provider. See [AI Act](#ai-act-what-the-gateway-supports).
+
+**Layout.**
+
+```text
+proxy/
+  core/           the lifecycle of an operation: states, identity, approval, execution,
+                  settlement, audit, policy, runs, rate limit; defines OperationKind
+  operations/     one package per kind: create_linear_issue/ (changes Linear),
+                  search_linear_issues/ (reads it)
+  integrations/   linear/: client, credential, responses, errors; later sentry/
+  persistence/    engine, transactions, store, records, schema, migrations
+  identity/       who is calling
+  observability/  traces and outbound calls; part of the evidence, so not in shared
+  shared/         base errors and types with no business meaning
+  interfaces/     mcp/ (a module per tool), rest/, operator_web/
+  server.py, settings.py, admin.py    what composes and configures the gateway
+```
+
+**`OperationKind`** is what a slice that changes something gives the core:
+- its tool name and the model of its request;
+- the id of its target, derived from the source case;
+- `execute(operation)`, which returns the outcome or raises one of three errors:
+  - `IntegrationUnavailable`, when the integration certainly acted on nothing;
+  - `IntegrationBusy`;
+  - `IntegrationCredentialRefused`;
+
+  any other failure leaves the operation `unknown`, as today;
+- `find(operation)` and the differences between what was approved and what was found, for
+  reconciliation.
+
+`server.py` registers the kinds. Audit events are named `tool.<tool name>.<event>`, which for
+creating an issue are the names stored today, so no stored event changes.
+
+**Dependencies.**
+- The packages are layered `interfaces → background → operations → core → identity |
+  integrations → persistence | observability → shared`.
+- Slices are independent of one another.
+- The core imports neither `operations` nor `integrations`.
+
+The import contracts move to this as the code does.
+
+**Order.** Each step is a pull request of its own, and no refactor shares one with a change of
+behaviour:
+1. This decision.
+2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
+3. The exemption check follows files that move.
+4. Fixes for the faults the type checker found.
+5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
+6. A schema revision with names that say nothing of Linear.
+7. The generic core, and `create_linear_issue` as its first slice.
+8. `search_linear_issues`, and `models.py` split by slice.
+9. The interfaces split by tool.
+10. The final import contracts.
+
 ## Trust boundaries
 
 User text, model output, Linear content, resource content and tool descriptions are all untrusted.
@@ -518,9 +598,47 @@ reliability: export failures are logged rather than raised into a governed reque
   may drop or a sampler skip, and which go wherever the collector keeps them: treat that store as
   holding operators' justifications.
 
+## AI Act: what the gateway supports
+
+The obligations below fall on providers and deployers of high-risk AI systems under Regulation
+(EU) 2024/1689. Whether an agent behind the gateway is one depends on what it is used for
+(Article 6 and Annex III), which this project cannot decide. The gateway gives the means for part
+of these obligations. Meeting them is the provider's and the deployer's, so this project does not
+claim that a deployment complies.
+
+**When they apply.** As amended by the Digital Omnibus on AI (OJ L 2026/1744), Chapter III
+Sections 1 to 3 apply from 2 December 2027 for systems that are high-risk under Annex III, and
+from 2 August 2028 for those under Annex I (Article 113(c)).
+
+| Obligation | What the gateway gives | What stays with the deployer |
+|---|---|---|
+| Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
+| Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and from step 2 of the [target layout](#target-layout-before-100) its database role cannot change or delete it. | The retention period, backups, and where the spans are kept. |
+| Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
+| Article 14(4)(e): intervene, or interrupt the system with a stop button or a similar procedure | No switch in the gateway: an agent can change nothing without a person's approval of that operation. | Withdrawing an agent's client in the identity provider, or stopping the gateway. |
+| Article 26(2): assign oversight to people with the competence, training and authority it needs | An operator role in the identity provider, which no agent's token may carry. Until 2.0.0 every operator may decide every operation. | Choosing those people and training them. |
+| Article 26(5): monitor operation, and suspend use if there is a risk | Notifications of what waits on an operator, the decision summary, the trace endpoint. | Monitoring, and suspending use. |
+
+Sources: the European Commission's AI Act Service Desk, articles
+[12](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-12),
+[14](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-14),
+[19](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-19),
+[26](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-26) and
+[113](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-113), based on the EUR-Lex
+consolidated version of 27 July 2026.
+
 ## Known gaps
 
 State them rather than let them be discovered.
+
+- **The audit trail can still be deleted by the database role the gateway runs as.** The gateway
+  never deletes it, but nothing stops that role from doing so. Step 2 of the
+  [target layout](#target-layout-before-100) closes this gap.
+- **Every operator may decide every operation.** One operator role covers all of them. Roles per
+  kind of operation are planned for 2.0.0.
+- **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot
+  change anything without a person's approval of that operation. Halting one is done in the
+  identity provider.
 
 - **Source cases are named by the agent.** Nothing checks that a case exists in the reporting
   system, and a case is per caller, so two credentials raising one case would each get an

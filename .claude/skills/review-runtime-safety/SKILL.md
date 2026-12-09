@@ -42,6 +42,15 @@ you checked and found sound, too, so the reader knows the review's reach.
 - Something said to the outside world (a span, a notification) happens after the commit, through
   `after_commit`.
 
+## Evidence
+
+- Every change to an operation's state records a run event with `record_event`, in the same
+  transaction, so the trail and the state cannot disagree.
+- Nothing updates or deletes rows of `run_events` or `past_proposals`: they are the audit trail the
+  gateway gives deployers for the AI Act's record-keeping, as `docs/architecture.md` describes.
+- An event names who acted and on what, and carries no secret and no more of what an agent wrote
+  than the decision needs.
+
 ## Validation and errors
 
 - Input is validated once, where it enters: the models in `models.py` or the route. A check deeper
