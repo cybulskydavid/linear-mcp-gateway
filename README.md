@@ -7,8 +7,8 @@ trusts your organization's OpenID Connect provider for both agents and operators
 
 It is meant to give deployers the means for part of their record-keeping and human-oversight
 obligations under the EU AI Act, as [the architecture](docs/architecture.md#ai-act-what-the-gateway-supports)
-sets out. It does not make a deployment compliant by itself. Until the audit trail is made
-append-only (step 2 of the target layout), the database role the gateway uses can still delete it.
+sets out. It does not make a deployment compliant by itself. The database role the gateway runs
+as can only add to the audit trail; whoever owns the database can still change it.
 
 The interesting part is what happens when things go wrong: an approval given just before a restart,
 an answer from Linear that never arrives, a backup restored over newer decisions. In each case the
@@ -59,14 +59,16 @@ follows this path over MCP and HTTP, and checks that Linear was sent exactly one
 
 ## Deploy it
 
-You need PostgreSQL, an OpenID Connect realm such as Keycloak's, a Linear OAuth application, and
+You need PostgreSQL with [two roles](docs/operations.md#the-state-database), an OpenID Connect realm such as Keycloak's, a Linear OAuth application, and
 HTTPS in front of the gateway. Then, for each release:
 
 ```shell
 docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:<version> .
 # fails when the release changes the schema: then stop every replica of the earlier version first
 docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin check
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin migrate
+# as the schema's owner, granting the gateway's role (MCP_DATABASE_URL)
+docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
+  enterprise-mcp-proxy:<version> python -m proxy.admin migrate
 # then start or replace the replicas, configured through the environment
 ```
 

@@ -76,6 +76,9 @@ The skills hold general rules for Python in vertical slices. These are this repo
   and SQL with bound parameters, and never commits. A revision on `origin/main` or an
   `origin/feat/X.Y.Z` branch is released. Replicas are stopped to upgrade, and operators roll back
   from a backup ("Upgrades" in `docs/operations.md`).
+- The gateway signs in as a role of its own that `migrate` grants. A table the gateway only adds to
+  is named in `AUDIT_TABLES` (`storage/schema.py`), or the role can change it. The tests run the
+  gateway as that role, and set up state as the owner.
 - A change that touches an AI Act obligation updates that table in `docs/architecture.md`. Pull
   requests fill in the template.
 

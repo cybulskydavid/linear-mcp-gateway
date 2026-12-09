@@ -33,7 +33,9 @@ jobs:
         run: |
           # Throwaway credentials that exist only for this job.
           database_password="$(openssl rand -hex 24)"
-          database_url="postgresql://proxy:${database_password}@postgres:5432/proxy"
+          gateway_password="$(openssl rand -hex 24)"
+          owner_url="postgresql://proxy:${database_password}@postgres:5432/proxy"
+          database_url="postgresql://gateway:${gateway_password}@postgres:5432/proxy"
           docker network create e2e
           docker run -d --name postgres --network e2e \
             -e POSTGRES_DB=proxy -e POSTGRES_USER=proxy -e POSTGRES_PASSWORD="$database_password" \
@@ -42,6 +44,8 @@ jobs:
             docker exec postgres pg_isready -U proxy -d proxy && break
             sleep 1
           done
+          docker exec postgres psql -v ON_ERROR_STOP=1 -U proxy -d proxy \
+            -c "CREATE ROLE gateway LOGIN PASSWORD '${gateway_password}'"
 
           # Nothing the gateway calls at startup is reached: the issuer is read on the first
           # request, and Linear only when there is something to carry out.
@@ -66,10 +70,20 @@ jobs:
           fi
           grep -q "proxy.admin migrate" unmigrated.log
 
-          docker run --rm --network e2e -e MCP_DATABASE_URL="$database_url" \
-            enterprise-mcp-proxy:ci python -m proxy.admin migrate
+          docker run --rm --network e2e -e MCP_MIGRATION_DATABASE_URL="$owner_url" \
+            -e MCP_DATABASE_URL="$database_url" enterprise-mcp-proxy:ci python -m proxy.admin migrate
           docker run --rm --network e2e -e MCP_DATABASE_URL="$database_url" \
             enterprise-mcp-proxy:ci python -m proxy.admin check
+
+          # The gateway's role can only add to the audit trail.
+          for statement in "UPDATE run_events SET caller_id = 'x'" "DELETE FROM past_proposals"; do
+            if docker exec -e PGPASSWORD="$gateway_password" postgres \
+                psql -h 127.0.0.1 -U gateway -d proxy -c "$statement" > denied.log 2>&1; then
+              echo "The gateway's role ran: $statement" >&2
+              exit 1
+            fi
+            grep -q "permission denied" denied.log
+          done
 
           docker run -d --name proxy --network e2e -p 127.0.0.1:8000:8000 \
             --env-file proxy.env enterprise-mcp-proxy:ci
@@ -119,7 +133,7 @@ jobs:
         run: |
           # Throwaway credentials that exist only for this job. Linear is never called: the check
           # only reads the policy and signs in.
-          for name in POSTGRES_PASSWORD KC_LOCAL_PASSWORD MCP_OIDC_CLIENT_SECRET \
+          for name in POSTGRES_PASSWORD GATEWAY_PASSWORD KC_LOCAL_PASSWORD MCP_OIDC_CLIENT_SECRET \
               DEV_USER_PASSWORD MCP_OPERATOR_SESSION_SECRET MCP_REQUEST_STATE_SECRET \
               LINEAR_CLIENT_SECRET; do
             value="$(openssl rand -hex 24)"

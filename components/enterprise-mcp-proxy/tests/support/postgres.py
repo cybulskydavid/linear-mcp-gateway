@@ -1,8 +1,10 @@
 """A PostgreSQL database of its own for each test.
 
 `MCP_TEST_DATABASE_URL` names a server and a database the tests may create databases from, such
-as the `postgres` one. The schema is migrated once, into a template; each test that asks for a
-database gets a copy of it, which is dropped when the test ends.
+as the `postgres` one, as a superuser, who owns every schema. The schema is migrated once, into a
+template, which grants the gateway's own role what it needs; each test that asks for a database
+gets a copy of it, which is dropped when the test ends. The gateway under test signs in as that
+role, as a deployment does; a test that changes the state behind its back signs in as the owner.
 """
 
 from __future__ import annotations
@@ -12,13 +14,16 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import create_engine, make_url, text
-from sqlalchemy.engine import URL, Engine
+from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.pool import NullPool
 
 from proxy.storage import database_engine, migrate
 
 DEFAULT_SERVER = "postgresql://proxy:test@127.0.0.1:55432/postgres"
 _TEMPLATE = f"proxy_test_template_{os.getpid()}"
+# One role for the whole session, since a role belongs to the server and not to a database.
+GATEWAY_ROLE = f"proxy_test_gateway_{os.getpid()}"
+_GATEWAY_PASSWORD = "gateway"
 
 _server: URL | None = None
 _databases: dict[Path, str] = {}
@@ -43,15 +48,18 @@ def _url_of(name: str) -> str:
 
 
 def create_template() -> None:
-    """Migrate a fresh template database, which every test's database is copied from."""
+    """Migrate a fresh template database, which every test's database is copied from, and create
+    the gateway's role."""
     admin = _admin()
     with admin.connect() as connection:
         connection.execute(text(f'DROP DATABASE IF EXISTS "{_TEMPLATE}" WITH (FORCE)'))
+        connection.execute(text(f'DROP ROLE IF EXISTS "{GATEWAY_ROLE}"'))
+        _create_login(connection, GATEWAY_ROLE, _GATEWAY_PASSWORD)
         connection.execute(text(f'CREATE DATABASE "{_TEMPLATE}"'))
     admin.dispose()
     engine = database_engine(_url_of(_TEMPLATE), pool_size=1)
     try:
-        migrate(engine)
+        migrate(engine, gateway_role=GATEWAY_ROLE)
     finally:
         engine.dispose()
 
@@ -60,7 +68,27 @@ def drop_template() -> None:
     admin = _admin()
     with admin.connect() as connection:
         connection.execute(text(f'DROP DATABASE IF EXISTS "{_TEMPLATE}" WITH (FORCE)'))
+        connection.execute(text(f'DROP ROLE IF EXISTS "{GATEWAY_ROLE}"'))
     admin.dispose()
+
+
+def _create_login(connection: Connection, role: str, password: str) -> None:
+    quoted = connection.execute(text("SELECT quote_literal(:p)"), {"p": password}).scalar_one()
+    connection.execute(text(f'CREATE ROLE "{role}" LOGIN PASSWORD {quoted}'))
+
+
+def _signed_in_as(url: str, role: str, password: str | None) -> str:
+    return make_url(url).set(username=role, password=password).render_as_string(hide_password=False)
+
+
+def gateway_url(url: str) -> str:
+    """The same database, signed in as the gateway's role."""
+    return _signed_in_as(url, GATEWAY_ROLE, _GATEWAY_PASSWORD)
+
+
+def owner_url(url: str) -> str:
+    """The same database, signed in as the schema's owner."""
+    return _signed_in_as(url, str(_server_url().username), _server_url().password)
 
 
 def empty_database() -> str:
@@ -68,16 +96,21 @@ def empty_database() -> str:
     return _create('CREATE DATABASE "{}"', Path(f"/empty/{uuid.uuid4().hex}"))
 
 
-def database_with_password(password: str) -> str:
-    """An empty database owned by a role of its own that signs in with `password`, dropped with
-    the test's other databases, and the role with it."""
+def role_with_password(password: str) -> str:
+    """A role that signs in with `password`, dropped after the test's databases."""
     role = f"proxy_test_role_{uuid.uuid4().hex[:16]}"
     admin = _admin()
     with admin.connect() as connection:
-        quoted = connection.execute(text("SELECT quote_literal(:p)"), {"p": password}).scalar_one()
-        connection.execute(text(f'CREATE ROLE "{role}" LOGIN PASSWORD {quoted}'))
+        _create_login(connection, role, password)
     admin.dispose()
     _roles.append(role)
+    return role
+
+
+def database_with_password(password: str) -> str:
+    """An empty database owned by a role of its own that signs in with `password`, dropped with
+    the test's other databases, and the role with it."""
+    role = role_with_password(password)
     name = make_url(_create(f'CREATE DATABASE "{{}}" OWNER "{role}"', Path(f"/{role}"))).database
     return (
         _server_url()
@@ -87,14 +120,15 @@ def database_with_password(password: str) -> str:
 
 
 def database_for(place: Path) -> str:
-    """The URL of the database a test keeps its state in, created on first use.
+    """The URL of the database a test keeps its state in, created on first use, signed in as the
+    gateway's role.
 
     Keyed by the test's temporary directory, so everything a test builds from the same directory
     shares one state, as one deployment's replicas share theirs.
     """
     if place not in _databases:
         _create(f'CREATE DATABASE "{{}}" TEMPLATE "{_TEMPLATE}"', place)
-    return _databases[place]
+    return gateway_url(_databases[place])
 
 
 def copy_database(place: Path, *, into: Path) -> str:
@@ -111,7 +145,7 @@ def copy_database(place: Path, *, into: Path) -> str:
             {"name": source},
         )
     admin.dispose()
-    return _create(f'CREATE DATABASE "{{}}" TEMPLATE "{source}"', into)
+    return gateway_url(_create(f'CREATE DATABASE "{{}}" TEMPLATE "{source}"', into))
 
 
 def _create(statement: str, place: Path) -> str:

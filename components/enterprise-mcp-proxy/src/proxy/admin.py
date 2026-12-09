@@ -1,8 +1,10 @@
 """Administer the gateway's state database: bring its schema up to date, check it, and make a
 restored copy safe to run on.
 
-It reads `MCP_DATABASE_URL` and nothing else. Backups are the database's own business, such as
-`pg_dump` or point-in-time recovery; this only does what the gateway needs on top of them.
+It reads `MCP_DATABASE_URL`, the gateway's own role, and to migrate also
+`MCP_MIGRATION_DATABASE_URL`, the role that owns the schema, and nothing else. Backups are the
+database's own business, such as `pg_dump` or point-in-time recovery; this only does what the
+gateway needs on top of them.
 
 A restored database authorizes nothing. It does not know what was decided or executed after the
 backup was taken, so an approval in it may already have created its issue. After a restore, and
@@ -19,28 +21,41 @@ import sys
 from sqlalchemy.exc import SQLAlchemyError
 
 from proxy.storage import (
+    AuditNotAppendOnly,
     ProxyStore,
     StateDatabaseNotReady,
     database_engine,
     migrate,
+    require_append_only_audit,
     require_current,
 )
 
 
-def _engine():
-    url = os.getenv("MCP_DATABASE_URL", "").strip()
+def _engine(variable: str = "MCP_DATABASE_URL"):
+    url = os.getenv(variable, "").strip()
     if not url:
-        raise SystemExit("Not done: set MCP_DATABASE_URL to the gateway's state database")
+        raise SystemExit(f"Not done: set {variable} to the gateway's state database")
     try:
         return database_engine(url, pool_size=1)
     except (ValueError, SQLAlchemyError):
-        raise SystemExit("Not done: MCP_DATABASE_URL must be a postgresql:// URL") from None
+        raise SystemExit(f"Not done: {variable} must be a postgresql:// URL") from None
+
+
+def _gateway_role() -> str:
+    """The role `MCP_DATABASE_URL` signs in as, which `migrate` grants what the gateway needs."""
+    engine = _engine()
+    engine.dispose()
+    role: str | None = engine.url.username
+    if not role:
+        raise SystemExit("Not done: MCP_DATABASE_URL must name the gateway's role")
+    return role
 
 
 def _migrate() -> str:
-    engine = _engine()
+    role = _gateway_role()
+    engine = _engine("MCP_MIGRATION_DATABASE_URL")
     try:
-        migrate(engine)
+        migrate(engine, gateway_role=role)
     finally:
         engine.dispose()
     return "The state database is up to date."
@@ -50,6 +65,7 @@ def _check() -> str:
     engine = _engine()
     try:
         require_current(engine)
+        require_append_only_audit(engine)
     finally:
         engine.dispose()
     return "The state database is up to date."
@@ -89,7 +105,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         print(_ACTIONS[args.action][0]())
-    except StateDatabaseNotReady as error:
+    except (StateDatabaseNotReady, AuditNotAppendOnly) as error:
         print(f"Not ready: {error}", file=sys.stderr)
         raise SystemExit(1) from None
     except (RuntimeError, SQLAlchemyError) as error:

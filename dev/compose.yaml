@@ -13,7 +13,10 @@ x-proxy-image: &proxy-image
     dockerfile: components/enterprise-mcp-proxy/Dockerfile
   image: enterprise-mcp-proxy:dev
 
-x-database-url: &database-url postgresql://proxy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in dev/.env}@postgres:5432/proxy
+# Two roles: `proxy` owns the schema and migrates it, `gateway` is what the gateway signs in as and
+# can only add to the audit trail.
+x-database-url: &database-url postgresql://gateway:${GATEWAY_PASSWORD:?set GATEWAY_PASSWORD in dev/.env}@postgres:5432/proxy
+x-owner-database-url: &owner-database-url postgresql://proxy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in dev/.env}@postgres:5432/proxy
 
 services:
   postgres:
@@ -22,8 +25,10 @@ services:
       POSTGRES_DB: proxy
       POSTGRES_USER: proxy
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in dev/.env}
+      GATEWAY_PASSWORD: ${GATEWAY_PASSWORD:?set GATEWAY_PASSWORD in dev/.env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./postgres/create-gateway-role.sh:/docker-entrypoint-initdb.d/create-gateway-role.sh:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "proxy", "-d", "proxy"]
       interval: 2s
@@ -36,6 +41,7 @@ services:
     <<: *proxy-image
     command: ["python", "-m", "proxy.admin", "migrate"]
     environment:
+      MCP_MIGRATION_DATABASE_URL: *owner-database-url
       MCP_DATABASE_URL: *database-url
     depends_on:
       postgres:
