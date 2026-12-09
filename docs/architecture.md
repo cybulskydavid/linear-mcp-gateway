@@ -76,6 +76,7 @@ The code is in packages, by what they are responsible for:
 | `adapters/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
 | `storage/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
 | `observability/` | traces, and every call to another service: a client that follows no redirect, and a trace that carries no URL, credential or payload |
+| top level | `server.py` puts the application together, `settings.py` reads the environment, `admin.py` administers the database, `models.py` holds the contracts of the tools and endpoints, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
 
 At the top are what composes and configures the gateway (`server.py`, `settings.py`), the contracts
 (`models.py`) and the failures they share (`errors.py`), and the two commands: `admin.py`, the
@@ -159,13 +160,17 @@ behaviour:
 2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
 3. Dropped. It taught an exemption check to follow moved files; that check is gone, and review
    reads moved exemptions.
-4. Fixes for the faults the type checker found.
+4. Types the checker can follow. It flags three places, in `governance/settlement.py` and
+   `interfaces/mcp_layer.py`, as possibly `None` or of the wrong type; none of them fails at run
+   time, so this changes no behaviour.
 5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
 6. A schema revision with names that say nothing of Linear.
 7. The generic core, and `create_linear_issue` as its first slice.
 8. `search_linear_issues`, and `models.py` split by slice.
 9. The interfaces split by tool.
 10. The final import contracts.
+11. The release: a changelog that names what changed for deployers, such as the removed
+    `read_audit_trail` tool, the `v1.0.0` tag, and how the image is published.
 
 ## Trust boundaries
 
@@ -596,6 +601,23 @@ pages continue in id order without skipping or repeating an event. It is accepte
 PostgreSQL's largest `bigint`, 2^63 - 1, and anything else is refused as invalid input. No MCP
 tool returns the trail: the model has no use for it, and the people who do read it from the spans
 or from this endpoint.
+
+The events, by type (`governance/audit.py` and `governance/service.py`):
+
+| Event | Written when |
+|---|---|
+| `policy.read` | an agent reads the policy; a read that names no run starts one |
+| `tool.search_linear_issues` | an agent searches Linear |
+| `tool.create_linear_issue.approval_required` | a proposal is stored, and waits for an operator |
+| `tool.create_linear_issue.existing_case` | a proposal names a source case that an operation already answers, and the agent is pointed at it |
+| `tool.create_linear_issue.idempotent_replay` | a request is sent again after its operation finished, and the stored result is returned; nothing is created |
+| `tool.create_linear_issue.approved`, `.rejected` | an operator decides, with a justification |
+| `tool.create_linear_issue.executed` | the issue is created in Linear |
+| `tool.create_linear_issue.not_sent` | the call to Linear certainly reached nothing, so the approval may be tried again |
+| `tool.create_linear_issue.unknown` | Linear may have acted and its answer was lost; nothing is sent again until an operator settles it |
+| `tool.create_linear_issue.reconciled` | an operator settles an unknown outcome against the issue found in Linear |
+| `tool.create_linear_issue.closed` | an operator ends an unknown outcome with no issue to settle it against |
+| `tool.create_linear_issue.sent_after_closing` | a call in flight when the operation was closed comes back afterwards, with an issue or still unknown |
 
 The decision summary is computed from the same events rather than from the operations table,
 because an expired proposal leaves the table when the same request is proposed again while the
