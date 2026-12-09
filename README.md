@@ -111,14 +111,17 @@ uv run --frozen python dev/check.py
 ```
 
 That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
-for a machine that cannot run them itself.
+for a machine that cannot run them itself. To run the same check in Docker before each push,
+install the optional hook with `uv run --frozen python -m pre_commit install --hook-type pre-push`.
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
 ([`.github/copilot-instructions.md`](.github/copilot-instructions.md)), with the skills in
 `.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
 request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py), unless a person adds
-the `loosens-checks` label. A reviewer can prepare a review with the `review-cartesian` skill.
+the `loosens-checks` label after reviewing the reported changes. For an initial rollout, review the
+existing Ruff and mypy exceptions in a dedicated pull request so later changes can use that approved
+configuration as their baseline. A reviewer can prepare a review with the `review-cartesian` skill.
 
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
 names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no

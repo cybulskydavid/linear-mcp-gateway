@@ -22,6 +22,20 @@ ROOT = Path(__file__).resolve().parents[2]
 # A revision on this branch may already have run against somebody's database.
 RELEASED = "origin/main"
 REVISIONS = "components/enterprise-mcp-proxy/src/proxy/migrations/versions/"
+# These files can change which checks apply to otherwise untouched sources.
+CHECK_CONFIGS = {
+    ".importlinter",
+    ".mypy.ini",
+    ".pre-commit-config.yaml",
+    ".python-version",
+    ".ruff.toml",
+    "mypy.ini",
+    "pyproject.toml",
+    "ruff.toml",
+    "setup.cfg",
+    "uv.lock",
+    "uv.toml",
+}
 # Enough of a report for Claude to act on, without filling its context.
 MAX_REPORT = 6000
 BLOCK = 2
@@ -57,20 +71,35 @@ def _edited(event: Event) -> str | None:
         return None
 
 
-def _changed() -> list[str]:
-    """Every file that differs from the last commit, staged or not, new ones included."""
-    listed = _run("git", "status", "--porcelain", "-z", "--untracked-files=all").stdout
-    paths: list[str] = []
-    entries = iter(listed.split("\0"))
-    for entry in entries:
-        if len(entry) < 4:  # noqa: PLR2004 - two status letters, a space, a path
-            continue
-        status, path = entry[:2], entry[3:]
-        if "R" in status or "C" in status:
-            next(entries, None)  # a rename or copy lists where it came from next
-        if (ROOT / path).is_file():
-            paths.append(path)
-    return paths
+def _change_base() -> str | None:
+    """Find the branch point so checks include changes that are already committed locally."""
+    for ref in ("@{upstream}", RELEASED):
+        result = _run("git", "merge-base", "HEAD", ref)
+        if result.returncode == 0:
+            return result.stdout.strip()
+    return None
+
+
+def _paths(result: subprocess.CompletedProcess[str]) -> list[str]:
+    return result.stdout.split("\0")[:-1] if result.returncode == 0 else []
+
+
+def _checks() -> list[list[str]]:
+    """Select pre-commit inputs for local commits, the working tree, and new files."""
+    untracked = _run("git", "ls-files", "--others", "--exclude-standard", "-z", "--")
+    extra = _paths(untracked)
+    base = _change_base()
+    diff = _run("git", "diff", "--name-only", "--no-renames", "-z", base or "HEAD", "--")
+    paths = sorted(set(_paths(diff) + extra))
+    if (
+        base is None
+        or diff.returncode
+        or untracked.returncode
+        or any(Path(path).name in CHECK_CONFIGS or not (ROOT / path).is_file() for path in paths)
+    ):
+        # pre-commit --all-files lists only tracked files.
+        return [["--all-files"], ["--files", *extra]] if extra else [["--all-files"]]
+    return [["--files", *paths]] if paths else []
 
 
 def before_edit(event: Event) -> int:
@@ -100,19 +129,19 @@ def after_edit(event: Event) -> int:
 
 
 def on_stop(event: Event) -> int:
-    changed = _changed()
-    if not changed:
-        return 0
-    result = _run("uv", "run", "--frozen", "pre-commit", "run", "--files", *changed)
-    if result.returncode == 0:
+    for arguments in _checks():
+        result = _run("uv", "run", "--frozen", "pre-commit", "run", *arguments)
+        if result.returncode:
+            break
+    else:
         return 0
     if event.get("stop_hook_active"):
         # Claude was sent back once already; tell the person rather than go round again.
-        message = "The pre-commit hooks still fail on the changed files."
+        message = "The pre-commit hooks still fail."
         print(json.dumps({"systemMessage": message}))
         return 0
     return _block(
-        "The pre-commit hooks fail on the files you changed. Fix what they report before you "
+        "The pre-commit hooks failed. Fix what they report before you "
         "finish, or say plainly that it is not fixed and why:\n" + result.stdout + result.stderr
     )
 

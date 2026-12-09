@@ -1,6 +1,6 @@
 # The database the test suite creates its own databases in, at the address it looks for first:
 #
-#   docker compose -f dev/compose.tests.yaml up -d
+#   docker compose -f dev/compose.tests.yaml up --detach --wait
 #
 # A file of its own, so a fresh checkout starts it without dev/.env: the development stack in
 # compose.yaml needs its secrets set before Compose reads any of it. Throwaway: it keeps nothing on
@@ -17,3 +17,8 @@ services:
       - "127.0.0.1:55432:5432"
     tmpfs:
       - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "proxy", "-d", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

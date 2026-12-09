@@ -101,6 +101,20 @@ source_modules = ["proxy.background"]
 forbidden_modules = ["proxy.identity"]
 allow_indirect_imports = true
 
+[[tool.importlinter.contracts]]
+name = "Gateway layers do not import Alembic migrations"
+type = "forbidden"
+source_modules = [
+  "proxy.adapters",
+  "proxy.background",
+  "proxy.governance",
+  "proxy.identity",
+  "proxy.observability",
+  "proxy.storage",
+]
+forbidden_modules = ["proxy.migrations"]
+allow_indirect_imports = true
+
 [tool.mypy]
 files = ["components/enterprise-mcp-proxy/src", "dev", ".claude/hooks"]
 strict = true

@@ -5,12 +5,15 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from ratchet import (
+    Unreadable,
     added_lines,
     contracts_loosening,
     findings,
+    main,
     module_moves,
     moved_contracts,
     moved_mypy,
@@ -91,14 +94,43 @@ def test_fewer_files_type_checked_is_refused() -> None:
     ]
 
 
-def test_a_weaker_import_contract_is_refused_and_a_redrawn_one_is_not() -> None:
-    """Removes one contract, lets another ignore an import and follow no indirect ones, and moves
-    the layers of a third. Checks the first two are reported, and the redrawn layers are not."""
+def test_mypy_set_up_where_there_was_none_is_reported() -> None:
+    """Starts checking with strict settings, an override and an exclusion."""
+    head = {
+        "strict": True,
+        "files": ["src"],
+        "plugins": ["pydantic.mypy"],
+        "exclude": ["src/legacy"],
+        "overrides": [{"module": "proxy.a", "disable_error_code": ["arg-type"]}],
+    }
+
+    assert mypy_loosening(moved_mypy({}, {}), head) == [
+        "mypy: proxy.a has disable_error_code = 'arg-type'",
+        "mypy: exclude changed in [tool.mypy]",
+        "mypy: plugins changed in [tool.mypy]",
+        "mypy: strict changed in [tool.mypy]",
+    ]
+
+
+def test_weaker_import_contracts_are_refused() -> None:
+    """Removes a contract, narrows a forbidden contract and lets a lower layer import a higher."""
     base = {
         "contracts": [
             {"name": "gone", "type": "forbidden"},
-            {"name": "weaker", "type": "forbidden", "allow_indirect_imports": False},
-            {"name": "redrawn", "type": "layers", "layers": ["proxy.a", "proxy.b"]},
+            {
+                "name": "weaker",
+                "type": "forbidden",
+                "source_modules": ["proxy.a", "proxy.b"],
+                "forbidden_modules": ["proxy.c", "proxy.d"],
+                "allow_indirect_imports": False,
+            },
+            {"name": "redrawn", "type": "layers", "layers": ["proxy.a", "proxy.b | proxy.c"]},
+            {
+                "name": "protected",
+                "type": "protected",
+                "protected_modules": ["proxy.db"],
+                "allowed_importers": ["proxy.store"],
+            },
         ]
     }
     head = {
@@ -106,18 +138,116 @@ def test_a_weaker_import_contract_is_refused_and_a_redrawn_one_is_not() -> None:
             {
                 "name": "weaker",
                 "type": "forbidden",
-                "ignore_imports": ["proxy.a -> proxy.b"],
+                "source_modules": ["proxy.a"],
+                "forbidden_modules": ["proxy.c"],
+                "ignore_imports": ["proxy.a -> proxy.c"],
                 "allow_indirect_imports": True,
             },
-            {"name": "redrawn", "type": "layers", "layers": ["proxy.slices", "proxy.shared"]},
+            {"name": "redrawn", "type": "layers", "layers": ["proxy.a", "proxy.b : proxy.c"]},
+            {
+                "name": "protected",
+                "type": "protected",
+                "protected_modules": ["proxy.db"],
+                "allowed_importers": ["proxy.store", "proxy.web"],
+            },
         ]
     }
 
     assert contracts_loosening(base, head) == [
         "import contract 'gone' is gone",
-        "import contract 'weaker' ignores proxy.a -> proxy.b",
+        "import contract 'weaker' ignores proxy.a -> proxy.c",
         "import contract 'weaker' now allows indirect imports",
+        "import contract 'weaker': forbidden_modules no longer has proxy.d",
+        "import contract 'weaker': source_modules no longer has proxy.b",
+        "import contract 'redrawn' no longer refuses proxy.b -> proxy.c",
+        "import contract 'redrawn' no longer refuses proxy.c -> proxy.b",
+        "import contract 'protected': allowed_importers now has proxy.web",
     ]
+
+
+def test_import_contracts_that_check_more_are_accepted() -> None:
+    """Adds a layer, a peer, a forbidden module and a container, and makes a contract exhaustive."""
+    base = {
+        "contracts": [
+            {"name": "layers", "type": "layers", "layers": ["proxy.web", "proxy.store"]},
+            {"name": "within", "type": "layers", "layers": ["api", "db"], "containers": ["a"]},
+            {
+                "name": "forbidden",
+                "type": "forbidden",
+                "source_modules": ["proxy.core"],
+                "forbidden_modules": ["proxy.web"],
+            },
+        ]
+    }
+    head = {
+        "contracts": [
+            {
+                "name": "layers",
+                "type": "layers",
+                "layers": ["proxy.web", "proxy.core | proxy.jobs", "proxy.store", "proxy.shared"],
+                "exhaustive": True,
+            },
+            {"name": "within", "type": "layers", "layers": ["api", "db"], "containers": ["a", "b"]},
+            {
+                "name": "forbidden",
+                "type": "forbidden",
+                "source_modules": ["proxy.core", "proxy.shared"],
+                "forbidden_modules": ["proxy.web", "proxy.jobs"],
+            },
+            {"name": "new", "type": "independence", "modules": ["proxy.x", "proxy.y"]},
+        ]
+    }
+
+    assert contracts_loosening(base, head) == []
+
+
+def test_a_layer_or_container_taken_away_is_refused() -> None:
+    """Drops the lowest layer of one contract and a container of another."""
+    base = {
+        "contracts": [
+            {"name": "layers", "type": "layers", "layers": ["proxy.web", "proxy.store"]},
+            {"name": "within", "type": "layers", "layers": ["api", "db"], "containers": ["a", "b"]},
+        ]
+    }
+    head = {
+        "contracts": [
+            {"name": "layers", "type": "layers", "layers": ["proxy.web"]},
+            {"name": "within", "type": "layers", "layers": ["api", "db"], "containers": ["a"]},
+        ]
+    }
+
+    assert contracts_loosening(base, head) == [
+        "import contract 'layers' no longer refuses proxy.store -> proxy.web",
+        "import contract 'within' no longer refuses b.db -> b.api",
+    ]
+
+
+def test_import_contracts_follow_package_moves_and_ignore_unordered_changes() -> None:
+    """Renames a package and reorders peers and module lists, keeping layer order."""
+    base = {
+        "contracts": [
+            {"name": "layers", "type": "layers", "layers": ["proxy.a", "proxy.b | proxy.old"]},
+            {
+                "name": "forbidden",
+                "type": "forbidden",
+                "source_modules": ["proxy.a", "proxy.b"],
+                "forbidden_modules": ["proxy.old"],
+            },
+        ]
+    }
+    head = {
+        "contracts": [
+            {
+                "name": "forbidden",
+                "type": "forbidden",
+                "source_modules": ["proxy.b", "proxy.a"],
+                "forbidden_modules": ["proxy.new"],
+            },
+            {"name": "layers", "type": "layers", "layers": ["proxy.a", "proxy.new|proxy.b"]},
+        ]
+    }
+
+    assert contracts_loosening(moved_contracts(base, {"proxy.old": "proxy.new"}), head) == []
 
 
 def test_added_lines_are_read_by_their_number_in_the_new_file() -> None:
@@ -267,16 +397,20 @@ def _write(root: Path, path: str, text: str) -> None:
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
 def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> None:
-    """Commits a project with a released revision, branches off, then loosens Ruff, adds a bare
-    suppression in a new file and changes the revision. Checks each is found, and that a branch
-    which only adds code finds nothing."""
+    """Compares divergent branches. A stricter rule added to main is outside the change."""
     _git(tmp_path, "init", "--quiet", "--initial-branch=main")
     _write(tmp_path, "pyproject.toml", '[tool.ruff.lint]\nselect = ["E", "PL"]\n')
     _write(tmp_path, REVISION, 'revision = "0001"\n')
     _git(tmp_path, "add", "--all")
     _git(tmp_path, "commit", "--quiet", "--message", "released")
-    _git(tmp_path, "switch", "--quiet", "--create", "change")
+    _git(tmp_path, "branch", "change")
+    _write(tmp_path, "pyproject.toml", '[tool.ruff.lint]\nselect = ["E", "PL", "RUF"]\n')
+    _git(tmp_path, "add", "pyproject.toml")
+    _git(tmp_path, "commit", "--quiet", "--message", "lint changes on main")
+    _git(tmp_path, "switch", "--quiet", "change")
     _write(tmp_path, "clean.py", "def f() -> int:\n    return 1\n")
+    _git(tmp_path, "add", "clean.py")
+    _git(tmp_path, "commit", "--quiet", "--message", "clean branch change")
 
     assert findings(tmp_path, "main", "main") == []
 
@@ -291,6 +425,20 @@ def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> Non
         "loose.py:1: `# noqa` does not name the codes it silences",
         f"{REVISION} is on main, so a database may already be at it: add a revision instead",
     ]
+
+
+def test_approval_accepts_findings_and_still_requires_a_successful_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Approves a reported change, then checks that an unreadable input still fails."""
+    unreadable_exit_code = 2
+    monkeypatch.setattr(
+        "ratchet.findings", Mock(side_effect=[["finding"], ["finding"], Unreadable("missing base")])
+    )
+
+    assert main(["--base", "main"]) == 1
+    assert main(["--base", "main", "--allow-loosening"]) == 0
+    assert main(["--base", "main", "--allow-loosening"]) == unreadable_exit_code
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")

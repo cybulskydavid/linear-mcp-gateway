@@ -1,0 +1,80 @@
+"""The Claude Stop hook selects the files that need pre-commit checks."""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import subprocess
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+GATE = Path(__file__).resolve().parents[2] / ".claude/hooks/gate.py"
+
+
+@pytest.fixture
+def gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
+    """Loads the hook against an isolated checkout."""
+    spec = importlib.util.spec_from_file_location("claude_gate", GATE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    return module
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_stop_includes_committed_staged_unstaged_and_new_files(
+    gate: ModuleType, tmp_path: Path
+) -> None:
+    """Changes files in four Git states and checks each reaches pre-commit."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    paths = ("committed.py", "staged.py", "unstaged path.py")
+    for path in paths:
+        (tmp_path / path).write_text("x = 0\n", encoding="utf-8")
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "upstream")
+    _git(tmp_path, "switch", "--quiet", "--create", "work")
+    _git(tmp_path, "branch", "--set-upstream-to=main")
+    (tmp_path / "committed.py").write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "commit", "--quiet", "--all", "--message", "local change")
+    (tmp_path / "staged.py").write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", "staged.py")
+    (tmp_path / "unstaged path.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "new.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert gate._checks() == [
+        ["--files", "committed.py", "new.py", "staged.py", "unstaged path.py"]
+    ]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+@pytest.mark.parametrize("remove", [False, True])
+def test_stop_checks_all_files_after_config_change_or_removal(
+    gate: ModuleType, tmp_path: Path, remove: bool
+) -> None:
+    """Changes check configuration or removes a source and checks all files are selected."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    source = tmp_path / "source.py"
+    source.write_text("x = 0\n", encoding="utf-8")
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "upstream")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    if remove:
+        source.unlink()
+    else:
+        (tmp_path / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
+    (tmp_path / "new.py").write_text("x = 1\n", encoding="utf-8")
+
+    extra = ["new.py"] if remove else ["new.py", "pyproject.toml"]
+    assert gate._checks() == [["--all-files"], ["--files", *extra]]

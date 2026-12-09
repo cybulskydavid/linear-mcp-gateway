@@ -14,7 +14,10 @@ If the check was not run, or failed, say so.
 
 Hooks in `.claude/settings.json` hold you to part of this: a Python file is formatted and linted
 as soon as you write it, an edit to a revision on `origin/main` is refused, and before you finish
-the pre-commit hooks run on what you changed. They do not run the tests.
+the pre-commit hooks cover local commits and working-tree changes since the branch point with the
+upstream branch, or `origin/main` if there is no upstream. They check the whole tree after a
+removal or a change to the checks' configuration, or when no branch point can be found. They do
+not run the tests.
 
 ## Skills
 
@@ -65,11 +68,10 @@ when it is unclear where something goes, ask.
   `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
 - Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
   reason beside it.
-- CI holds you to the last two rules: `dev/ratchet.py` refuses a pull request that exempts more
-  from Ruff, mypy or the import contracts than its base, adds a suppression without codes and a
-  reason, or changes a released revision. Run it as
-  `uv run --frozen python dev/ratchet.py --base origin/<target branch>`. Only a person lets a
-  loosening through, with the `loosens-checks` label.
+- CI holds you to the last two rules: `dev/ratchet.py` flags added exemptions, import contracts that
+  refuse less than they did, suppressions without codes and a reason, and changes to released
+  revisions. Run it as `uv run --frozen python dev/ratchet.py --base origin/<target branch>`.
+  A person can approve the reported changes with the `loosens-checks` label.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 
