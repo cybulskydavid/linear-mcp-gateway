@@ -27,6 +27,7 @@ from ratchet import (
     renamed,
     ruff_loosening,
     suppression_problems,
+    tools_findings,
 )
 
 ROOT_RUFF = '[tool.ruff]\nline-length = {}\n[tool.ruff.lint]\nselect = ["E", "PL"]\n'
@@ -388,13 +389,32 @@ def test_a_suppression_without_codes_or_reason_is_refused(comment: str, problem:
     assert problem in found[0]
 
 
-@pytest.mark.parametrize("comment", ["# fmt: off", "# fmt: skip", "#fmt:off"])
+@pytest.mark.parametrize(
+    "comment", ["# fmt: off", "# fmt: skip", "#fmt:off", "# isort: skip_file", "# isort: off"]
+)
 def test_a_comment_that_turns_the_formatter_off_is_refused(comment: str) -> None:
-    """Adds a comment that keeps `ruff format` off some lines. Checks it is reported."""
+    """Adds a comment that keeps the formatter or the import order off some lines. Checks it is
+    reported."""
     source = f"a = [1,2]  {comment}\n"
 
     assert suppression_problems("a.py", source, {1}) == [
-        "a.py:1: turns the formatter off in a comment"
+        "a.py:1: turns the formatter or the import order off in a comment"
+    ]
+
+
+def _lock(**versions: str) -> dict[str, object]:
+    return {"package": [{"name": name, "version": v} for name, v in versions.items()]}
+
+
+def test_a_checking_tool_taken_back_or_unlocked_is_refused_and_a_newer_one_is_not() -> None:
+    """Upgrades Ruff and an unrelated package, takes mypy back a version and stops locking
+    import-linter. Checks only the last two are reported."""
+    base = _lock(ruff="0.16.7", mypy="2.4.1", **{"import-linter": "2.17", "httpx": "0.28.1"})
+    head = _lock(ruff="0.17.0", mypy="2.3.9", httpx="0.27.0")
+
+    assert tools_findings(base, head) == [
+        "uv.lock no longer locks import-linter",
+        "uv.lock takes mypy back from 2.4.1 to 2.3.9",
     ]
 
 
@@ -706,17 +726,19 @@ def test_a_nested_configuration_is_reported_whenever_real_ruff_checks_less(
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
-def test_a_change_to_what_ci_runs_is_found_and_a_new_hook_version_is_not(tmp_path: Path) -> None:
-    """Bumps a hook's version and adds a comment, then gives mypy an exclusion and edits a
-    workflow. Checks only the second pair is reported."""
+def test_a_change_to_what_ci_runs_is_found_and_a_new_version_is_not(tmp_path: Path) -> None:
+    """Bumps a hook's and an action's version and adds a comment, then gives mypy an exclusion and
+    edits a workflow. Checks only the second pair is reported."""
     hooks = "repos:\n  - repo: local\n    rev: {}\n    hooks:\n      - id: mypy\n"
+    workflow = "on: pull_request\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@{}\n"
     _git(tmp_path, "init", "--quiet", "--initial-branch=main")
     _write(tmp_path, ".pre-commit-config.yaml", hooks.format("v1"))
-    _write(tmp_path, ".github/workflows/ci.yml", "on: pull_request\n")
+    _write(tmp_path, ".github/workflows/ci.yml", workflow.format("v6"))
     _git(tmp_path, "add", "--all")
     _git(tmp_path, "commit", "--quiet", "--message", "hooks")
     _git(tmp_path, "switch", "--quiet", "--create", "change")
     _write(tmp_path, ".pre-commit-config.yaml", "# the hooks\n" + hooks.format("v2"))
+    _write(tmp_path, ".github/workflows/ci.yml", workflow.format("v7"))
 
     assert findings(tmp_path, "main") == []
 

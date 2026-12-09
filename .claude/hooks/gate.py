@@ -12,6 +12,7 @@ to work. Any other failure of this script is shown and blocks nothing.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -20,8 +21,10 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 # A revision on one of these branches may already have run against somebody's database: `main`,
-# and the branch that gathers the work for 1.0.0 until it is merged there.
-INTEGRATION = ("origin/main", "origin/feat/1.0.0")
+# and each branch that gathers the work for a release, such as `feat/1.0.0`, until it is merged.
+MAIN = "origin/main"
+RELEASE_BRANCHES = "refs/remotes/origin/feat/"
+RELEASE_NAME = re.compile(r"origin/feat/\d+\.\d+\.\d+")
 REVISIONS = "components/enterprise-mcp-proxy/src/proxy/migrations/versions/"
 # These files can change which checks apply to otherwise untouched sources.
 CHECK_CONFIGS = {
@@ -72,13 +75,29 @@ def _edited(event: Event) -> str | None:
         return None
 
 
+def _integration() -> list[str]:
+    """`origin/main` and the release branches the checkout knows of."""
+    listed = _run("git", "for-each-ref", "--format=%(refname:short)", RELEASE_BRANCHES)
+    releases = listed.stdout.split() if listed.returncode == 0 else []
+    return [MAIN, *sorted(ref for ref in releases if RELEASE_NAME.fullmatch(ref))]
+
+
 def _change_base() -> str | None:
-    """Find the branch point so checks include changes that are already committed locally."""
-    for ref in ("@{upstream}", INTEGRATION[0]):
-        result = _run("git", "merge-base", "HEAD", ref)
-        if result.returncode == 0:
-            return result.stdout.strip()
-    return None
+    """Find the branch point so checks include changes that are already committed locally: with
+    the upstream branch if there is one, or else the nearest of the integration branches."""
+    upstream = _run("git", "merge-base", "HEAD", "@{upstream}")
+    if upstream.returncode == 0:
+        return upstream.stdout.strip()
+    nearest: tuple[int, str] | None = None
+    for ref in _integration():
+        base = _run("git", "merge-base", "HEAD", ref)
+        if base.returncode != 0:
+            continue
+        point = base.stdout.strip()
+        ahead = _run("git", "rev-list", "--count", f"{point}..HEAD")
+        if ahead.returncode == 0 and (nearest is None or int(ahead.stdout) < nearest[0]):
+            nearest = (int(ahead.stdout), point)
+    return nearest[1] if nearest else None
 
 
 def _paths(result: subprocess.CompletedProcess[str]) -> list[str]:
@@ -108,7 +127,9 @@ def before_edit(event: Event) -> int:
     if path is None or not path.startswith(REVISIONS) or not path.endswith(".py"):
         return 0
     on = [
-        ref for ref in INTEGRATION if _run("git", "cat-file", "-e", f"{ref}:{path}").returncode == 0
+        ref
+        for ref in _integration()
+        if _run("git", "cat-file", "-e", f"{ref}:{path}").returncode == 0
     ]
     if not on:
         return 0

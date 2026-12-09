@@ -626,9 +626,9 @@ The obligations below fall on providers and deployers of high-risk AI systems un
 of these obligations. Meeting them is the provider's and the deployer's, so this project does not
 claim that a deployment complies.
 
-**When they apply.** As amended by the
-[Digital Omnibus on AI](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601744),
-Chapter III Sections 1 to 3 apply from 2 December 2027 for systems that are high-risk under
+**When they apply.** As amended by
+[Regulation (EU) 2026/1744](https://eur-lex.europa.eu/eli/reg/2026/1744/oj), the Digital Omnibus
+on AI, Chapter III Sections 1 to 3 apply from 2 December 2027 for systems that are high-risk under
 Annex III, and from 2 August 2028 for those under Annex I (Article 113(c), as the
 [AI Act Service Desk](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-113) gives it from
 the consolidated text of 27 July 2026).

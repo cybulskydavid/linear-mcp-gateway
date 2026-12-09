@@ -14,7 +14,8 @@ It compares the working tree with where it left `--base`, and fails when the cha
   complexity rule inline, configures Ruff or mypy in a comment, or turns the formatter off;
 - changes or removes an Alembic revision the branch it is for already has, where a database may
   already be;
-- changes the pre-commit hooks or the workflows CI runs, other than a hook's version.
+- changes the pre-commit hooks or the workflows CI runs, other than the version of a hook or an
+  action, or takes a checking tool back to an older version in `uv.lock`.
 
 An exemption that moves with its file, in a per-file ignore, a mypy override or an ignored import,
 is the same exemption. A move counts when git sees the file renamed, so move files with `git mv`.
@@ -83,11 +84,19 @@ NOQA = re.compile(
 )
 TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[(?P<codes>[^\]]*)\])?(?P<rest>.*)")
 CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:", re.IGNORECASE)
-FORMATTER_OFF = re.compile(r"#\s*fmt\s*:\s*(?:off|skip)\b", re.IGNORECASE)
+# Comments that keep the formatter or the import order off some lines; Ruff obeys both.
+FORMATTER_OFF = re.compile(
+    r"#\s*fmt\s*:\s*(?:off|skip)\b|#\s*isort\s*:\s*(?:off|skip_file|skip)\b", re.IGNORECASE
+)
 # Files that decide which checks CI runs: the pre-commit hooks it runs and its workflows. Any change
-# to them other than a hook's version is for a person to look at.
+# to them is for a person to look at, except a new version of a hook or of an action, which
+# Dependabot proposes every week.
 PRE_COMMIT = ".pre-commit-config.yaml"
 WORKFLOWS = ".github/workflows/"
+ACTION_VERSION = re.compile(r"^(-\s*)?uses:\s*([^@\s]+)@\S+")
+# The tools that do the checking. A newer one is Dependabot's routine; an older one, or none, may
+# check less.
+CHECK_TOOLS = ("import-linter", "mypy", "pre-commit", "pre-commit-hooks", "ruff")
 REASON = re.compile(r"[A-Za-z]{2,}")
 HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
 APPROVE = "/approve-loosening"
@@ -622,7 +631,7 @@ def _comment_problems(comment: str) -> list[str]:
     if CONFIGURING_COMMENT.search(comment):
         return ["configures Ruff or mypy in a comment; configure them in pyproject.toml"]
     if FORMATTER_OFF.search(comment):
-        return ["turns the formatter off in a comment"]
+        return ["turns the formatter or the import order off in a comment"]
     problems: list[str] = []
     for pattern, name in ((NOQA, "noqa"), (TYPE_IGNORE, "type: ignore")):
         match = pattern.search(comment)
@@ -676,7 +685,8 @@ def _suppression_findings(root: Path, since: str) -> list[str]:
 
 
 def _released_findings(root: Path, since: str) -> list[str]:
-    """Revisions the branch the change is for already had, which the change edits or removes."""
+    """Revisions the change edits or removes that were already there where it left the branch it
+    is for (the merge base). In a stacked change that includes ones added on the branch below it."""
     changed = _git(
         root, "diff", "--name-only", "--no-renames", "--diff-filter=DMT", since, "--", REVISIONS
     )
@@ -695,9 +705,43 @@ def _is_check_runner(path: str) -> bool:
 
 
 def _meaningful(text: str) -> list[str]:
-    """The lines that say something: not blank, not a comment, not a hook's version."""
+    """The lines that say something, without the versions of hooks and actions: not blank, not a
+    comment, not a hook's `rev:`, and an action named without the version after its `@`."""
     stripped = (line.strip() for line in text.splitlines())
-    return [line for line in stripped if line and not line.startswith(("#", "rev:"))]
+    return [
+        ACTION_VERSION.sub(r"\1uses: \2", line)
+        for line in stripped
+        if line and not line.startswith(("#", "rev:"))
+    ]
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    parts = text.split(".")
+    return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
+
+
+def _locked(lock: Table) -> dict[str, str]:
+    """The version `uv.lock` pins for each of the checking tools."""
+    return {
+        str(package.get("name")): str(package.get("version"))
+        for package in lock.get("package", [])
+        if package.get("name") in CHECK_TOOLS
+    }
+
+
+def tools_findings(base: Table, head: Table) -> list[str]:
+    """Checking tools that went back to an older version, or are no longer locked."""
+    before, after = _locked(base), _locked(head)
+    found = []
+    for name, old in sorted(before.items()):
+        new = after.get(name)
+        if new is None:
+            found.append(f"uv.lock no longer locks {name}")
+            continue
+        older, newer = _version(old), _version(new)
+        if (newer < older) if older and newer else new != old:
+            found.append(f"uv.lock takes {name} back from {old} to {new}")
+    return found
 
 
 def _runner_findings(root: Path, since: str) -> list[str]:
@@ -732,6 +776,7 @@ def findings(root: Path, base: str) -> list[str]:
     )
     found += _suppression_findings(root, since)
     found += _runner_findings(root, since)
+    found += tools_findings(_toml_at(root, since, "uv.lock"), _toml_here(root, "uv.lock"))
     found += _released_findings(root, since)
     return found
 
