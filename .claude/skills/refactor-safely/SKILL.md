@@ -43,16 +43,18 @@ The rules of the layout:
   compare `ast.dump(ast.parse(...))` of each file before and after, leaving out the imports for a
   move. Commit such a step on its own, so its review is a glance.
 - When splitting a function, keep its signature and its callers until the end: split, then move.
-- Move files with `git mv`, and move a file's entries in `[tool.ruff.lint.per-file-ignores]`, the
-  mypy overrides and `ignore_imports` with it, and say in the pull request that each entry moved
-  and none was added. Move a file in one commit and change it in the next, so git pairs the two.
+- Move files with `git mv`. A Ruff exemption is a `# noqa: <rule> - <reason>` on its line, so it
+  moves with the code; keep it on the line it exempts when you split or reformat. Move a module's
+  mypy overrides and its `ignore_imports` in `pyproject.toml` with it, and say in the pull request
+  that each one moved and none was added. Move a file in one commit and change it in the next, so
+  git pairs the two.
 - When a module or a layer leaves a contract because its code moves elsewhere, say in the pull
   request which contract now covers that code.
 
 ## After
 
-- Remove the entries of the files you cleaned from `[tool.ruff.lint.per-file-ignores]` and the mypy
-  overrides in `pyproject.toml`. Never add one.
+- When a split or a move fixes what a `# noqa` exempted, remove it: Ruff reports one that suppresses
+  nothing (`RUF100`). Remove the mypy overrides of the modules you cleaned. Never add either.
 - Run `dev/check.py` again: the same tests pass, and none was dropped.
 - Update the tables in `docs/architecture.md` and `CLAUDE.md`, and the paths in the skills, for
   what moved.

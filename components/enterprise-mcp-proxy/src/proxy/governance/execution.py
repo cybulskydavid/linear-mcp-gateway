@@ -69,7 +69,7 @@ _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
 
 
-def record_issue(
+def record_issue(  # noqa: PLR0913 - each part of the record is a keyword argument
     store: ProxyStore,
     *,
     adapter_name: str,

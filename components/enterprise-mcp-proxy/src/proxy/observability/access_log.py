@@ -19,7 +19,7 @@ class _QueryRedaction(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):  # noqa: PLR2004 - uvicorn's access log passes the path third
             path, separator, _ = args[2].partition("?")
             if separator and path in _PATHS_WITHOUT_QUERY:
                 record.args = (*args[:2], path, *args[3:])

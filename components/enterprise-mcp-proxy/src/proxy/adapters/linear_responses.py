@@ -103,7 +103,7 @@ def _rate_limited(response: httpx2.Response) -> LinearRateLimited | None:
     It documents status 429 with the error code `RATELIMITED`, and `Retry-After` in seconds. A 429
     without that code can come from something in between that had passed the request on.
     """
-    if response.status_code != 429:
+    if response.status_code != 429:  # noqa: PLR2004 - HTTP 429, Linear's rate limit
         return None
     payload = _json(response)
     errors = _errors_in(payload)

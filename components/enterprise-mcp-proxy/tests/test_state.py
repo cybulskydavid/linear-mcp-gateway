@@ -75,7 +75,7 @@ def test_a_database_without_the_schema_is_refused_until_it_is_migrated() -> None
     head revision, and that a second migration changes nothing.
     """
     url = postgres.empty_database()
-    with pytest.raises(StateDatabaseNotReady, match="has no schema.*proxy.admin migrate"):
+    with pytest.raises(StateDatabaseNotReady, match=r"has no schema.*proxy.admin migrate"):
         ProxyStore(url)
 
     _migrate(url)
@@ -266,6 +266,7 @@ def _admin(database_url: str | None, *arguments: str) -> subprocess.CompletedPro
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
 
 

@@ -176,16 +176,16 @@ async def operator_sign_in() -> None:
     """The realm's `operator` signs in to the gateway's pages and is recognised as an operator."""
     async with local_browser() as browser:
         started = await visit(browser, "GET", f"{GATEWAY}/operator/login")
-        assert started.status_code == 303, f"Sign-in did not start (HTTP {started.status_code})"
+        assert started.status_code == 303, f"Sign-in did not start (HTTP {started.status_code})"  # noqa: PLR2004 - the HTTP status the check expects
         login = await submit_login(
             browser, started.headers["location"], "operator", os.environ["DEV_USER_PASSWORD"]
         )
         target = login.headers["location"]
         assert target.startswith(f"{GATEWAY}/operator/callback?"), "Unexpected sign-in callback"
         signed_in = await visit(browser, "GET", target)
-        assert signed_in.status_code == 303, f"Sign-in was refused (HTTP {signed_in.status_code})"
+        assert signed_in.status_code == 303, f"Sign-in was refused (HTTP {signed_in.status_code})"  # noqa: PLR2004 - the HTTP status the check expects
         page = await visit(browser, "GET", f"{GATEWAY}/operator")
-        assert page.status_code == 200 and "Signed in as operator" in page.text, (
+        assert page.status_code == 200 and "Signed in as operator" in page.text, (  # noqa: PLR2004 - the HTTP status the check expects
             "The operator page did not recognise the operator"
         )
 
@@ -237,7 +237,7 @@ async def operator_is_no_agent() -> None:
             },
             json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
         )
-    assert answer.status_code == 403 and "decides on proposals" in answer.text, (
+    assert answer.status_code == 403 and "decides on proposals" in answer.text, (  # noqa: PLR2004 - the HTTP status the check expects
         f"The operator's account was not refused as an agent (HTTP {answer.status_code})"
     )
 

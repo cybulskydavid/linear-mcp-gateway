@@ -117,7 +117,7 @@ def _failure(error: Exception) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)[:300]
 
 
-def check(adapter: LinearGraphQLAdapter) -> Verdict:
+def check(adapter: LinearGraphQLAdapter) -> Verdict:  # noqa: C901, PLR0912, PLR0915 - one check, step by step, in order
     """Create one issue, look it up, create it again, and report what was established."""
     key = uuid.uuid4().hex
     title = f"Gateway check {key[:8]}, safe to delete"

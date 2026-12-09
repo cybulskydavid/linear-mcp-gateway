@@ -135,7 +135,7 @@ class ProxyStore:
     def snapshot(self) -> Iterator[None]:
         """Make the reads inside see one moment, whoever writes meanwhile."""
         with self._engine.connect() as connection:
-            connection = connection.execution_options(
+            connection = connection.execution_options(  # noqa: PLW2901 - the connection with its options replaces the plain one
                 isolation_level="REPEATABLE READ", postgresql_readonly=True
             )
             with connection.begin():

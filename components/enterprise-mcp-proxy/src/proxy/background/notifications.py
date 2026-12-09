@@ -111,7 +111,7 @@ _ABOUT_THE_RECEIVER = frozenset({401, 403, 404, 405, 407, 408, 410, 425, 429})
 def _concerns_one_message(error: Exception) -> bool:
     return (
         isinstance(error, DeliveryRefused)
-        and 400 <= error.status_code < 500
+        and 400 <= error.status_code < 500  # noqa: PLR2004 - the range of HTTP client errors
         and error.status_code not in _ABOUT_THE_RECEIVER
     )
 

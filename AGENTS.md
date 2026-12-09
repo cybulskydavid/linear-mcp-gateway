@@ -91,11 +91,14 @@ when it is unclear where something goes, ask.
 - Whoever opens a connection, client, lock or task closes it, in `finally` or a context manager.
 - Do not block the event loop: database and HTTP calls that are synchronous run in a worker thread.
 - Bound everything that grows: pages, queues, caches, sessions, retries.
-- A function that trips a complexity rule is split, not exempted. The exemptions in
-  `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
+- A function that trips a complexity rule is split, not exempted. Older code that breaks a Ruff
+  rule carries `# noqa: <rule> - <reason>` on that line, and older modules that break a mypy rule
+  are listed with the error code in the mypy overrides of `pyproject.toml`. Both are debt: do not
+  add to them. A line you change that carries one is a chance to fix it and remove the `# noqa`.
 - Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
   reason beside it.
-- Do not loosen a check to get a change through: no new entry in the exemptions, no rule taken out
+- Do not loosen a check to get a change through: no new `# noqa`, `# type: ignore`, per-file ignore or
+  mypy override, no rule taken out
   of `select`, no contract that refuses less, no change to `.pre-commit-config.yaml` or the
   workflows that checks less. If loosening is right, say so in the pull request, under "Does this
   loosen a check?", and why: a person decides. Ruff refuses a `# noqa` without a rule, and mypy a
