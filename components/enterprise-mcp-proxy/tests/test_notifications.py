@@ -408,7 +408,7 @@ def test_what_was_settled_before_its_turn_is_not_told(tmp_path: Path) -> None:
         now=now, unexecuted_before=now, stuck_before=now, limit=1
     )[0].approval_request_id
     second = next(one for one in made if one != first)
-    gateway.receiver.handle = decided_meanwhile  # type: ignore[method-assign]
+    gateway.receiver.handle = decided_meanwhile  # type: ignore[method-assign]  # a stand-in for the test
     assert gateway.sweep() == 2
     assert not any(second in text for text in gateway.receiver.texts)
     assert gateway.sweep() == 0

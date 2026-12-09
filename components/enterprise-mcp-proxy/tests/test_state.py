@@ -144,7 +144,7 @@ def test_a_migration_that_fails_leaves_the_database_as_it_was() -> None:
     upgrade = command.upgrade
 
     def interrupted(config: object, revision: str) -> None:
-        upgrade(config, revision)  # type: ignore[arg-type]
+        upgrade(config, revision)  # type: ignore[arg-type]  # Alembic's own config, passed through
         raise RuntimeError("interrupted")
 
     with patch.object(command, "upgrade", interrupted), pytest.raises(RuntimeError):

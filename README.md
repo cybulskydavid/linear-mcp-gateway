@@ -127,7 +127,8 @@ request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py) as t
 has it, unless a maintainer reviews the reported changes and comments `/approve-loosening <commit>`,
 alone, naming in full the commit they reviewed, then runs the check again. That is a decision on
 the record, not a second review: with one maintainer, the author approves their own. A later push
-needs a new approval. A reviewer can prepare a review with the `review-cartesian` skill.
+needs a new approval. The workflow that runs the check comes from the pull request, so a change to
+it is for review to read. A reviewer can prepare a review with the `review-cartesian` skill.
 
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
 names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no

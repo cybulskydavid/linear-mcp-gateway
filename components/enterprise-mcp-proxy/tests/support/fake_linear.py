@@ -36,7 +36,7 @@ class MockLinearAdapter(LinearAdapter):
         ),
     )
 
-    def search_issues(self, *, query: str, limit: int) -> list[AdapterIssue]:  # noqa: ARG002
+    def search_issues(self, *, query: str, limit: int) -> list[AdapterIssue]:  # noqa: ARG002 - same signature as the adapter
         return list(self._BACKLOG[:limit])
 
     def create_issue(

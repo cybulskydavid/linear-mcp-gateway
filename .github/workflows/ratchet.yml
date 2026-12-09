@@ -1,15 +1,23 @@
 name: Ratchet
 
-# The check is the one on the branch the change is for: with `pull_request_target`, this workflow
-# and its copy of `dev/ratchet.py` come from there, so a change cannot weaken the check made of it.
-# That copy only reads a checkout of the change; nothing from the change runs, the token only reads,
-# and no secret is used.
+# The script is the one on the branch the change is for, so a change cannot rewrite the check that
+# judges it. That copy only reads a checkout of the change; nothing from the change runs, the token
+# only reads, and no secret is used.
+#
+# This workflow itself comes from the change, as every `pull_request` workflow does. A change to it
+# is reported by the script, but a change that stops it running the script is not: review is the
+# boundary there. `pull_request_target` would take the workflow from the default branch, `main`,
+# which has none until 1.0.0 is released, and GitHub blocks that event in public repositories
+# unless an Actions policy allows it.
+#
+# A branch that has no `dev/ratchet.py` yet, such as `main` before 1.0.0, has no check of its own
+# to lend, so the change's copy runs instead.
 #
 # A loosening passes only for the commit a maintainer approved, on the record: someone GitHub says
 # can write to the repository comments `/approve-loosening <full commit>`, alone, on the pull
 # request, then runs this check again. With one maintainer that is the author's own decision.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -73,7 +81,12 @@ jobs:
           done | jq -s 'add // {}' > "${RUNNER_TEMP}/permissions.json"
           echo "Permissions read for: $(jq -r 'keys | join(", ")' "${RUNNER_TEMP}/permissions.json")"
       - name: Refuse looser checks
-        run: >-
-          python3 -I trusted/dev/ratchet.py --root change --base "origin/${BASE}"
-          --head "${HEAD}" --approvals "${RUNNER_TEMP}/approvals.json"
-          --permissions "${RUNNER_TEMP}/permissions.json"
+        run: |
+          script=trusted/dev/ratchet.py
+          if [[ ! -f "${script}" ]]; then
+            echo "::notice::${BASE} has no dev/ratchet.py yet; the change's own copy runs."
+            script=change/dev/ratchet.py
+          fi
+          python3 -I "${script}" --root change --base "origin/${BASE}" --head "${HEAD}" \
+            --approvals "${RUNNER_TEMP}/approvals.json" \
+            --permissions "${RUNNER_TEMP}/permissions.json"

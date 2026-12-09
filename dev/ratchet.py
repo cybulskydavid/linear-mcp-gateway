@@ -27,8 +27,9 @@ that is the author's own decision, on the record, not a second review. A later p
 commit, which needs a comment of its own.
 
 CI runs the copy of this script on the branch the change is for, against a checkout of the change
-given as `--root`, so a change cannot weaken the check made of it. It only reads that checkout, and
-uses only the standard library, so it runs without installing the project.
+given as `--root`, so a change cannot rewrite the check that judges it. The workflow that runs it
+comes from the change, so review is what keeps that workflow running it. The script only reads the
+checkout, and uses only the standard library, so it runs without installing the project.
 """
 
 from __future__ import annotations

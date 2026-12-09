@@ -400,7 +400,7 @@ def sign_in(
     signed_in = client.get(
         "/operator/callback", params={"code": code, "state": state}, follow_redirects=False
     )
-    client.operator = subject if signed_in.status_code == 303 else None  # type: ignore[attr-defined]
+    client.operator = subject if signed_in.status_code == 303 else None  # type: ignore[attr-defined]  # remembered on the test client
     return signed_in
 
 
