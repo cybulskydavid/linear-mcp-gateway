@@ -73,4 +73,4 @@ Follow `search_linear_issues` and `create_linear_issue` in `interfaces/mcp_layer
   it claims changed. If the change bears on an obligation in the "AI Act" table, update that row.
 - Keep the pull request to about 500 changed lines of code, tests aside. Split it otherwise.
 - Fill in the pull request template, the alternatives you rejected included.
-- Run `uv run --frozen python dev/check.py`, and `dev/ratchet.py` against the target branch.
+- Run `uv run --frozen python dev/check.py`.

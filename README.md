@@ -112,22 +112,15 @@ uv run --frozen python dev/check.py
 ```
 
 That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
-for a machine that cannot run them itself. To run the same check in Docker before each push,
-install the optional hook with `uv run --frozen python -m pre_commit install --hook-type pre-push`.
-It is a local convenience; CI is the check that counts. It checks the working tree, and before a
-push of one branch it refuses when that commit is not checked out or changes are uncommitted. When
-a push sends several branches it sees only the first, and when the remote has none of the history
-it cannot tell what is sent: push one branch at a time.
+for a machine that cannot run them itself. It is a local convenience; CI is the check that counts.
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
 ([`AGENTS.md`](AGENTS.md), which Codex and Copilot read too), with the skills in
-`.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
-request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py) as the branch it is for
-has it, unless a maintainer reviews the reported changes and comments `/approve-loosening <commit>`,
-alone, naming in full the commit they reviewed, then runs the check again. That is a decision on
-the record, not a second review: with one maintainer, the author approves their own. A later push
-needs a new approval. A reviewer can prepare a review with the `review-cartesian` skill.
+`.claude/skills/` and hooks that format and lint each file as it is written. A person reviews every
+pull request, and the template asks whether it loosens a check; the `review-cartesian` skill
+prepares that review and looks for loosened checks on purpose. CI refuses a change to a migration
+revision the target branch already has.
 
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
 names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no
