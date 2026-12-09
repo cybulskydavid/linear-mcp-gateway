@@ -125,9 +125,7 @@ class OperationSettlement:
         if proposal.used_at is None or proposal.used_at > claimed_before:
             raise too_soon
         try:
-            issue = self._read_issue(
-                proposal=proposal, issue_id=proposal.linear_issue_id, or_none=True
-            )
+            issue = self._find_issue(proposal=proposal, issue_id=proposal.linear_issue_id)
         except OperationConflict as unverifiable:
             raise OperationConflict(f"{unverifiable}. It is closed only after looking") from None
         if issue is not None:
@@ -165,13 +163,18 @@ class OperationSettlement:
             raise OperationConflict(f"Only executing or unknown operations can be {to_be}")
         return proposal
 
-    def _read_issue(
-        self, *, proposal: StoredOperation, issue_id: str, or_none: bool = False
-    ) -> AdapterIssue | None:
-        """Read an issue back from Linear, or refuse, which leaves the operation blocked.
+    def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> AdapterIssue:
+        """Read an issue back from Linear, or refuse, which leaves the operation blocked."""
+        issue = self._find_issue(proposal=proposal, issue_id=issue_id)
+        if issue is None:
+            raise OperationConflict(_NO_SUCH_ISSUE)
+        return issue
+
+    def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> AdapterIssue | None:
+        """Look an issue up in Linear, or refuse when Linear cannot say.
 
         The gateway's target must be the one the approval was given for: what another team holds
-        says nothing. `None`, if asked for, means Linear found no such issue, and nothing else does.
+        says nothing. `None` means Linear found no such issue, and nothing else does.
         """
         request = stored_request(proposal)
         if not is_served(request, self._settings):
@@ -184,9 +187,7 @@ class OperationSettlement:
                 "This adapter does not support external reconciliation; operation remains blocked"
             ) from None
         except LinearIssueNotFound:
-            if or_none:
-                return None
-            raise OperationConflict(_NO_SUCH_ISSUE) from None
+            return None
         except Exception as exc:  # noqa: BLE001 - any failure means the issue cannot be verified
             _logger.error(
                 "Could not read the issue offered for reconciliation "
