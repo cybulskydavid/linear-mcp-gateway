@@ -15,6 +15,9 @@ It compares the working tree with where it left `--base`, and fails when the cha
   complexity rule inline, or configures Ruff or mypy in a comment;
 - changes or removes an Alembic revision that is on `--released`, where a database may already be.
 
+An exemption that moves with its file, in a per-file ignore, a mypy override or an ignored import,
+is the same exemption. A move counts when git sees the file renamed, so move files with `git mv`.
+
 A loosening that is right is a person's decision: CI lets it through when the pull request has the
 `loosens-checks` label. Only the standard library is used, so CI runs this without installing the
 project.
@@ -29,6 +32,7 @@ import subprocess
 import sys
 import tokenize
 import tomllib
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -178,7 +182,7 @@ def _is_ruff_config(path: str) -> bool:
     return name == "pyproject.toml" or (name in RUFF_FILES and "/" in path)
 
 
-def _ruff_findings(root: Path, since: str) -> list[str]:
+def _ruff_findings(root: Path, since: str, moves: Mapping[str, str]) -> list[str]:
     here = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
     before = _git(root, "ls-tree", "-r", "--name-only", since).splitlines()
     found: list[str] = []
@@ -188,7 +192,9 @@ def _ruff_findings(root: Path, since: str) -> list[str]:
         new = _ruff_config(_toml_here(root, path), path)
         if path != "pyproject.toml" and new and "extend" not in new:
             found.append(f"{path}: a Ruff configuration below the root must extend the root one")
-        found += ruff_loosening(path, _ruff_config(_toml_at(root, since, path), path), new)
+        directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
+        old = moved_ruff(_ruff_config(_toml_at(root, since, path), path), directory, moves)
+        found += ruff_loosening(path, old, new)
     return found
 
 
@@ -239,11 +245,126 @@ def contracts_loosening(base: Table, head: Table) -> list[str]:
         if current is None:
             found.append(f"import contract {name!r} is gone")
             continue
-        ignored = set(current.get("ignore_imports", [])) - set(contract.get("ignore_imports", []))
+        ignored = _rules(current) - _rules(contract)
         found += [f"import contract {name!r} ignores {each}" for each in sorted(ignored)]
         if current.get("allow_indirect_imports") and not contract.get("allow_indirect_imports"):
             found.append(f"import contract {name!r} now allows indirect imports")
     return found
+
+
+def _rule(text: str) -> str:
+    """An ignored import as `importer -> imported`, however it was spaced."""
+    importer, arrow, imported = text.partition("->")
+    return f"{importer.strip()} -> {imported.strip()}" if arrow else text.strip()
+
+
+def _rules(contract: Table) -> set[str]:
+    return {_rule(each) for each in contract.get("ignore_imports", [])}
+
+
+# Files that moved. An exemption that moves with its file is the same exemption, so the base's
+# configuration is read as if it had followed every file git sees renamed: `git mv`, or both sides
+# staged, and the content similar enough for git to pair them.
+
+PER_FILE = ("per-file-ignores", "extend-per-file-ignores")
+
+
+def renamed(name_status: str) -> dict[str, str]:
+    """Where each file the change moved went, from `git diff --name-status -M`."""
+    moves: dict[str, str] = {}
+    for line in name_status.splitlines():
+        match line.split("\t"):
+            case [status, old, new] if status.startswith("R"):
+                moves[old] = new
+    return moves
+
+
+def _module(path: str, roots: Iterable[str]) -> str | None:
+    """The module a Python file is, under the first of mypy's roots that holds it."""
+    file = PurePosixPath(path)
+    if file.suffix not in {".py", ".pyi"}:
+        return None
+    for root in roots:
+        if file.is_relative_to(root):
+            parts = file.relative_to(root).with_suffix("").parts
+            parts = parts[:-1] if parts[-1] == "__init__" else parts
+            return ".".join(parts) or None
+    return None
+
+
+def module_moves(moves: Mapping[str, str], roots: Iterable[str]) -> dict[str, str]:
+    """The moves of Python files under mypy's roots, as module names."""
+    roots = list(roots)
+    modules: dict[str, str] = {}
+    for old, new in moves.items():
+        before, after = _module(old, roots), _module(new, roots)
+        if before and after:
+            modules[before] = after
+    return modules
+
+
+def _moved_module(name: str, modules: Mapping[str, str]) -> str:
+    """A module name, or a pattern ending in `.*`, after the moves; a package's move carries the
+    modules inside it, unless one of them moved elsewhere."""
+    stem, star = (name.removesuffix(".*"), ".*") if name.endswith(".*") else (name, "")
+    for old in sorted(modules, key=len, reverse=True):
+        if stem == old or stem.startswith(f"{old}."):
+            return modules[old] + stem.removeprefix(old) + star
+    return name
+
+
+def _followed(ignores: Mapping[str, Any], directory: str, moves: Mapping[str, str]) -> Table:
+    followed: Table = {}
+    for pattern, codes in ignores.items():
+        target = moves.get(f"{directory}{pattern}")
+        moved = target is not None and target.startswith(directory)
+        followed[target.removeprefix(directory) if target and moved else pattern] = codes
+    return followed
+
+
+def moved_ruff(config: Table, directory: str, moves: Mapping[str, str]) -> Table:
+    """A Ruff configuration whose per-file ignores name the files where they are now. `directory`
+    is the configuration's own, which its patterns are relative to, with a trailing `/`."""
+    moved = {
+        **config,
+        **{name: _followed(config[name], directory, moves) for name in PER_FILE if name in config},
+    }
+    lint = config.get("lint", {})
+    if lint:
+        moved["lint"] = {
+            **lint,
+            **{name: _followed(lint[name], directory, moves) for name in PER_FILE if name in lint},
+        }
+    return moved
+
+
+def moved_mypy(mypy: Table, modules: Mapping[str, str]) -> Table:
+    """A mypy configuration whose overrides name the modules where they are now."""
+    overrides = [
+        {
+            **override,
+            "module": [
+                _moved_module(each, modules) for each in _as_list(override.get("module", []))
+            ],
+        }
+        for override in mypy.get("overrides", [])
+    ]
+    return {**mypy, "overrides": overrides}
+
+
+def moved_contracts(importlinter: Table, modules: Mapping[str, str]) -> Table:
+    """Import contracts whose ignored imports name the modules where they are now."""
+    contracts = []
+    for contract in importlinter.get("contracts", []):
+        rules = [_rule(each).partition(" -> ") for each in contract.get("ignore_imports", [])]
+        ignored = [
+            f"{_moved_module(importer, modules)} -> {_moved_module(imported, modules)}"
+            if arrow
+            else importer
+            for importer, arrow, imported in rules
+        ]
+        contracts.append({**contract, "ignore_imports": ignored})
+    return {**importlinter, "contracts": contracts}
 
 
 # Suppressions written in the code
@@ -342,9 +463,13 @@ def findings(root: Path, base: str, released: str) -> list[str]:
         for name in PRECEDING
         if (root / name).exists()
     ]
-    found += _ruff_findings(root, since)
-    found += mypy_loosening(_tool(old, "mypy"), _tool(new, "mypy"))
-    found += contracts_loosening(_tool(old, "importlinter"), _tool(new, "importlinter"))
+    moves = renamed(_git(root, "diff", "--name-status", "-M", since, "--"))
+    modules = module_moves(moves, _as_list(_tool(new, "mypy").get("files", [])))
+    found += _ruff_findings(root, since, moves)
+    found += mypy_loosening(moved_mypy(_tool(old, "mypy"), modules), _tool(new, "mypy"))
+    found += contracts_loosening(
+        moved_contracts(_tool(old, "importlinter"), modules), _tool(new, "importlinter")
+    )
     found += _suppression_findings(root, since)
     found += _released_findings(root, released)
     return found

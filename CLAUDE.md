@@ -24,6 +24,7 @@ the pre-commit hooks run on what you changed. They do not run the tests.
 | `new-migration` | for any change to the database schema |
 | `refactor-safely` | for a change of structure, not behaviour |
 | `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 Anthropic's `mcp-builder` skill, from `anthropics/skills`, is not kept here; install it in
 `~/.claude/skills/` if you want it. It is written for MCP servers in general. Where it disagrees
@@ -46,6 +47,12 @@ with this repository, this repository wins:
 
 The import contracts in `pyproject.toml` are the authority, and they count indirect imports. Do not
 widen them or add to `ignore_imports` to make an import work.
+
+This table describes the code as it is. Before 1.0.0 it moves to the layout in
+`docs/architecture.md`, under "Target layout, before 1.0.0": a generic `core`, one package per kind
+of operation under `operations/`, the integrations under `integrations/`, and a `shared` package
+that holds nothing with a business name. Do not add code that a later step would have to move:
+when it is unclear where something goes, ask.
 
 ## How to write it
 
