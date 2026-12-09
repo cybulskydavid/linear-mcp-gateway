@@ -51,7 +51,7 @@ class ApprovalResumer:
                     self._execution.resume, approval_request_id, limiter=self._limiter
                 ):
                     break
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a failed pass must not stop the gateway
             _logger.error("Resuming approvals failed exception_type=%s", type(exc).__name__)
 
     async def run(self, background: TaskGroup) -> None:

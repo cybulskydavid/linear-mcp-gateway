@@ -181,7 +181,7 @@ def _translated_errors(
         raise controlled(str(exc)) from None
     except ValidationError:
         raise controlled(_INVALID_ARGUMENTS) from None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - anything else becomes a generic error
         raise unexpected(_unexpected_error(exc)) from None
 
 

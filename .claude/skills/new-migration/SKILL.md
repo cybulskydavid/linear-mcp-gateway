@@ -22,8 +22,9 @@ the file by hand.
    changes nothing.
 4. Write `downgrade()` as the inverse. Deployments do not migrate down, but tests can. If going
    down loses data, say so in a comment.
-5. Never change a revision that is on `origin/main`: a database may already be at it. A hook refuses
-   that edit. Fix it with a further revision.
+5. Never change a revision that is on `origin/main` or `origin/feat/1.0.0`: a database may already
+   be at it. A hook refuses that edit, and CI refuses a change to a revision the target branch
+   already has. Fix it with a further revision.
 
 ## Test it
 

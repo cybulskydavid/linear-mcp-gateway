@@ -5,9 +5,10 @@ evidence. It sits between MCP hosts, such as Claude Code, and the systems agents
 Linear is the first. It is written in Python with FastAPI, keeps its state in PostgreSQL, and
 trusts your organization's OpenID Connect provider for both agents and operators.
 
-It gives deployers the means for part of their record-keeping and human-oversight obligations under
-the EU AI Act, as [the architecture](docs/architecture.md#ai-act-what-the-gateway-supports) sets
-out. It does not make a deployment compliant by itself.
+It is meant to give deployers the means for part of their record-keeping and human-oversight
+obligations under the EU AI Act, as [the architecture](docs/architecture.md#ai-act-what-the-gateway-supports)
+sets out. It does not make a deployment compliant by itself. Until the audit trail is made
+append-only (step 2 of the target layout), the database role the gateway uses can still delete it.
 
 The interesting part is what happens when things go wrong: an approval given just before a restart,
 an answer from Linear that never arrives, a backup restored over newer decisions. In each case the
@@ -122,12 +123,11 @@ Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
 ([`.github/copilot-instructions.md`](.github/copilot-instructions.md)), with the skills in
 `.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
-request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py), unless someone who can
-write to the repository reviews the reported changes and comments `/approve-loosening <commit>`,
-alone, naming in full the commit they reviewed, then runs the check again. A later push needs a new
-approval. For an initial rollout, review the
-existing Ruff and mypy exceptions in a dedicated pull request so later changes can use that approved
-configuration as their baseline. A reviewer can prepare a review with the `review-cartesian` skill.
+request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py) as the branch it is for
+has it, unless a maintainer reviews the reported changes and comments `/approve-loosening <commit>`,
+alone, naming in full the commit they reviewed, then runs the check again. That is a decision on
+the record, not a second review: with one maintainer, the author approves their own. A later push
+needs a new approval. A reviewer can prepare a review with the `review-cartesian` skill.
 
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
 names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no

@@ -1,6 +1,6 @@
 """Refuse a change that loosens the checks instead of fixing the code.
 
-    python dev/ratchet.py --base origin/<branch the change is for> [--released origin/main]
+    python dev/ratchet.py --base origin/<branch the change is for> [--root <checkout>]
 
 It compares the working tree with where it left `--base`, and fails when the change:
 
@@ -8,20 +8,27 @@ It compares the working tree with where it left `--base`, and fails when the cha
   a path excluded, a complexity limit raised, or a configuration below the root that does not
   extend the root one;
 - exempts more from mypy: a new override, fewer files checked, or a change to established settings;
-- removes an import contract, weakens it, or changes the scope it checks;
+- removes an import contract or makes it refuse less, or changes import-linter's own settings;
 - adds a file whose settings take precedence over `pyproject.toml`, such as `mypy.ini`;
 - adds a `# noqa` or `# type: ignore` that does not name its codes and give a reason, silences a
-  complexity rule inline, or configures Ruff or mypy in a comment;
-- changes or removes an Alembic revision that is on `--released`, where a database may already be.
+  complexity rule inline, configures Ruff or mypy in a comment, or turns the formatter off;
+- changes or removes an Alembic revision the branch it is for already has, where a database may
+  already be;
+- changes the pre-commit hooks or the workflows CI runs, other than the version of a hook or an
+  action, or takes a checking tool back to an older version in `uv.lock`.
 
 An exemption that moves with its file, in a per-file ignore, a mypy override or an ignored import,
 is the same exemption. A move counts when git sees the file renamed, so move files with `git mv`.
 
-A loosening that is right is a person's decision, for one commit: CI lets it through when someone
-GitHub says can write to the repository has commented `/approve-loosening <commit>` on the pull
-request, and nothing else, naming the commit under review in full. A later push is a new commit,
-which needs a comment of its own. Only the standard library is used, so CI runs this without
-installing the project.
+A loosening that is right is a maintainer's recorded decision, for one commit: CI lets it through
+when someone GitHub says can write to the repository has commented `/approve-loosening <commit>` on
+the pull request, and nothing else, naming the commit under review in full. With one maintainer
+that is the author's own decision, on the record, not a second review. A later push is a new
+commit, which needs a comment of its own.
+
+CI runs the copy of this script on the branch the change is for, against a checkout of the change
+given as `--root`, so a change cannot weaken the check made of it. It only reads that checkout, and
+uses only the standard library, so it runs without installing the project.
 """
 
 from __future__ import annotations
@@ -77,6 +84,22 @@ NOQA = re.compile(
 )
 TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[(?P<codes>[^\]]*)\])?(?P<rest>.*)")
 CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:", re.IGNORECASE)
+# Comments that keep the formatter or the import order off some lines; Ruff obeys both.
+FORMATTER_OFF = re.compile(
+    r"#\s*fmt\s*:\s*(?:off|skip)\b"
+    r"|#\s*yapf\s*:\s*disable\b"
+    r"|#\s*(?:ruff\s*:\s*)?isort\s*:\s*(?:off|skip_file|skip)\b",
+    re.IGNORECASE,
+)
+# Files that decide which checks CI runs: the pre-commit hooks it runs and its workflows. Any change
+# to them is for a person to look at, except a new version of a hook or of an action, which
+# Dependabot proposes every week.
+PRE_COMMIT = ".pre-commit-config.yaml"
+WORKFLOWS = ".github/workflows/"
+ACTION_VERSION = re.compile(r"^(-\s*)?uses:\s*([^@\s]+)@\S+")
+# The tools that do the checking. A newer one is Dependabot's routine; an older one, or none, may
+# check less.
+CHECK_TOOLS = ("import-linter", "mypy", "pre-commit", "pre-commit-hooks", "ruff")
 REASON = re.compile(r"[A-Za-z]{2,}")
 HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
 APPROVE = "/approve-loosening"
@@ -179,7 +202,17 @@ def _settings(config: Table) -> Table:
         found.update(
             {f"{prefix}{key}": value for key, value in table.items() if key not in RUFF_APART}
         )
+    # A banned API is compared on its own below: a new ban checks more.
+    tidy = found.pop("lint.flake8-tidy-imports", None)
+    if isinstance(tidy, dict):
+        rest = {key: value for key, value in tidy.items() if key != "banned-api"}
+        found.update({f"lint.flake8-tidy-imports.{key}": value for key, value in rest.items()})
     return found
+
+
+def _banned(config: Table) -> set[str]:
+    tidy = config.get("lint", {}).get("flake8-tidy-imports", {})
+    return set(tidy.get("banned-api", {}))
 
 
 def _raised(before: Any, after: Any) -> bool:
@@ -216,6 +249,9 @@ def ruff_loosening(where: str, base: Table, head: Table) -> list[str]:
     ]
     found += [
         f"{where}: Ruff's {name} is no longer set" for name in sorted(before.keys() - after.keys())
+    ]
+    found += [
+        f"{where}: Ruff no longer bans {api}" for api in sorted(_banned(base) - _banned(head))
     ]
     return found
 
@@ -610,6 +646,8 @@ def added_lines(diff: str) -> dict[str, set[int]]:
 def _comment_problems(comment: str) -> list[str]:
     if CONFIGURING_COMMENT.search(comment):
         return ["configures Ruff or mypy in a comment; configure them in pyproject.toml"]
+    if FORMATTER_OFF.search(comment):
+        return ["turns the formatter or the import order off in a comment"]
     problems: list[str] = []
     for pattern, name in ((NOQA, "noqa"), (TYPE_IGNORE, "type: ignore")):
         match = pattern.search(comment)
@@ -662,17 +700,81 @@ def _suppression_findings(root: Path, since: str) -> list[str]:
 # Released revisions
 
 
-def _released_findings(root: Path, released: str) -> list[str]:
+def _released_findings(root: Path, since: str) -> list[str]:
+    """Revisions the change edits or removes that were already there where it left the branch it
+    is for (the merge base). In a stacked change that includes ones added on the branch below it."""
     changed = _git(
-        root, "diff", "--name-only", "--no-renames", "--diff-filter=DMT", released, "--", REVISIONS
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=DMT", since, "--", REVISIONS
     )
     return [
-        f"{path} is on {released}, so a database may already be at it: add a revision instead"
+        f"{path} is on the branch this change is for, so a database may already be at it: add a "
+        "revision instead"
         for path in changed.splitlines()
     ]
 
 
-def findings(root: Path, base: str, released: str) -> list[str]:
+# What CI runs
+
+
+def _is_check_runner(path: str) -> bool:
+    return path == PRE_COMMIT or (path.startswith(WORKFLOWS) and path.endswith((".yml", ".yaml")))
+
+
+def _meaningful(text: str) -> list[str]:
+    """The lines that say something, without the versions of hooks and actions: not blank, not a
+    comment, not a hook's `rev:`, and an action named without the version after its `@`."""
+    stripped = (line.strip() for line in text.splitlines())
+    return [
+        ACTION_VERSION.sub(r"\1uses: \2", line)
+        for line in stripped
+        if line and not line.startswith(("#", "rev:"))
+    ]
+
+
+def _version(text: str) -> tuple[int, ...] | None:
+    parts = text.split(".")
+    return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
+
+
+def _locked(lock: Table) -> dict[str, str]:
+    """The version `uv.lock` pins for each of the checking tools."""
+    return {
+        str(package.get("name")): str(package.get("version"))
+        for package in lock.get("package", [])
+        if package.get("name") in CHECK_TOOLS
+    }
+
+
+def tools_findings(base: Table, head: Table) -> list[str]:
+    """Checking tools that went back to an older version, or are no longer locked."""
+    before, after = _locked(base), _locked(head)
+    found = []
+    for name, old in sorted(before.items()):
+        new = after.get(name)
+        if new is None:
+            found.append(f"uv.lock no longer locks {name}")
+            continue
+        older, newer = _version(old), _version(new)
+        if (newer < older) if older and newer else new != old:
+            found.append(f"uv.lock takes {name} back from {old} to {new}")
+    return found
+
+
+def _runner_findings(root: Path, since: str) -> list[str]:
+    here = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
+    before = _git(root, "ls-tree", "-r", "--name-only", since).splitlines()
+    found = []
+    for path in sorted(each for each in {*here, *before} if _is_check_runner(each)):
+        existed = _git(root, "ls-tree", "--name-only", since, "--", path).strip()
+        old = _git(root, "show", f"{since}:{path}") if existed else ""
+        file = root / path
+        new = file.read_text(encoding="utf-8") if file.is_file() else ""
+        if _meaningful(old) != _meaningful(new):
+            found.append(f"{path} changes which checks CI runs, or how")
+    return found
+
+
+def findings(root: Path, base: str) -> list[str]:
     """Every way the working tree loosens the checks it had where it left `base`."""
     since = _git(root, "merge-base", base, "HEAD").strip()
     old, new = _toml_at(root, since, "pyproject.toml"), _toml_here(root, "pyproject.toml")
@@ -689,7 +791,9 @@ def findings(root: Path, base: str, released: str) -> list[str]:
         moved_contracts(_tool(old, "importlinter"), modules), _tool(new, "importlinter")
     )
     found += _suppression_findings(root, since)
-    found += _released_findings(root, released)
+    found += _runner_findings(root, since)
+    found += tools_findings(_toml_at(root, since, "uv.lock"), _toml_here(root, "uv.lock"))
+    found += _released_findings(root, since)
     return found
 
 
@@ -739,7 +843,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--base", required=True, help="the branch the change is for")
     parser.add_argument(
-        "--released", default="origin/main", help="the branch whose revisions are released"
+        "--root", type=Path, default=ROOT, help="the checkout to compare, if not this script's own"
     )
     parser.add_argument("--head", default="", help="the full commit under review")
     parser.add_argument(
@@ -750,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        found = findings(ROOT, args.base, args.released)
+        found = findings(args.root, args.base)
         comments = read_comments(args.approvals) if args.approvals and found else []
         writers = read_writers(args.permissions) if args.permissions and found else set()
     except Unreadable as exc:

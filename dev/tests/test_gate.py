@@ -78,3 +78,53 @@ def test_stop_checks_all_files_after_config_change_or_removal(
 
     extra = ["new.py"] if remove else ["new.py", "pyproject.toml"]
     assert gate._checks() == [["--all-files"], ["--files", *extra]]
+
+
+@pytest.mark.parametrize(("on", "blocked"), [(set(), False), ({"origin/feat/1.0.0"}, True)])
+def test_an_edit_to_a_revision_on_an_integration_branch_is_refused(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    on: set[str],
+    blocked: bool,
+) -> None:
+    """Edits a revision that no integration branch has, then one that the 1.0.0 branch has.
+    Checks only the second is refused."""
+    revision = f"{gate.REVISIONS}0001_initial.py"
+
+    def has(*command: str) -> subprocess.CompletedProcess[str]:
+        ref = command[-1].partition(":")[0]
+        return subprocess.CompletedProcess(command, 0 if ref in on else 1, "", "")
+
+    monkeypatch.setattr(gate, "_run", has)
+    monkeypatch.setattr(gate, "_integration", lambda: ["origin/main", "origin/feat/1.0.0"])
+    event = {"tool_input": {"file_path": str(tmp_path / revision)}}
+
+    assert (gate.before_edit(event) == gate.BLOCK) is blocked
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_without_an_upstream_the_nearest_release_branch_is_the_branch_point(
+    gate: ModuleType, tmp_path: Path
+) -> None:
+    """Has `main` at the first commit, a release branch two commits on, and a branch off it with no
+    upstream. Checks the release branch, not `main`, is the branch point, and that a branch named
+    like a feature, not a release, is not an integration branch."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=work")
+    for message in ("first", "second", "third"):
+        _git(tmp_path, "commit", "--quiet", "--allow-empty", "--message", message)
+        if message == "first":
+            _git(tmp_path, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/feat/1.0.0", "HEAD")
+    _git(tmp_path, "update-ref", "refs/remotes/origin/feat/search", "HEAD")
+    _git(tmp_path, "commit", "--quiet", "--allow-empty", "--message", "change")
+    release = subprocess.run(
+        ["git", "rev-parse", "origin/feat/1.0.0"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+    assert gate._integration() == ["origin/main", "origin/feat/1.0.0"]
+    assert gate._change_base() == release
