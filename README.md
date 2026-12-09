@@ -121,7 +121,7 @@ it cannot tell what is sent: push one branch at a time.
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
-([`.github/copilot-instructions.md`](.github/copilot-instructions.md)), with the skills in
+([`AGENTS.md`](AGENTS.md), which Codex and Copilot read too), with the skills in
 `.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
 request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py) as the branch it is for
 has it, unless a maintainer reviews the reported changes and comments `/approve-loosening <commit>`,
@@ -154,6 +154,6 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 |---|---|
 | [`docs/operations.md`](docs/operations.md) | deploying and running the gateway: configuration, Linear, the identity provider, approval, notifications, the database |
 | [`docs/architecture.md`](docs/architecture.md) | components, trust boundaries, approval and idempotency, known gaps |
-| [`.github/copilot-instructions.md`](.github/copilot-instructions.md) | rules for agents changing this repository |
+| [`AGENTS.md`](AGENTS.md) | rules for agents changing this repository |
 
 MIT licensed, see [`LICENSE`](LICENSE).

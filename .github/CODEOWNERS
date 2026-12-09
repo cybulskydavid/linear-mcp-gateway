@@ -4,7 +4,9 @@
 /.github/                                                 @cybulskydavid
 /.pre-commit-config.yaml                                  @cybulskydavid
 /pyproject.toml                                           @cybulskydavid
+/AGENTS.md                                                @cybulskydavid
 /CLAUDE.md                                                @cybulskydavid
+/.gitattributes                                           @cybulskydavid
 /dev/check.py                                             @cybulskydavid
 /dev/ratchet.py                                           @cybulskydavid
 /dev/tests/                                               @cybulskydavid

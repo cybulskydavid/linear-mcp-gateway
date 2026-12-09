@@ -15,7 +15,7 @@ decision the reviewer did not see.
 2. Its description, filled in from `.github/pull_request_template.md`. What it answers already, you
    do not ask again.
 3. What it is judged against:
-   - the rules in `.github/copilot-instructions.md` and `CLAUDE.md`;
+   - the rules in `AGENTS.md` and `CLAUDE.md`;
    - `docs/architecture.md`: "Target layout, before 1.0.0", and the "AI Act" table and "Known
      gaps";
    - the skill for its kind: `add-behaviour`, `new-migration`, `refactor-safely`.

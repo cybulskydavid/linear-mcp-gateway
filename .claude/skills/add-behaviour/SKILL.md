@@ -7,7 +7,7 @@ description: Add or change what the gateway does, such as a new MCP tool, a new 
 
 ## First, stop if it touches the rules
 
-Read the rules in `.github/copilot-instructions.md`. If the change adds a side effect outside the
+Read the rules in `AGENTS.md`. If the change adds a side effect outside the
 gateway, loosens an approval, lets anything authorize from what a client sends, or lets the
 gateway change or delete its audit trail, stop and ask: those rules are the product. The gateway
 is where an organisation shows it oversees its agents, and `docs/architecture.md`, under "AI Act",

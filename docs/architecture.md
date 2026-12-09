@@ -694,6 +694,9 @@ State them rather than let them be discovered.
 - **Writes are serialized across replicas.** Every write transaction takes one advisory lock, so
   replicas add capacity for reads, MCP sessions and calls to Linear, not for writes. A database
   that fails takes every replica with it; its availability is PostgreSQL's.
+- **No dependency update is proposed before 1.0.0 is released.** GitHub reads
+  `.github/dependabot.yml` from the default branch only, and `main` has none until then; a
+  vulnerable dependency is noticed only by whoever looks.
 - **A restore is safe only with the step after it.** Nothing in the database tells the gateway
   that it was restored, so `retire-open-proposals` has to run before the first replica starts on
   it, and what happened after the backup is lost with the database it replaced, unless that is kept.

@@ -1,4 +1,7 @@
 # Version updates for GitHub Actions and the uv workspace.
+#
+# GitHub reads this file from the default branch only, `main`, so it takes effect once 1.0.0 is
+# released there. Until then no update is proposed.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
