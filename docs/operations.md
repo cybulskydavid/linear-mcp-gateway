@@ -560,8 +560,10 @@ Linear without an operator's approval of that one operation. To stop one:
 
 1. In the realm, disable the agent's account, or the host's client, so the realm issues it no more
    tokens. A token already issued is accepted until it expires, five minutes by Keycloak's default.
-   Until then the agent can search and propose, never create.
-2. Reject its waiting proposals in the queue, and withdraw any approval not carried out yet.
+   Until then the agent can search and propose, and a retry carries out any operation an operator
+   has already approved: disabling the account does not stop an approval already given.
+2. Reject its waiting proposals in the queue, and withdraw any approval not carried out yet. Only
+   then does the agent create nothing more.
 3. To stop every agent at once, stop the gateway's replicas. Nothing reaches Linear without it. An
    approval not carried out yet is carried out when a replica starts, if it is still valid then;
    withdraw it first if it should not be.

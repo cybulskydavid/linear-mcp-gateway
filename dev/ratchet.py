@@ -42,7 +42,29 @@ PYTHON = ("*.py", "*.pyi")
 PRECEDING = ("mypy.ini", ".mypy.ini", "setup.cfg", ".importlinter", "ruff.toml", ".ruff.toml")
 RUFF_FILES = ("ruff.toml", ".ruff.toml")
 # The Ruff settings that hold limits, such as the most branches a function may have.
-LIMITS = ("mccabe", "pylint")
+LIMITS = ("mccabe", "pycodestyle", "pylint")
+# Ruff settings compared on their own below, and ones that change only how Ruff fixes or reports.
+# Any other setting, such as `line-length` or `target-version`, is compared as a whole.
+RUFF_APART = {
+    *(f"{prefix}{key}" for prefix in ("", "extend-") for key in ("select", "ignore", "exclude")),
+    "per-file-ignores",
+    "extend-per-file-ignores",
+    "extend",
+    "lint",
+    *LIMITS,
+    "fix",
+    "fixable",
+    "extend-fixable",
+    "unfixable",
+    "extend-unfixable",
+    "unsafe-fixes",
+    "extend-safe-fixes",
+    "extend-unsafe-fixes",
+    "show-fixes",
+    "output-format",
+    "cache-dir",
+    "format",
+}
 COMPLEXITY = re.compile(r"C90\d|PLR09\d\d|PLR1702")
 NOQA = re.compile(
     r"#\s*noqa\b(?::\s*(?P<codes>[A-Z]+\d+(?:\s*,\s*[A-Z]+\d+)*))?(?P<rest>.*)", re.IGNORECASE
@@ -137,19 +159,25 @@ def _per_file(config: Table) -> set[tuple[str, str]]:
     return pairs
 
 
-def _limits(config: Table) -> Table:
+def _settings(config: Table) -> Table:
+    """Each limit and each other setting that bears on what Ruff checks, by where it is set."""
     lint = config.get("lint", {})
-    limits: Table = {}
+    found: Table = {}
     for section in LIMITS:
         for key, value in {**config.get(section, {}), **lint.get(section, {})}.items():
-            limits[f"{section}.{key}"] = value
-    return limits
+            found[f"{section}.{key}"] = value
+    for prefix, table in (("", config), ("lint.", lint)):
+        found.update(
+            {f"{prefix}{key}": value for key, value in table.items() if key not in RUFF_APART}
+        )
+    return found
 
 
 def _raised(before: Any, after: Any) -> bool:
-    """Whether a limit allows more now: a lower number is stricter, any other change is not."""
-    if isinstance(before, int | float) and isinstance(after, int | float):
-        return after > before
+    """Whether a setting allows more now: a lower number is stricter, any other change is not."""
+    numbers = (int, float)
+    if all(isinstance(each, numbers) and not isinstance(each, bool) for each in (before, after)):
+        return bool(after > before)
     return bool(after != before)
 
 
@@ -171,13 +199,52 @@ def ruff_loosening(where: str, base: Table, head: Table) -> list[str]:
         f"{where}: Ruff excludes {path}"
         for path in sorted(_listed(head, "exclude") - _listed(base, "exclude"))
     ]
-    before = _limits(base)
+    before, after = _settings(base), _settings(head)
     found += [
         f"{where}: Ruff's {name} is now {value!r}"
-        for name, value in sorted(_limits(head).items())
+        for name, value in sorted(after.items())
         if name not in before or _raised(before[name], value)
     ]
+    found += [
+        f"{where}: Ruff's {name} is no longer set" for name in sorted(before.keys() - after.keys())
+    ]
     return found
+
+
+def _overlay(inherited: Table, own: Table) -> Table:
+    """A configuration as Ruff reads it when it extends another: its own settings win, a table is
+    merged key by key, and an `extend-` list adds to what it inherits. A setting given anew drops
+    the inherited `extend-` form of it."""
+    replaced = {f"extend-{key}" for key in own if not key.startswith("extend-")}
+    merged = {key: value for key, value in inherited.items() if key not in replaced}
+    for key, value in own.items():
+        if key == "extend":
+            continue
+        current = merged.get(key)
+        if isinstance(value, dict) and isinstance(current, dict) and "per-file-ignores" not in key:
+            merged[key] = _overlay(current, value)
+        elif key.startswith("extend-") and isinstance(value, list):
+            merged[key] = [*_as_list(current or []), *value]
+        elif key.startswith("extend-") and isinstance(value, dict):
+            merged[key] = {**(current or {}), **value}
+        else:
+            merged[key] = value
+    return merged
+
+
+def _without_per_file(config: Table) -> Table:
+    """A configuration without its per-file ignores, whose patterns are relative to its place."""
+    per_file = {"per-file-ignores", "extend-per-file-ignores"}
+    kept = {key: value for key, value in config.items() if key not in per_file}
+    if "lint" in kept:
+        kept["lint"] = {key: value for key, value in kept["lint"].items() if key not in per_file}
+    return kept
+
+
+def effective_ruff(root: Table, nested: Table) -> Table:
+    """What Ruff checks below a configuration that extends the root one. Without a configuration
+    of its own, a directory is checked by the root's, whose per-file ignores are compared there."""
+    return _overlay(_without_per_file(root), nested)
 
 
 def _ruff_config(document: Table, path: str) -> Table:
@@ -195,16 +262,21 @@ def _is_ruff_config(path: str) -> bool:
 def _ruff_findings(root: Path, since: str, moves: Mapping[str, str]) -> list[str]:
     here = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
     before = _git(root, "ls-tree", "-r", "--name-only", since).splitlines()
-    found: list[str] = []
+    configs: dict[str, tuple[Table, Table]] = {}
     for path in sorted({*here, *before}):
-        if not _is_ruff_config(path):
-            continue
-        new = _ruff_config(_toml_here(root, path), path)
-        if path != "pyproject.toml" and new and "extend" not in new:
+        if _is_ruff_config(path):
+            directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
+            old = moved_ruff(_ruff_config(_toml_at(root, since, path), path), directory, moves)
+            configs[path] = (old, _ruff_config(_toml_here(root, path), path))
+    old_root, new_root = configs.pop("pyproject.toml", ({}, {}))
+    found = ruff_loosening("pyproject.toml", old_root, new_root)
+    # A loosening of the root is reported once, not again for each configuration that inherits it.
+    given = {each.partition(": ")[2] for each in found}
+    for path, (old, new) in configs.items():
+        if new and "extend" not in new:
             found.append(f"{path}: a Ruff configuration below the root must extend the root one")
-        directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
-        old = moved_ruff(_ruff_config(_toml_at(root, since, path), path), directory, moves)
-        found += ruff_loosening(path, old, new)
+        nested = ruff_loosening(path, effective_ruff(old_root, old), effective_ruff(new_root, new))
+        found += [each for each in nested if each.partition(": ")[2] not in given]
     return found
 
 

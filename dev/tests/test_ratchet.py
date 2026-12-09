@@ -12,6 +12,7 @@ from ratchet import (
     Unreadable,
     added_lines,
     contracts_loosening,
+    effective_ruff,
     findings,
     main,
     module_moves,
@@ -24,6 +25,7 @@ from ratchet import (
     suppression_problems,
 )
 
+ROOT_RUFF = '[tool.ruff]\nline-length = {}\n[tool.ruff.lint]\nselect = ["E", "PL"]\n'
 REVISION = "components/enterprise-mcp-proxy/src/proxy/migrations/versions/0001_initial.py"
 
 
@@ -62,6 +64,52 @@ def test_a_raised_limit_is_refused_and_a_lowered_one_is_not() -> None:
     head = {"lint": {"mccabe": {"max-complexity": 15}, "pylint": {"max-args": 4}}}
 
     assert ruff_loosening("x", base, head) == ["x: Ruff's mccabe.max-complexity is now 15"]
+
+
+def test_any_other_ruff_setting_that_checks_less_is_refused() -> None:
+    """Raises `line-length`, changes the target version, turns preview off and unsets a doc length,
+    while lowering a line limit and changing how fixes are offered. Checks only the first four are
+    reported."""
+    base = {
+        "line-length": 100,
+        "target-version": "py311",
+        "fix": False,
+        "lint": {"preview": True, "pycodestyle": {"max-doc-length": 100, "max-line-length": 120}},
+    }
+    head = {
+        "line-length": 1000,
+        "target-version": "py39",
+        "fix": True,
+        "lint": {"preview": False, "pycodestyle": {"max-line-length": 110}},
+    }
+
+    assert ruff_loosening("x", base, head) == [
+        "x: Ruff's line-length is now 1000",
+        "x: Ruff's lint.preview is now False",
+        "x: Ruff's target-version is now 'py39'",
+        "x: Ruff's pycodestyle.max-doc-length is no longer set",
+    ]
+
+
+def test_a_nested_configuration_is_read_with_what_it_inherits() -> None:
+    """Adds a configuration below the root that extends it but selects less, and another that only
+    adds rules and ignores a file of its own. Checks only the narrower one is reported."""
+    root = {
+        "line-length": 100,
+        "lint": {"select": ["E", "PL"], "per-file-ignores": {"src/a.py": ["PLR2004"]}},
+    }
+    narrower = {"extend": "../../pyproject.toml", "lint": {"select": ["E"]}}
+    wider = {
+        "extend": "../../pyproject.toml",
+        "lint": {"extend-select": ["RUF"], "per-file-ignores": {"tests/*": ["PLR2004"]}},
+    }
+
+    assert ruff_loosening(
+        "c/pyproject.toml", effective_ruff(root, {}), effective_ruff(root, narrower)
+    ) == ["c/pyproject.toml: Ruff no longer selects PL"]
+    assert ruff_loosening(
+        "c/pyproject.toml", effective_ruff(root, {}), effective_ruff(root, wider)
+    ) == ["c/pyproject.toml: Ruff ignores PLR2004 in tests/*"]
 
 
 def test_a_new_mypy_override_or_setting_is_refused_and_a_removed_one_is_not() -> None:
@@ -489,3 +537,25 @@ def test_a_file_moved_with_git_keeps_its_exemption(tmp_path: Path) -> None:
     _write(tmp_path, "pyproject.toml", ignores.format("src/new.py"))
 
     assert findings(tmp_path, "main", "main") == []
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_a_new_nested_configuration_that_selects_less_is_found(tmp_path: Path) -> None:
+    """Adds a component configuration that extends the root but replaces its rules, and raises the
+    root's line length. Checks each is reported once, and the raise not again for the component."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    _write(tmp_path, "pyproject.toml", ROOT_RUFF.format(100))
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "root")
+    _git(tmp_path, "switch", "--quiet", "--create", "change")
+    _write(tmp_path, "pyproject.toml", ROOT_RUFF.format(1000))
+    _write(
+        tmp_path,
+        "c/pyproject.toml",
+        '[tool.ruff]\nextend = "../pyproject.toml"\n[tool.ruff.lint]\nselect = ["E"]\n',
+    )
+
+    assert findings(tmp_path, "main", "main") == [
+        "pyproject.toml: Ruff's line-length is now 1000",
+        "c/pyproject.toml: Ruff no longer selects PL",
+    ]
