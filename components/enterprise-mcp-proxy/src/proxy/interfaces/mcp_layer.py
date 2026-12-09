@@ -69,13 +69,14 @@ from proxy.settings import ProxySettings
 _logger = logging.getLogger(__name__)
 
 
-def _meta_value(context: Context, key: str) -> str | None:
+def _meta_value(context: Context | None, key: str) -> str | None:
     """Read one correlation value from the request `_meta`.
 
     The value is client-supplied: it correlates a read with a run and is validated like any
     other input. It is never evidence of identity.
     """
-    value = (context.request_context.meta or {}).get(key)
+    meta = context.request_context.meta if context else None
+    value = (meta or {}).get(key)
     return value if isinstance(value, str) else None
 
 
@@ -135,7 +136,7 @@ def _operator_approval_required(
     )
 
 
-def _approval_from_input_responses(ctx: Context) -> ApprovalPayload:
+def _approval_from_input_responses(ctx: Context, request_state: str) -> ApprovalPayload:
     """Turn a native retry back into an ordinary approval reference.
 
     Only an explicit `accept` continues, and continuing means asking the service to verify the
@@ -145,7 +146,7 @@ def _approval_from_input_responses(ctx: Context) -> ApprovalPayload:
     response = (ctx.input_responses or {}).get(_APPROVAL_INPUT_KEY)
     if getattr(response, "action", None) != "accept":
         raise OperationConflict(_DISMISSED_AT_CLIENT)
-    return ApprovalPayload(approval_request_id=ctx.request_state)
+    return ApprovalPayload(approval_request_id=request_state)
 
 
 def _unexpected_error(exc: Exception) -> str:
@@ -485,13 +486,14 @@ def _register_governed_creation(
         source: SourceCase,
         ctx: Context,
         approval: ApprovalPayload | None = None,
-    ) -> CreationResult:
+    ) -> CreationResult | InputRequiredResult:
         native = _delivers_url_elicitation(ctx)
-        native_retry = native and approval is None and ctx.request_state is not None
+        # What an earlier round paused on, when this call is the native retry of it.
+        paused_on = ctx.request_state if native and approval is None else None
         with _operation_errors(ToolError):
             caller = _resolve_caller(ctx, authenticator)
-            if native_retry:
-                approval = _approval_from_input_responses(ctx)
+            if paused_on is not None:
+                approval = _approval_from_input_responses(ctx, paused_on)
             request = CreateLinearIssueRequest(
                 run_id=run_id,
                 title=title,
@@ -514,7 +516,7 @@ def _register_governed_creation(
                         service.proposals.execute, result, limiter=adapter_limiter
                     )
             except ApprovalPending:
-                if native_retry:
+                if paused_on is not None:
                     raise OperationConflict(_PENDING_AFTER_DELIVERY) from None
                 raise
             if native and isinstance(result, InputRequiredResponse):

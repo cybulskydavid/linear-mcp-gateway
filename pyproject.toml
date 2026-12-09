@@ -125,20 +125,12 @@ module = "proxy.governance.proposals"
 disable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]
-module = "proxy.governance.settlement"
-disable_error_code = ["arg-type", "union-attr"]
-
-[[tool.mypy.overrides]]
 module = "proxy.identity.oidc"
 disable_error_code = ["list-item"]
 
 [[tool.mypy.overrides]]
 module = "proxy.interfaces.bearer"
 disable_error_code = ["no-any-return", "no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = "proxy.interfaces.mcp_layer"
-disable_error_code = ["arg-type", "return-value"]
 
 [[tool.mypy.overrides]]
 module = "proxy.interfaces.operator_web.actions"

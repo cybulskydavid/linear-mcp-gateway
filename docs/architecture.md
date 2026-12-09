@@ -160,7 +160,7 @@ behaviour:
 2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
 3. Dropped. It taught an exemption check to follow moved files; that check is gone, and review
    reads moved exemptions.
-4. Types the checker can follow. It flags three places, in `governance/settlement.py` and
+4. Types the checker can follow. It flags four places, in `governance/settlement.py` and
    `interfaces/mcp_layer.py`, as possibly `None` or of the wrong type; none of them fails at run
    time, so this changes no behaviour.
 5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
