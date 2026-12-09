@@ -202,7 +202,17 @@ def _settings(config: Table) -> Table:
         found.update(
             {f"{prefix}{key}": value for key, value in table.items() if key not in RUFF_APART}
         )
+    # A banned API is compared on its own below: a new ban checks more.
+    tidy = found.pop("lint.flake8-tidy-imports", None)
+    if isinstance(tidy, dict):
+        rest = {key: value for key, value in tidy.items() if key != "banned-api"}
+        found.update({f"lint.flake8-tidy-imports.{key}": value for key, value in rest.items()})
     return found
+
+
+def _banned(config: Table) -> set[str]:
+    tidy = config.get("lint", {}).get("flake8-tidy-imports", {})
+    return set(tidy.get("banned-api", {}))
 
 
 def _raised(before: Any, after: Any) -> bool:
@@ -239,6 +249,9 @@ def ruff_loosening(where: str, base: Table, head: Table) -> list[str]:
     ]
     found += [
         f"{where}: Ruff's {name} is no longer set" for name in sorted(before.keys() - after.keys())
+    ]
+    found += [
+        f"{where}: Ruff no longer bans {api}" for api in sorted(_banned(base) - _banned(head))
     ]
     return found
 

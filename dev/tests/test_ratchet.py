@@ -96,6 +96,23 @@ def test_any_other_ruff_setting_that_checks_less_is_refused() -> None:
     ]
 
 
+def test_a_new_ban_passes_and_a_lifted_one_is_refused() -> None:
+    """Bans one more API, then lifts the first ban. Checks only the lifted ban is reported."""
+    ban = {"msg": "type it instead"}
+
+    def banning(*apis: str) -> dict[str, object]:
+        return {"lint": {"flake8-tidy-imports": {"banned-api": dict.fromkeys(apis, ban)}}}
+
+    one = banning("typing.no_type_check")
+    two = banning("typing.no_type_check", "typing_extensions.no_type_check")
+
+    assert ruff_loosening("x", {}, one) == []
+    assert ruff_loosening("x", one, two) == []
+    assert ruff_loosening("x", two, banning("typing_extensions.no_type_check")) == [
+        "x: Ruff no longer bans typing.no_type_check"
+    ]
+
+
 def test_a_nested_configuration_may_only_extend_the_root_and_add_to_it() -> None:
     """Checks a configuration that extends the root and adds rules, exclusions and per-file
     ignores passes, and that an empty one, one extending another file, and one that selects or
