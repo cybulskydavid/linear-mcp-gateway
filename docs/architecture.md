@@ -480,7 +480,8 @@ The gateway and the migration sign in as different roles. The migration's owns t
 upgrading, it grants the gateway's role `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the working
 tables, and only `SELECT` and `INSERT` on the audit trail, `run_events` and `past_proposals`. A
 replica refuses to start as a role that could change either, so the trail's integrity does not
-rest on the gateway's code alone.
+rest on the gateway's code alone. A trigger on each of the two also refuses every `UPDATE`, `DELETE`
+and `TRUNCATE`, so the owner cannot rewrite them by accident either.
 
 Backups are PostgreSQL's own, `pg_dump` or point-in-time recovery. A restored database cannot know
 what was executed after the backup, and resuming an approval from it could create its issue a second
@@ -684,9 +685,9 @@ consolidated version of 27 July 2026.
 State them rather than let them be discovered.
 
 - **The database's owner can still rewrite the audit trail.** The gateway's role can only add to
-  `run_events` and `past_proposals`, and a replica refuses to start as a role that could do more,
-  but the role that migrates the schema owns them, and so does a superuser. Who holds those is the
-  deployer's.
+  `run_events` and `past_proposals`, a replica refuses to start as a role that could do more, and
+  a trigger refuses changes from anyone else. The role that migrates the schema owns those triggers
+  and can disable them, and so can a superuser. Who holds those is the deployer's.
 - **Every operator may decide every operation.** One operator role covers all of them. Roles per
   kind of operation are planned for 2.0.0.
 - **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot

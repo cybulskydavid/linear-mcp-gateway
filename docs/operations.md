@@ -462,8 +462,11 @@ CREATE ROLE gateway LOGIN PASSWORD '...';
 that loses grants. A replica refuses to start as a role that could change or delete the audit
 trail: a superuser, the owner, a member of the owner, or a role granted `UPDATE`, `DELETE` or
 `TRUNCATE` on an audit table. A gateway that ran as the owner before keeps that role as the owner
-and creates a second one for the replicas. This stops the gateway, not the database's
-administrators: the owner and a superuser can still change the trail, so restrict who holds them.
+and creates a second one for the replicas.
+
+Triggers on the two tables refuse `UPDATE`, `DELETE` and `TRUNCATE` from anyone, the owner
+included. They stop an accident, not the database's administrators: the owner and a superuser can
+disable them, so restrict who holds those.
 
 `python -m proxy.admin` administers it, from the gateway's own image. It reads `MCP_DATABASE_URL`,
 and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:

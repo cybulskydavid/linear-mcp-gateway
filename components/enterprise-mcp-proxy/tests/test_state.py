@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from sqlalchemy import make_url, text
-from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from proxy.storage import (
     NOTIFICATION_SWEEP_LOCK,
@@ -635,3 +635,54 @@ def test_the_admin_command_migrates_only_for_a_role_of_its_own() -> None:
     assert "has no role proxy_test_absent_role" in unknown_role.stderr
     assert [run.returncode for run in (without_owner, same_role, unknown_role)] == [1, 1, 1]
     assert not _has_table(owner, "operations")
+
+
+@pytest.mark.parametrize("table", ["run_events", "past_proposals"])
+@pytest.mark.parametrize(
+    "statement", ["UPDATE {} SET caller_id = 'x'", "DELETE FROM {}", "TRUNCATE {}"]
+)
+def test_the_audit_trail_refuses_changes_even_from_its_owner(
+    tmp_path: Path, table: str, statement: str
+) -> None:
+    """Rewrites, deletes and empties each audit table as the schema's owner, who may do anything
+    with it as far as privileges go. Checks the database refuses each as append-only."""
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
+    try:
+        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+            connection.execute(text(statement.format(table)))
+    finally:
+        engine.dispose()
+
+
+def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
+    """Migrates a database to the revision before the guard, stores a run event and a set-aside
+    proposal, then migrates to the head. Checks both are still there and cannot be deleted."""
+    engine = database_engine(postgres.empty_database(), pool_size=1)
+    try:
+        migrate(engine, "0003")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO run_events (run_id, trace_id, caller_id, event_type, details, "
+                    "created_at) VALUES ('run-a', 'trace', 'agent', 'policy.read', '{}', now())"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO past_proposals (idempotency_key, approval_request_id, caller_id, "
+                    "request_hash, state, created_at, replaced_at, linear_issue_id) VALUES "
+                    "('operation-a', 'approval-a', 'agent', 'hash', 'pending_approval', now(), "
+                    "now(), 'issue-a')"
+                )
+            )
+        migrate(engine)
+
+        for table in ("run_events", "past_proposals"):
+            with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+                connection.execute(text(f"DELETE FROM {table}"))
+            with engine.connect() as connection:
+                kept = connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
+            assert kept == 1, table
+    finally:
+        engine.dispose()
