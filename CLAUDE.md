@@ -24,6 +24,7 @@ the pre-commit hooks run on what you changed. They do not run the tests.
 | `new-migration` | for any change to the database schema |
 | `refactor-safely` | for a change of structure, not behaviour |
 | `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 Anthropic's `mcp-builder` skill, from `anthropics/skills`, is not kept here; install it in
 `~/.claude/skills/` if you want it. It is written for MCP servers in general. Where it disagrees

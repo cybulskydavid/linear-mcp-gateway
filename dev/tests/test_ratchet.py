@@ -11,7 +11,12 @@ from ratchet import (
     added_lines,
     contracts_loosening,
     findings,
+    module_moves,
+    moved_contracts,
+    moved_mypy,
+    moved_ruff,
     mypy_loosening,
+    renamed,
     ruff_loosening,
     suppression_problems,
 )
@@ -178,6 +183,76 @@ def test_a_suppression_with_codes_and_a_reason_is_accepted() -> None:
     assert suppression_problems("a.py", source, {1, 2, 3}) == []
 
 
+def test_renames_and_the_modules_they_move_are_read() -> None:
+    """Reads a name-status listing with a rename, a change and an addition, then turns the renames
+    into module names under mypy's roots. Checks only renames count, a package's `__init__` names
+    the package, and a file outside the roots is no module."""
+    listing = "\n".join(
+        [
+            "R100\tsrc/proxy/storage/__init__.py\tsrc/proxy/persistence/__init__.py",
+            "R087\tsrc/proxy/storage/store.py\tsrc/proxy/persistence/store.py",
+            "R100\tdocs/a.md\tdocs/b.md",
+            "M\tsrc/proxy/models.py",
+            "A\tsrc/proxy/shared/errors.py",
+        ]
+    )
+    moves = renamed(listing)
+
+    assert moves == {
+        "src/proxy/storage/__init__.py": "src/proxy/persistence/__init__.py",
+        "src/proxy/storage/store.py": "src/proxy/persistence/store.py",
+        "docs/a.md": "docs/b.md",
+    }
+    assert module_moves(moves, ["src"]) == {
+        "proxy.storage": "proxy.persistence",
+        "proxy.storage.store": "proxy.persistence.store",
+    }
+
+
+def test_an_exemption_that_moves_with_its_file_is_not_new() -> None:
+    """Moves a package, then reads the base's per-file ignores, mypy overrides and ignored imports
+    as if they had followed it. Checks the moved exemptions are not reported, and one added for
+    another file still is."""
+    moves = {"src/proxy/storage/store.py": "src/proxy/persistence/store.py"}
+    modules = {"proxy.storage": "proxy.persistence"}
+    base_ruff = {"lint": {"per-file-ignores": {"src/proxy/storage/store.py": ["PLW2901"]}}}
+    head_ruff = {
+        "lint": {
+            "per-file-ignores": {
+                "src/proxy/persistence/store.py": ["PLW2901"],
+                "src/proxy/models.py": ["PLR2004"],
+            }
+        }
+    }
+    base_mypy = {"overrides": [{"module": ["proxy.storage.*"], "disable_error_code": ["arg-type"]}]}
+    head_mypy = {
+        "overrides": [{"module": "proxy.persistence.*", "disable_error_code": ["arg-type"]}]
+    }
+    base_contracts = {
+        "contracts": [{"name": "c", "ignore_imports": ["proxy.settings -> proxy.storage.store"]}]
+    }
+    head_contracts = {
+        "contracts": [{"name": "c", "ignore_imports": ["proxy.settings->proxy.persistence.store"]}]
+    }
+
+    assert ruff_loosening("x", moved_ruff(base_ruff, "", moves), head_ruff) == [
+        "x: Ruff ignores PLR2004 in src/proxy/models.py"
+    ]
+    assert mypy_loosening(moved_mypy(base_mypy, modules), head_mypy) == []
+    assert contracts_loosening(moved_contracts(base_contracts, modules), head_contracts) == []
+
+
+def test_patterns_of_a_nested_configuration_follow_moves_below_it() -> None:
+    """Moves a file under a nested Ruff configuration, whose patterns are relative to it. Checks
+    the pattern follows the file, and a pattern for a file that did not move is kept."""
+    moves = {"components/a/src/old.py": "components/a/src/new.py"}
+    config = {"per-file-ignores": {"src/old.py": ["E501"], "src/kept.py": ["E501"]}}
+
+    assert moved_ruff(config, "components/a/", moves) == {
+        "per-file-ignores": {"src/new.py": ["E501"], "src/kept.py": ["E501"]}
+    }
+
+
 def _git(root: Path, *args: str) -> str:
     identity = ["-c", "user.name=ratchet", "-c", "user.email=ratchet@example.invalid"]
     return subprocess.run(
@@ -216,3 +291,20 @@ def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> Non
         "loose.py:1: `# noqa` does not name the codes it silences",
         f"{REVISION} is on main, so a database may already be at it: add a revision instead",
     ]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_a_file_moved_with_git_keeps_its_exemption(tmp_path: Path) -> None:
+    """Commits a file with a per-file ignore, branches off, moves the file with `git mv` and the
+    ignore with it. Checks nothing is found."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    ignores = '[tool.ruff.lint.per-file-ignores]\n"{}" = ["PLR2004"]\n'
+    _write(tmp_path, "pyproject.toml", ignores.format("src/old.py"))
+    _write(tmp_path, "src/old.py", "def f(x: int) -> bool:\n    return x == 7\n")
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "before")
+    _git(tmp_path, "switch", "--quiet", "--create", "move")
+    _git(tmp_path, "mv", "src/old.py", "src/new.py")
+    _write(tmp_path, "pyproject.toml", ignores.format("src/new.py"))
+
+    assert findings(tmp_path, "main", "main") == []
