@@ -41,7 +41,7 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
 - Keep the packages' direction: `interfaces` above `governance`, and `governance` above
   `identity`, `adapters`, `storage` and `observability`. The import contracts in `pyproject.toml`
   enforce it. Before 1.0.0 the code moves to the target layout in `docs/architecture.md`, a step
-  at a time; do not add code that a later step would have to move.
+  at a time; until then, place code as "Where code goes" below says.
 - Never let the gateway change or delete its audit trail: `run_events` and `past_proposals` only
   grow.
 - Change the schema only with a new Alembic revision under `proxy/migrations`; never edit one
@@ -60,11 +60,23 @@ where Codex does. Change both copies together: a test fails while they differ.
 
 | Skill | When |
 |---|---|
-| `add-behaviour` | before adding or changing what the gateway does |
-| `new-migration` | for any change to the database schema |
-| `refactor-safely` | for a change of structure, not behaviour |
-| `review-runtime-safety` | to review code for async, resource, growth and validation problems |
-| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
+| `adding-behaviour` | before adding or changing what the gateway does |
+| `writing-migrations` | for any change to the database schema or the rows it holds |
+| `refactoring-safely` | for a change of structure, not behaviour |
+| `reviewing-decisions` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
+
+## Project specifics for the skills
+
+The skills hold general rules for Python in vertical slices. These are this repository's:
+
+- Calls to Linear run in a worker thread, under the adapter's concurrency limit.
+- A new or changed tool changes the catalog that `tests/test_mcp_catalog.py` pins.
+- A revision is written by hand beside the newest one (there is no `alembic.ini`), uses only `op`
+  and SQL with bound parameters, and never commits. A revision on `origin/main` or an
+  `origin/feat/X.Y.Z` branch is released. Replicas are stopped to upgrade, and operators roll back
+  from a backup ("Upgrades" in `docs/operations.md`).
+- A change that touches an AI Act obligation updates that table in `docs/architecture.md`. Pull
+  requests fill in the template.
 
 ## Before you say a change works
 
@@ -92,8 +104,14 @@ The import contracts in `pyproject.toml` are the authority. They count indirect 
 This table describes the code as it is. Before 1.0.0 it moves to the layout in
 `docs/architecture.md`, under "Target layout, before 1.0.0": a generic `core`, one package per kind
 of operation under `operations/`, the integrations under `integrations/`, and a `shared` package
-that holds nothing with a business name. Do not add code that a later step would have to move:
-when it is unclear where something goes, ask.
+that holds nothing with a business name. Until a step lands:
+
+- Extend existing modules in their current packages. When a later layout step will move a module
+  you changed, name that module in the pull request.
+- Ask where to place a new module or package, or where existing code belongs if placement is unclear.
+- Do not add a kind of operation that changes something outside the gateway before the generic
+  `core` exists: copying an existing kind's lifecycle would duplicate the controls the core is
+  there to hold once.
 
 
 ## How to write it

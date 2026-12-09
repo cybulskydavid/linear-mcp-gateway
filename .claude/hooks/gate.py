@@ -135,7 +135,7 @@ def before_edit(event: Event) -> int:
         return 0
     return _block(
         f"{path} is on {on[0]}, so a database may already be at this revision. Do not change it: "
-        "add a new revision instead, as the new-migration skill describes."
+        "add a new revision instead, as the writing-migrations skill describes."
     )
 
 
