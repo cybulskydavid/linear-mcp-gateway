@@ -17,15 +17,18 @@ It compares the working tree with where it left `--base`, and fails when the cha
 An exemption that moves with its file, in a per-file ignore, a mypy override or an ignored import,
 is the same exemption. A move counts when git sees the file renamed, so move files with `git mv`.
 
-A loosening that is right is a person's decision: CI lets it through when the pull request has the
-`loosens-checks` label. Only the standard library is used, so CI runs this without installing the
-project.
+A loosening that is right is a person's decision, for one commit: CI lets it through when someone
+who can write to the repository has commented `/approve-loosening <commit>` on the pull request,
+naming the commit under review in full. A later push is a new commit, which needs a comment of its
+own. Only the standard library is used, so CI runs this without installing the project.
 """
 
 from __future__ import annotations
 
 import argparse
 import io
+import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -64,6 +67,8 @@ RUFF_APART = {
     "output-format",
     "cache-dir",
     "format",
+    # Where the project's own modules are, for sorting imports; it turns no rule off.
+    "src",
 }
 COMPLEXITY = re.compile(r"C90\d|PLR09\d\d|PLR1702")
 NOQA = re.compile(
@@ -73,7 +78,10 @@ TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[(?P<codes>[^\]]*)\])?(?P<res
 CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:", re.IGNORECASE)
 REASON = re.compile(r"[A-Za-z]{2,}")
 HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
-LABEL = "loosens-checks"
+APPROVE = "/approve-loosening"
+# Who may approve: what GitHub calls the author of a comment who can write to the repository.
+APPROVERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+COMMIT = re.compile(r"[0-9a-f]{40}")
 CONTRACT_MODULES = (
     "allowed_importers",
     "ancestors",
@@ -211,40 +219,37 @@ def ruff_loosening(where: str, base: Table, head: Table) -> list[str]:
     return found
 
 
-def _overlay(inherited: Table, own: Table) -> Table:
-    """A configuration as Ruff reads it when it extends another: its own settings win, a table is
-    merged key by key, and an `extend-` list adds to what it inherits. A setting given anew drops
-    the inherited `extend-` form of it."""
-    replaced = {f"extend-{key}" for key in own if not key.startswith("extend-")}
-    merged = {key: value for key, value in inherited.items() if key not in replaced}
-    for key, value in own.items():
-        if key == "extend":
-            continue
-        current = merged.get(key)
-        if isinstance(value, dict) and isinstance(current, dict) and "per-file-ignores" not in key:
-            merged[key] = _overlay(current, value)
-        elif key.startswith("extend-") and isinstance(value, list):
-            merged[key] = [*_as_list(current or []), *value]
-        elif key.startswith("extend-") and isinstance(value, dict):
-            merged[key] = {**(current or {}), **value}
-        else:
-            merged[key] = value
-    return merged
+# A configuration below the root replaces the root's settings for its directory, in ways that are
+# hard to read off the file: an empty `ruff.toml` alone turns most rules off. So one may only extend
+# the root and add to it, and only the root's settings decide what is checked.
+NESTED_SETTINGS = {"extend", "src", "extend-exclude", "lint"}
+NESTED_LINT = {"extend-select", "per-file-ignores", "extend-per-file-ignores"}
+# Rule settings Ruff still reads above `lint`, where they would compete with the ones under it.
+TOP_LEVEL_RULES = {
+    *(f"{prefix}{key}" for prefix in ("", "extend-") for key in ("select", "ignore")),
+    "per-file-ignores",
+    "extend-per-file-ignores",
+}
 
 
-def _without_per_file(config: Table) -> Table:
-    """A configuration without its per-file ignores, whose patterns are relative to its place."""
-    per_file = {"per-file-ignores", "extend-per-file-ignores"}
-    kept = {key: value for key, value in config.items() if key not in per_file}
-    if "lint" in kept:
-        kept["lint"] = {key: value for key, value in kept["lint"].items() if key not in per_file}
-    return kept
-
-
-def effective_ruff(root: Table, nested: Table) -> Table:
-    """What Ruff checks below a configuration that extends the root one. Without a configuration
-    of its own, a directory is checked by the root's, whose per-file ignores are compared there."""
-    return _overlay(_without_per_file(root), nested)
+def nested_problems(path: str, config: Table) -> list[str]:
+    """What a configuration below the root sets that only the root may: anything but extending
+    the root, its own source roots, and more exclusions, rules and per-file ignores."""
+    directory = PurePosixPath(path).parent
+    target = str(config.get("extend", ""))
+    resolved = posixpath.normpath(str(directory / target)) if target else ""
+    found = []
+    if resolved != "pyproject.toml":
+        found.append(f"{path}: a Ruff configuration below the root must extend the root one")
+    found += [
+        f"{path}: Ruff's {key} may be set only in the root configuration"
+        for key in sorted(config.keys() - NESTED_SETTINGS)
+    ]
+    found += [
+        f"{path}: Ruff's lint.{key} may be set only in the root configuration"
+        for key in sorted(config.get("lint", {}).keys() - NESTED_LINT)
+    ]
+    return found
 
 
 def _ruff_config(document: Table, path: str) -> Table:
@@ -259,24 +264,32 @@ def _is_ruff_config(path: str) -> bool:
     return name == "pyproject.toml" or (name in RUFF_FILES and "/" in path)
 
 
+def _is_ruff_config_here(root: Path, path: str) -> bool:
+    """Whether Ruff reads the file as it is now: a `ruff.toml` even when empty, a `pyproject.toml`
+    only with a `[tool.ruff]` table."""
+    if PurePosixPath(path).name in RUFF_FILES:
+        return (root / path).is_file()
+    return "ruff" in _toml_here(root, path).get("tool", {})
+
+
 def _ruff_findings(root: Path, since: str, moves: Mapping[str, str]) -> list[str]:
     here = _git(root, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
     before = _git(root, "ls-tree", "-r", "--name-only", since).splitlines()
-    configs: dict[str, tuple[Table, Table]] = {}
+    found: list[str] = []
     for path in sorted({*here, *before}):
-        if _is_ruff_config(path):
-            directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
-            old = moved_ruff(_ruff_config(_toml_at(root, since, path), path), directory, moves)
-            configs[path] = (old, _ruff_config(_toml_here(root, path), path))
-    old_root, new_root = configs.pop("pyproject.toml", ({}, {}))
-    found = ruff_loosening("pyproject.toml", old_root, new_root)
-    # A loosening of the root is reported once, not again for each configuration that inherits it.
-    given = {each.partition(": ")[2] for each in found}
-    for path, (old, new) in configs.items():
-        if new and "extend" not in new:
-            found.append(f"{path}: a Ruff configuration below the root must extend the root one")
-        nested = ruff_loosening(path, effective_ruff(old_root, old), effective_ruff(new_root, new))
-        found += [each for each in nested if each.partition(": ")[2] not in given]
+        if not _is_ruff_config(path):
+            continue
+        new = _ruff_config(_toml_here(root, path), path)
+        if path == "pyproject.toml":
+            found += [
+                f"{path}: set Ruff's {key} under [tool.ruff.lint]"
+                for key in sorted(new.keys() & TOP_LEVEL_RULES)
+            ]
+        elif _is_ruff_config_here(root, path):
+            found += nested_problems(path, new)
+        directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
+        old = moved_ruff(_ruff_config(_toml_at(root, since, path), path), directory, moves)
+        found += ruff_loosening(path, old, new)
     return found
 
 
@@ -676,35 +689,69 @@ def findings(root: Path, base: str, released: str) -> list[str]:
     return found
 
 
+def approved(comments: Iterable[Mapping[str, Any]], head: str) -> bool:
+    """Whether someone who can write to the repository approved this exact commit: a line of a
+    comment that reads `/approve-loosening <head>` and nothing else. An approval of any other
+    commit, earlier or later, does not count."""
+    if not COMMIT.fullmatch(head):
+        return False
+    wanted = f"{APPROVE} {head}"
+    return any(
+        comment.get("author_association") in APPROVERS
+        and wanted in (line.strip() for line in str(comment.get("body") or "").splitlines())
+        for comment in comments
+    )
+
+
+def read_comments(path: Path) -> list[Mapping[str, Any]]:
+    """The comments `gh api --paginate --slurp` saved: a list of pages, each a list of comments."""
+    try:
+        pages = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"cannot read the approvals in {path}: {exc}") from exc
+    if not isinstance(pages, list):
+        raise Unreadable(f"the approvals in {path} are not a list")
+    return [
+        comment
+        for page in pages
+        for comment in (page if isinstance(page, list) else [page])
+        if isinstance(comment, dict)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--base", required=True, help="the branch the change is for")
     parser.add_argument(
         "--released", default="origin/main", help="the branch whose revisions are released"
     )
+    parser.add_argument("--head", default="", help="the full commit under review")
     parser.add_argument(
-        "--allow-loosening", action="store_true", help="accept findings after a successful check"
+        "--approvals", type=Path, help="the pull request's comments, as `gh api` saved them"
     )
     args = parser.parse_args(argv)
     try:
         found = findings(ROOT, args.base, args.released)
+        comments = read_comments(args.approvals) if args.approvals and found else []
     except Unreadable as exc:
         print(exc, file=sys.stderr)
         return 2
     for finding in found:
         print(finding)
-    if found:
-        if args.allow_loosening:
-            print(f"The {LABEL} label approves the reported changes.")
-            return 0
-        print(
-            f"\nFix the code rather than loosen the checks. If loosening is right, a person adds "
-            f"the {LABEL} label to the pull request.",
-            file=sys.stderr,
-        )
-        return 1
-    print("Nothing loosens the checks.")
-    return 0
+    if not found:
+        print("Nothing loosens the checks.")
+        return 0
+    if approved(comments, args.head):
+        print(f"Approved for {args.head}.")
+        return 0
+    commit = args.head if COMMIT.fullmatch(args.head) else "<full commit>"
+    print(
+        "\nFix the code rather than loosen the checks. If loosening is right, a person who can "
+        f"write to the repository comments `{APPROVE} {commit}` on the pull request, then runs "
+        "this check again. The approval holds for that commit only.",
+        file=sys.stderr,
+    )
+    return 1
 
 
 if __name__ == "__main__":

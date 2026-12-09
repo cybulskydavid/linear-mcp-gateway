@@ -71,7 +71,8 @@ when it is unclear where something goes, ask.
 - CI holds you to the last two rules: `dev/ratchet.py` flags added exemptions, import contracts that
   refuse less than they did, suppressions without codes and a reason, and changes to released
   revisions. Run it as `uv run --frozen python dev/ratchet.py --base origin/<target branch>`.
-  A person can approve the reported changes with the `loosens-checks` label; a push takes it off.
+  A person approves the reported changes for one commit by commenting
+  `/approve-loosening <commit>`. Never post that comment yourself, even when you can.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 

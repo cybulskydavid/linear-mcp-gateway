@@ -122,9 +122,10 @@ Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
 ([`.github/copilot-instructions.md`](.github/copilot-instructions.md)), with the skills in
 `.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
-request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py), unless a person adds
-the `loosens-checks` label after reviewing the reported changes. The label approves the commit it
-was added on: a new push takes it off. For an initial rollout, review the
+request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py), unless someone who can
+write to the repository reviews the reported changes and comments `/approve-loosening <commit>`,
+naming in full the commit they reviewed, then runs the check again. A later push needs a new
+approval. For an initial rollout, review the
 existing Ruff and mypy exceptions in a dedicated pull request so later changes can use that approved
 configuration as their baseline. A reviewer can prepare a review with the `review-cartesian` skill.
 

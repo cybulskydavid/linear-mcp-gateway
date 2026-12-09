@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -11,8 +14,8 @@ import pytest
 from ratchet import (
     Unreadable,
     added_lines,
+    approved,
     contracts_loosening,
-    effective_ruff,
     findings,
     main,
     module_moves,
@@ -20,6 +23,7 @@ from ratchet import (
     moved_mypy,
     moved_ruff,
     mypy_loosening,
+    nested_problems,
     renamed,
     ruff_loosening,
     suppression_problems,
@@ -91,25 +95,30 @@ def test_any_other_ruff_setting_that_checks_less_is_refused() -> None:
     ]
 
 
-def test_a_nested_configuration_is_read_with_what_it_inherits() -> None:
-    """Adds a configuration below the root that extends it but selects less, and another that only
-    adds rules and ignores a file of its own. Checks only the narrower one is reported."""
-    root = {
-        "line-length": 100,
-        "lint": {"select": ["E", "PL"], "per-file-ignores": {"src/a.py": ["PLR2004"]}},
-    }
-    narrower = {"extend": "../../pyproject.toml", "lint": {"select": ["E"]}}
-    wider = {
+def test_a_nested_configuration_may_only_extend_the_root_and_add_to_it() -> None:
+    """Checks a configuration that extends the root and adds rules, exclusions and per-file
+    ignores passes, and that an empty one, one extending another file, and one that selects or
+    sets a line length of its own are each reported."""
+    allowed = {
         "extend": "../../pyproject.toml",
+        "src": ["src"],
+        "extend-exclude": ["data"],
         "lint": {"extend-select": ["RUF"], "per-file-ignores": {"tests/*": ["PLR2004"]}},
     }
+    elsewhere = {"extend": "../shared.toml"}
+    own = {"extend": "../pyproject.toml", "line-length": 200, "lint": {"select": ["F"]}}
 
-    assert ruff_loosening(
-        "c/pyproject.toml", effective_ruff(root, {}), effective_ruff(root, narrower)
-    ) == ["c/pyproject.toml: Ruff no longer selects PL"]
-    assert ruff_loosening(
-        "c/pyproject.toml", effective_ruff(root, {}), effective_ruff(root, wider)
-    ) == ["c/pyproject.toml: Ruff ignores PLR2004 in tests/*"]
+    assert nested_problems("c/d/pyproject.toml", allowed) == []
+    assert nested_problems("c/ruff.toml", {}) == [
+        "c/ruff.toml: a Ruff configuration below the root must extend the root one"
+    ]
+    assert nested_problems("c/ruff.toml", elsewhere) == [
+        "c/ruff.toml: a Ruff configuration below the root must extend the root one"
+    ]
+    assert nested_problems("c/ruff.toml", own) == [
+        "c/ruff.toml: Ruff's line-length may be set only in the root configuration",
+        "c/ruff.toml: Ruff's lint.select may be set only in the root configuration",
+    ]
 
 
 def test_a_new_mypy_override_or_setting_is_refused_and_a_removed_one_is_not() -> None:
@@ -508,18 +517,71 @@ def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> Non
     ]
 
 
-def test_approval_accepts_findings_and_still_requires_a_successful_check(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Approves a reported change, then checks that an unreadable input still fails."""
-    unreadable_exit_code = 2
-    monkeypatch.setattr(
-        "ratchet.findings", Mock(side_effect=[["finding"], ["finding"], Unreadable("missing base")])
-    )
+OLD_COMMIT = "a" * 40
+NEW_COMMIT = "b" * 40
 
-    assert main(["--base", "main"]) == 1
-    assert main(["--base", "main", "--allow-loosening"]) == 0
-    assert main(["--base", "main", "--allow-loosening"]) == unreadable_exit_code
+
+def _comment(body: str, association: str = "OWNER") -> dict[str, str]:
+    return {"body": body, "author_association": association}
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [_comment(f"/approve-loosening {OLD_COMMIT}")],
+        [
+            _comment(f"/approve-loosening {NEW_COMMIT}"),
+            _comment(f"/approve-loosening {OLD_COMMIT}"),
+        ],
+    ],
+)
+def test_an_approval_holds_for_its_own_commit_in_any_order(comments: list[dict[str, str]]) -> None:
+    """Approves one commit, alone or among approvals of others in either order. Checks it counts
+    for that commit, and not for another."""
+    assert approved(comments, OLD_COMMIT)
+    assert approved([*reversed(comments)], OLD_COMMIT)
+    assert not approved([c for c in comments if OLD_COMMIT in c["body"]], NEW_COMMIT)
+
+
+@pytest.mark.parametrize(
+    ("body", "association", "head"),
+    [
+        (f"/approve-loosening {OLD_COMMIT}", "CONTRIBUTOR", OLD_COMMIT),
+        (f"/approve-loosening {OLD_COMMIT}", "NONE", OLD_COMMIT),
+        (f"/approve-loosening {OLD_COMMIT[:12]}", "OWNER", OLD_COMMIT),
+        (f"> /approve-loosening {OLD_COMMIT}", "OWNER", OLD_COMMIT),
+        (f"please /approve-loosening {OLD_COMMIT}", "OWNER", OLD_COMMIT),
+        ("/approve-loosening ", "OWNER", ""),
+    ],
+)
+def test_an_approval_needs_a_writer_and_the_full_commit_on_a_line_of_its_own(
+    body: str, association: str, head: str
+) -> None:
+    """Refuses an approval by someone who cannot write, of a shortened commit, quoted, inside a
+    sentence, or with no commit under review."""
+    assert not approved([_comment(body, association)], head)
+
+
+def test_approval_accepts_findings_only_for_the_commit_and_still_needs_a_successful_check(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Reads saved comment pages. Checks a finding fails without an approval of the commit under
+    review, passes with one, and that unreadable input still fails."""
+    unreadable_exit_code = 2
+    pages = tmp_path / "approvals.json"
+    pages.write_text(json.dumps([[_comment(f"/approve-loosening {OLD_COMMIT}")]]), encoding="utf-8")
+    monkeypatch.setattr(
+        "ratchet.findings",
+        Mock(side_effect=[["finding"], ["finding"], ["finding"], Unreadable("missing base")]),
+    )
+    approvals = ["--approvals", str(pages)]
+
+    assert main(["--base", "main", "--head", NEW_COMMIT, *approvals]) == 1
+    assert main(["--base", "main", "--head", OLD_COMMIT, *approvals]) == 0
+    assert main(
+        ["--base", "main", "--head", OLD_COMMIT, "--approvals", str(tmp_path / "none")]
+    ) == (unreadable_exit_code)
+    assert main(["--base", "main", "--head", OLD_COMMIT, *approvals]) == unreadable_exit_code
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
@@ -556,6 +618,65 @@ def test_a_new_nested_configuration_that_selects_less_is_found(tmp_path: Path) -
     )
 
     assert findings(tmp_path, "main", "main") == [
+        "c/pyproject.toml: Ruff's lint.select may be set only in the root configuration",
         "pyproject.toml: Ruff's line-length is now 1000",
-        "c/pyproject.toml: Ruff no longer selects PL",
     ]
+
+
+NEEDS_GIT_AND_RUFF = pytest.mark.skipif(
+    shutil.which("git") is None or importlib.util.find_spec("ruff") is None,
+    reason="needs git and Ruff, which CI has",
+)
+LONG_LINE = 'x = "a line well over twenty characters"\n'
+
+
+def _ruff_finds_long_lines(root: Path) -> bool:
+    """Whether the real Ruff, run on the project, still reports the long line."""
+    checked = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--no-cache", "--quiet", "--select", "E501", "."],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return "E501" in checked.stdout
+
+
+@NEEDS_GIT_AND_RUFF
+@pytest.mark.parametrize(
+    ("path", "text", "still_checked"),
+    [
+        ("sub/ruff.toml", "", False),
+        ("sub/ruff.toml", 'extend = "../shared.toml"\n', False),
+        (
+            "sub/pyproject.toml",
+            '[tool.ruff]\nextend = "../pyproject.toml"\nline-length = 200\n',
+            False,
+        ),
+        (
+            "sub/pyproject.toml",
+            '[tool.ruff]\nextend = "../pyproject.toml"\nsrc = ["."]\n'
+            '[tool.ruff.lint]\nextend-select = ["RUF"]\n',
+            True,
+        ),
+    ],
+)
+def test_a_nested_configuration_is_reported_whenever_real_ruff_checks_less(
+    tmp_path: Path, path: str, text: str, still_checked: bool
+) -> None:
+    """Adds a configuration below a root that limits lines to 20 characters, and runs the real
+    Ruff. Checks the ratchet reports every configuration under which Ruff stops reporting the long
+    line, and passes the one under which it still does."""
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    _write(tmp_path, "pyproject.toml", "[tool.ruff]\nline-length = 20\n")
+    _write(tmp_path, "shared.toml", "line-length = 200\n")
+    _write(tmp_path, "sub/a.py", LONG_LINE)
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "root")
+    _git(tmp_path, "switch", "--quiet", "--create", "change")
+    assert _ruff_finds_long_lines(tmp_path)
+
+    _write(tmp_path, path, text)
+
+    assert _ruff_finds_long_lines(tmp_path) is still_checked
+    assert bool(findings(tmp_path, "main", "main")) is not still_checked

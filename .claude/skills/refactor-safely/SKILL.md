@@ -49,7 +49,7 @@ The rules of the layout:
   changed too much in the same commit, move it in one commit and change it in the next.
 - Adding a layer, a module or a contract passes `dev/ratchet.py`. Taking a module or a layer out of
   a contract while its code moves elsewhere does not: say in the pull request which contract now
-  covers that code, and ask for the `loosens-checks` label.
+  covers that code, and ask a person to approve the commit.
 
 ## After
 

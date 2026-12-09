@@ -1,19 +1,19 @@
 name: Ratchet
 
+# A loosening passes only for the commit a person approved: someone who can write to the repository
+# comments `/approve-loosening <full commit>` on the pull request, then runs this check again. The
+# token only reads, and the step that runs the pull request's code has none.
 on:
   pull_request:
-    # The `loosens-checks` label lets a loosening through, so adding or removing it runs again.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
 
-# The label approves the commits a person saw. A push takes it off, so the next commit is compared
-# without it until a person adds it again; a label removed by this token starts no run.
 permissions:
   contents: read
-  pull-requests: write
+  issues: read
+  pull-requests: read
 
-# A label event never cancels the run that takes the approval off a push.
 concurrency:
-  group: ratchet-${{ github.ref }}-${{ github.event.action }}
+  group: ratchet-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,25 +26,17 @@ jobs:
         with:
           # The comparison needs the base branch with its history, and `main` for the revisions.
           fetch-depth: 0
-      - name: Take the approval off a new push
-        if: >-
-          (github.event.action == 'synchronize' || github.event.action == 'reopened')
-          && contains(github.event.pull_request.labels.*.name, 'loosens-checks')
+          persist-credentials: false
+      - name: Read the approvals
         env:
           GH_TOKEN: ${{ github.token }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: gh pr edit "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --remove-label loosens-checks
+        run: >-
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PULL_REQUEST}/comments"
+          > "${RUNNER_TEMP}/approvals.json"
       - name: Refuse looser checks
         env:
-          ACTION: ${{ github.event.action }}
-          GH_TOKEN: ${{ github.token }}
-          PULL_REQUEST: ${{ github.event.pull_request.number }}
-        # The labels are read now, not from the event, which may predate a push.
-        run: |
-          args=(--base "origin/${GITHUB_BASE_REF}" --released origin/main)
-          if [[ "$ACTION" != synchronize && "$ACTION" != reopened ]] \
-            && gh pr view "$PULL_REQUEST" --repo "$GITHUB_REPOSITORY" --json labels \
-              --jq '.labels[].name' | grep -qx loosens-checks; then
-            args+=(--allow-loosening)
-          fi
-          python3 dev/ratchet.py "${args[@]}"
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python3 dev/ratchet.py --base "origin/${GITHUB_BASE_REF}" --released origin/main
+          --head "${HEAD}" --approvals "${RUNNER_TEMP}/approvals.json"
