@@ -390,7 +390,16 @@ def test_a_suppression_without_codes_or_reason_is_refused(comment: str, problem:
 
 
 @pytest.mark.parametrize(
-    "comment", ["# fmt: off", "# fmt: skip", "#fmt:off", "# isort: skip_file", "# isort: off"]
+    "comment",
+    [
+        "# fmt: off",
+        "# fmt: skip",
+        "#fmt:off",
+        "# yapf: disable",
+        "# isort: skip_file",
+        "# isort: off",
+        "# ruff: isort: skip_file",
+    ],
 )
 def test_a_comment_that_turns_the_formatter_off_is_refused(comment: str) -> None:
     """Adds a comment that keeps the formatter or the import order off some lines. Checks it is

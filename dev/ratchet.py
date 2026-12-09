@@ -86,7 +86,10 @@ TYPE_IGNORE = re.compile(r"#\s*type:\s*ignore\b(?:\[(?P<codes>[^\]]*)\])?(?P<res
 CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:", re.IGNORECASE)
 # Comments that keep the formatter or the import order off some lines; Ruff obeys both.
 FORMATTER_OFF = re.compile(
-    r"#\s*fmt\s*:\s*(?:off|skip)\b|#\s*isort\s*:\s*(?:off|skip_file|skip)\b", re.IGNORECASE
+    r"#\s*fmt\s*:\s*(?:off|skip)\b"
+    r"|#\s*yapf\s*:\s*disable\b"
+    r"|#\s*(?:ruff\s*:\s*)?isort\s*:\s*(?:off|skip_file|skip)\b",
+    re.IGNORECASE,
 )
 # Files that decide which checks CI runs: the pre-commit hooks it runs and its workflows. Any change
 # to them is for a person to look at, except a new version of a hook or of an action, which
