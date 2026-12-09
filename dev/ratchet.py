@@ -7,9 +7,8 @@ It compares the working tree with where it left `--base`, and fails when the cha
 - exempts more from Ruff: a rule no longer selected, a rule ignored everywhere or in one more file,
   a path excluded, a complexity limit raised, or a configuration below the root that does not
   extend the root one;
-- exempts more from mypy: a new override, fewer files checked, or any other change to
-  `[tool.mypy]`;
-- weakens an import contract: removes it, ignores more imports, or lets indirect imports through;
+- exempts more from mypy: a new override, fewer files checked, or a change to established settings;
+- removes an import contract, weakens it, or changes the scope it checks;
 - adds a file whose settings take precedence over `pyproject.toml`, such as `mypy.ini`;
 - adds a `# noqa` or `# type: ignore` that does not name its codes and give a reason, silences a
   complexity rule inline, or configures Ruff or mypy in a comment;
@@ -53,6 +52,17 @@ CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:",
 REASON = re.compile(r"[A-Za-z]{2,}")
 HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
 LABEL = "loosens-checks"
+CONTRACT_MODULES = (
+    "allowed_importers",
+    "ancestors",
+    "containers",
+    "forbidden_modules",
+    "modules",
+    "packages_with_private_modules",
+    "protected_modules",
+    "skip_descendants",
+    "source_modules",
+)
 
 Table = dict[str, Any]
 
@@ -234,11 +244,98 @@ def mypy_loosening(base: Table, head: Table) -> list[str]:
     return found
 
 
+# What a contract checks. Removing a module from the first keys checks less, and so does adding one
+# to the second; a layers contract is compared by the imports it refuses.
+CHECKED_MODULES = (
+    "ancestors",
+    "forbidden_modules",
+    "modules",
+    "packages_with_private_modules",
+    "protected_modules",
+    "source_modules",
+)
+EXEMPTED_MODULES = ("allowed_importers", "exhaustive_ignores", "skip_descendants")
+COMPARED_APART = {
+    *CHECKED_MODULES,
+    *EXEMPTED_MODULES,
+    "allow_indirect_imports",
+    "broken_contract_guidance",
+    "containers",
+    "exhaustive",
+    "ignore_imports",
+    "layers",
+    "name",
+}
+
+
+def _layers(contract: Table) -> list[tuple[list[str], bool]]:
+    """Each layer, top first, as its modules and whether they are independent of each other."""
+    layers = []
+    for layer in _as_list(contract.get("layers", [])):
+        peers = [
+            peer.strip().removeprefix("(").removesuffix(")") for peer in re.split("[|:]", layer)
+        ]
+        layers.append((peers, ":" not in layer))
+    return layers
+
+
+def _refused_imports(contract: Table) -> set[tuple[str, str]]:
+    """Each import a layers contract refuses, as `(importer, imported)`."""
+    layers = _layers(contract)
+    relative: set[tuple[str, str]] = set()
+    for index, (higher, _) in enumerate(layers):
+        for lower, _ in layers[index + 1 :]:
+            relative.update((low, high) for low in lower for high in higher)
+    for peers, independent in layers:
+        if independent:
+            relative.update((one, other) for one in peers for other in peers if one != other)
+    containers = _as_list(contract.get("containers", []))
+    if not containers:
+        return relative
+    return {
+        (f"{container}.{importer}", f"{container}.{imported}")
+        for container in containers
+        for importer, imported in relative
+    }
+
+
+def _narrowed(name: object, base: Table, head: Table) -> list[str]:
+    """How a contract that still exists checks less than it did."""
+    found = [
+        f"import contract {name!r}: {key} no longer has {module}"
+        for key in CHECKED_MODULES
+        for module in sorted(set(_as_list(base.get(key, []))) - set(_as_list(head.get(key, []))))
+    ]
+    found += [
+        f"import contract {name!r}: {key} now has {module}"
+        for key in EXEMPTED_MODULES
+        for module in sorted(set(_as_list(head.get(key, []))) - set(_as_list(base.get(key, []))))
+    ]
+    found += [
+        f"import contract {name!r} no longer refuses {importer} -> {imported}"
+        for importer, imported in sorted(_refused_imports(base) - _refused_imports(head))
+    ]
+    if base.get("exhaustive") and not head.get("exhaustive"):
+        found.append(f"import contract {name!r} is no longer exhaustive")
+    other = (base.keys() | head.keys()) - COMPARED_APART
+    found += [
+        f"import contract {name!r}: {key} changed"
+        for key in sorted(other)
+        if base.get(key) != head.get(key)
+    ]
+    return found
+
+
 def contracts_loosening(base: Table, head: Table) -> list[str]:
-    """How the import contracts allow more than they did. A new contract, or one whose layers or
-    modules change, is a design change for review, not a loosening this can judge."""
+    """How the import contracts check less than they did; a new or tighter contract passes."""
     now = {contract.get("name"): contract for contract in head.get("contracts", [])}
-    found: list[str] = []
+    # Settings beside the contracts, such as `root_package` or `exclude_type_checking_imports`,
+    # decide which imports every contract sees, so any change to them is for a person to judge.
+    found = [
+        f"import-linter: {key} changed in [tool.importlinter]"
+        for key in sorted((base.keys() | head.keys()) - {"contracts"})
+        if base.get(key) != head.get(key)
+    ]
     for contract in base.get("contracts", []):
         name = contract.get("name")
         current = now.get(name)
@@ -249,6 +346,7 @@ def contracts_loosening(base: Table, head: Table) -> list[str]:
         found += [f"import contract {name!r} ignores {each}" for each in sorted(ignored)]
         if current.get("allow_indirect_imports") and not contract.get("allow_indirect_imports"):
             found.append(f"import contract {name!r} now allows indirect imports")
+        found += _narrowed(name, contract, current)
     return found
 
 
@@ -340,6 +438,8 @@ def moved_ruff(config: Table, directory: str, moves: Mapping[str, str]) -> Table
 
 def moved_mypy(mypy: Table, modules: Mapping[str, str]) -> Table:
     """A mypy configuration whose overrides name the modules where they are now."""
+    if "overrides" not in mypy:
+        return mypy
     overrides = [
         {
             **override,
@@ -347,13 +447,26 @@ def moved_mypy(mypy: Table, modules: Mapping[str, str]) -> Table:
                 _moved_module(each, modules) for each in _as_list(override.get("module", []))
             ],
         }
-        for override in mypy.get("overrides", [])
+        for override in mypy["overrides"]
     ]
     return {**mypy, "overrides": overrides}
 
 
+def _moved_layer(layer: str, modules: Mapping[str, str]) -> str:
+    """Keep the layer separator and optional module markers intact during a package move."""
+    separator = ":" if ":" in layer else "|"
+    peers = []
+    for peer in layer.split(separator):
+        name = peer.strip()
+        if name.startswith("(") and name.endswith(")"):
+            peers.append(f"({_moved_module(name[1:-1], modules)})")
+        else:
+            peers.append(_moved_module(name, modules))
+    return separator.join(sorted(peers))
+
+
 def moved_contracts(importlinter: Table, modules: Mapping[str, str]) -> Table:
-    """Import contracts whose ignored imports name the modules where they are now."""
+    """Import contracts that refer to renamed packages by their current names."""
     contracts = []
     for contract in importlinter.get("contracts", []):
         rules = [_rule(each).partition(" -> ") for each in contract.get("ignore_imports", [])]
@@ -363,7 +476,23 @@ def moved_contracts(importlinter: Table, modules: Mapping[str, str]) -> Table:
             else importer
             for importer, arrow, imported in rules
         ]
-        contracts.append({**contract, "ignore_imports": ignored})
+        moved = {
+            **contract,
+            "ignore_imports": ignored,
+            **{
+                key: [_moved_module(each, modules) for each in _as_list(contract[key])]
+                for key in CONTRACT_MODULES
+                if key in contract
+            },
+        }
+        # With containers, layer names are relative to each container and are not followed: a layer
+        # renamed inside a container reads as a rule lost, so that move takes the label. No contract
+        # here uses containers.
+        if "layers" in contract and not contract.get("containers"):
+            moved["layers"] = [
+                _moved_layer(layer, modules) for layer in _as_list(contract["layers"])
+            ]
+        contracts.append(moved)
     return {**importlinter, "contracts": contracts}
 
 
@@ -481,6 +610,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--released", default="origin/main", help="the branch whose revisions are released"
     )
+    parser.add_argument(
+        "--allow-loosening", action="store_true", help="accept findings after a successful check"
+    )
     args = parser.parse_args(argv)
     try:
         found = findings(ROOT, args.base, args.released)
@@ -490,6 +622,9 @@ def main(argv: list[str] | None = None) -> int:
     for finding in found:
         print(finding)
     if found:
+        if args.allow_loosening:
+            print(f"The {LABEL} label approves the reported changes.")
+            return 0
         print(
             f"\nFix the code rather than loosen the checks. If loosening is right, a person adds "
             f"the {LABEL} label to the pull request.",

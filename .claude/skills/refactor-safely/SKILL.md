@@ -47,6 +47,9 @@ The rules of the layout:
   mypy overrides and `ignore_imports` with it. `dev/ratchet.py` reads an entry that followed a
   file git sees renamed as the same exemption. If git does not pair the two, because the file
   changed too much in the same commit, move it in one commit and change it in the next.
+- Adding a layer, a module or a contract passes `dev/ratchet.py`. Taking a module or a layer out of
+  a contract while its code moves elsewhere does not: say in the pull request which contract now
+  covers that code, and ask for the `loosens-checks` label.
 
 ## After
 

@@ -23,6 +23,11 @@ jobs:
           # The comparison needs the base branch with its history, and `main` for the revisions.
           fetch-depth: 0
       - name: Refuse looser checks
-        # Whether a loosening is right is a person's decision, made by labelling the pull request.
-        continue-on-error: ${{ contains(github.event.pull_request.labels.*.name, 'loosens-checks') }}
-        run: python3 dev/ratchet.py --base "origin/${GITHUB_BASE_REF}" --released origin/main
+        env:
+          APPROVED_LOOSENING: ${{ contains(github.event.pull_request.labels.*.name, 'loosens-checks') }}
+        run: |
+          args=(--base "origin/${GITHUB_BASE_REF}" --released origin/main)
+          if [[ "$APPROVED_LOOSENING" == "true" ]]; then
+            args+=(--allow-loosening)
+          fi
+          python3 dev/ratchet.py "${args[@]}"

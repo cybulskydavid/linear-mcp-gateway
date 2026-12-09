@@ -13,7 +13,7 @@ import proxy
 
 PACKAGE = Path(proxy.__file__).parent
 PYPROJECT = Path(__file__).resolve().parents[3] / "pyproject.toml"
-# Alembic runs the migrations; nothing imports them.
+# Alembic runs the migrations. A separate forbidden contract controls imports of them.
 UNLAYERED = "migrations"
 
 
