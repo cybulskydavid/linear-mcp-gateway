@@ -1,9 +1,13 @@
 # Linear MCP Gateway
 
-A gateway that lets AI agents propose Linear issues and leaves the decision to a person. It sits
-between MCP hosts, such as Claude Code, and Linear. It is written in Python with FastAPI, keeps its
-state in PostgreSQL, and trusts your organization's OpenID Connect provider for both agents and
-operators.
+A governance gateway for AI agents: an agent proposes, a person decides, and every step is kept as
+evidence. It sits between MCP hosts, such as Claude Code, and the systems agents act on, of which
+Linear is the first. It is written in Python with FastAPI, keeps its state in PostgreSQL, and
+trusts your organization's OpenID Connect provider for both agents and operators.
+
+It gives deployers the means for part of their record-keeping and human-oversight obligations under
+the EU AI Act, as [the architecture](docs/architecture.md#ai-act-what-the-gateway-supports) sets
+out. It does not make a deployment compliant by itself.
 
 The interesting part is what happens when things go wrong: an approval given just before a restart,
 an answer from Linear that never arrives, a backup restored over newer decisions. In each case the
@@ -109,6 +113,13 @@ uv run --frozen python dev/check.py
 That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
 for a machine that cannot run them itself.
 
+Most changes are written by agents and reviewed by people. The agents work under
+[`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
+([`.github/copilot-instructions.md`](.github/copilot-instructions.md)), with the skills in
+`.claude/skills/` and hooks that format and lint each file as it is written. CI refuses a pull
+request that loosens the checks, through [`dev/ratchet.py`](dev/ratchet.py), unless a person adds
+the `loosens-checks` label. A reviewer can prepare a review with the `review-cartesian` skill.
+
 The tests create a PostgreSQL database of their own each, on the server `MCP_TEST_DATABASE_URL`
 names, or on the one of `dev/compose.tests.yaml`, which the command starts and which needs no
 configuration. CI runs
@@ -117,6 +128,11 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 
 ## Next
 
+- **A core that is generic over operations, before 1.0.0.** Proposal, decision, execution,
+  settlement and evidence will be written once, and each kind of operation will be a package of its
+  own. See the [target layout](docs/architecture.md#target-layout-before-100).
+- **More integrations, Sentry first,** each as new kinds of operation on the same core.
+- **Operator roles per kind of operation, in 2.0.0.** Today one role decides everything.
 - **Retry an unknown outcome safely.** A real team refused a second creation with an id it already
   held, which would let the gateway resend one instead of waiting for an operator. Its schema still
   does not promise it.

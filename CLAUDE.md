@@ -24,6 +24,7 @@ the pre-commit hooks run on what you changed. They do not run the tests.
 | `new-migration` | for any change to the database schema |
 | `refactor-safely` | for a change of structure, not behaviour |
 | `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 Anthropic's `mcp-builder` skill, from `anthropics/skills`, is not kept here; install it in
 `~/.claude/skills/` if you want it. It is written for MCP servers in general. Where it disagrees
@@ -47,6 +48,12 @@ with this repository, this repository wins:
 The import contracts in `pyproject.toml` are the authority, and they count indirect imports. Do not
 widen them or add to `ignore_imports` to make an import work.
 
+This table describes the code as it is. Before 1.0.0 it moves to the layout in
+`docs/architecture.md`, under "Target layout, before 1.0.0": a generic `core`, one package per kind
+of operation under `operations/`, the integrations under `integrations/`, and a `shared` package
+that holds nothing with a business name. Do not add code that a later step would have to move:
+when it is unclear where something goes, ask.
+
 ## How to write it
 
 - Validate where data enters the gateway, once. A new rule needs a way it can go wrong that you can
@@ -58,6 +65,11 @@ widen them or add to `ignore_imports` to make an import work.
   `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
 - Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
   reason beside it.
+- CI holds you to the last two rules: `dev/ratchet.py` refuses a pull request that exempts more
+  from Ruff, mypy or the import contracts than its base, adds a suppression without codes and a
+  reason, or changes a released revision. Run it as
+  `uv run --frozen python dev/ratchet.py --base origin/<target branch>`. Only a person lets a
+  loosening through, with the `loosens-checks` label.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 
