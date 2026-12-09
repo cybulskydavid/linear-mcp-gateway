@@ -116,8 +116,8 @@ for a machine that cannot run them itself. It is a local convenience; CI is the 
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant
-([`AGENTS.md`](AGENTS.md), which Codex and Copilot read too), with the skills in
-`.claude/skills/` and hooks that format and lint each file as it is written. A person reviews every
+([`AGENTS.md`](AGENTS.md), which Codex reads too), with the skills in
+`.claude/skills/` (and the same in `.agents/skills/` for Codex) and hooks that format and lint each file as it is written. A person reviews every
 pull request, and the template asks whether it loosens a check; the `review-cartesian` skill
 prepares that review and looks for loosened checks on purpose. CI refuses a change to a migration
 revision the target branch already has.

@@ -1,8 +1,7 @@
 # Instructions for agents
 
-These are the rules for every assistant that changes this repository: Claude Code (through
-`CLAUDE.md`), Codex, Copilot and others. The skills in `.claude/skills/` are written for Claude
-Code, but each is plain Markdown that any agent can follow.
+These are the rules for the agents that change this repository: Claude Code, through `CLAUDE.md`,
+and Codex. Follow the skill for the kind of change before writing it.
 
 A governed MCP gateway in front of Linear: MCP hosts reach Linear only through the gateway, and
 business mutations stay validated, approved out of band, and auditable.
@@ -53,6 +52,19 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
   `README.md` when what it claims does.
 - Distinguish protocol capabilities, protocol metadata, project decisions, and recommendations.
   Do not claim protocol, vendor, or compliance facts without verifying them.
+
+## Skills
+
+The same skills are in `.claude/skills/`, where Claude Code finds them, and in `.agents/skills/`,
+where Codex does. Change both copies together: a test fails while they differ.
+
+| Skill | When |
+|---|---|
+| `add-behaviour` | before adding or changing what the gateway does |
+| `new-migration` | for any change to the database schema |
+| `refactor-safely` | for a change of structure, not behaviour |
+| `review-runtime-safety` | to review code for async, resource, growth and validation problems |
+| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 ## Before you say a change works
 

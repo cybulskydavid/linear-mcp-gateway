@@ -17,15 +17,7 @@ Hooks in `.claude/settings.json` hold you to part of these rules:
 They do not run the tests. They are a convenience, not the boundary: they watch the edit tools, not
 files changed through the shell, and a hook that fails lets the work through. CI is the boundary.
 
-## Skills
-
-| Skill | When |
-|---|---|
-| `add-behaviour` | before adding or changing what the gateway does |
-| `new-migration` | for any change to the database schema |
-| `refactor-safely` | for a change of structure, not behaviour |
-| `review-runtime-safety` | to review code for async, resource, growth and validation problems |
-| `review-cartesian` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
+## Anthropic's `mcp-builder` skill
 
 Anthropic's `mcp-builder` skill, from `anthropics/skills`, is not kept here; install it in
 `~/.claude/skills/` if you want it. It is written for MCP servers in general. Where it disagrees

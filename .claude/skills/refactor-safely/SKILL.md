@@ -56,7 +56,7 @@ The rules of the layout:
 - When a split or a move fixes what a `# noqa` exempted, remove it: Ruff reports one that suppresses
   nothing (`RUF100`). Remove the mypy overrides of the modules you cleaned. Never add either.
 - Run `dev/check.py` again: the same tests pass, and none was dropped.
-- Update the tables in `docs/architecture.md` and `CLAUDE.md`, and the paths in the skills, for
+- Update the tables in `docs/architecture.md` and `AGENTS.md`, and the paths in the skills, for
   what moved.
 - Say in the pull request which step it is, what moved where, and how you checked that nothing else
   changed.
