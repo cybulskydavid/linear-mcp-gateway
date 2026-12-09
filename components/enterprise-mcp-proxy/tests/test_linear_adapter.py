@@ -206,7 +206,7 @@ OTHER_CODE = {"errors": [{"message": "Slow down", "extensions": {"code": "OTHER"
     ],
 )
 def test_only_linears_rate_limiter_counts_as_not_carried_out(
-    status: int, answer: dict | str, headers: dict, retry_after: float | None | bool
+    status: int, answer: dict | str, headers: dict, retry_after: float | bool | None
 ) -> None:
     """Answers a creation with the documented refusal of Linear's rate limiter, and with answers
     that resemble it.

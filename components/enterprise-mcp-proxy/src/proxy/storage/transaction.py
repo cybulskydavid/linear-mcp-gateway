@@ -56,7 +56,7 @@ class StoreTransaction:
     def _run(self, statement: str, parameters: dict[str, Any] | None = None):
         return self._connection.execute(text(statement), parameters or {})
 
-    def reserve_proposal(
+    def reserve_proposal(  # noqa: PLR0913 - each column of a proposal is a keyword argument
         self,
         *,
         idempotency_key: str,

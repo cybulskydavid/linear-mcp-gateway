@@ -83,7 +83,7 @@ _NATIVE_ARGS = {
 
 
 @asynccontextmanager
-async def _host(base_url, token, *, answer="accept", mode="auto", seen=None, url_elicitation=True):
+async def _host(base_url, token, *, answer="accept", mode="auto", seen=None, url_elicitation=True):  # noqa: PLR0913 - each option of the host under test
     """A stand-in MCP host: a real client whose elicitation callback answers as a human would.
 
     With `url_elicitation=False` the client advertises no elicitation capability, which is how

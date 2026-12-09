@@ -1,5 +1,4 @@
 minimum_pre_commit_version: '4.0.0'
-# Install the pre-push hook explicitly to run the full suite before pushing.
 default_install_hook_types: [pre-commit]
 default_stages: [pre-commit]
 
@@ -56,10 +55,3 @@ repos:
         entry: uv run --frozen python -m pre_commit_hooks.detect_private_key
         language: system
         types: [text]
-      - id: full-check
-        name: Run hooks and tests before push
-        entry: uv run --frozen python dev/check.py --container
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]

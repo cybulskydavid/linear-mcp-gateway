@@ -1,6 +1,6 @@
 """Claude Code hooks for this repository: they hold an agent's change to the gates CI runs.
 
-    before-edit  refuses an edit to an Alembic revision that is already on the default branch
+    before-edit  refuses an edit to an Alembic revision already on `main` or a `feat/X.Y.Z` branch
     after-edit   formats a Python file just written, and reports what Ruff still finds in it
     on-stop      runs the pre-commit hooks on what changed, before Claude says it is done
 

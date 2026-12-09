@@ -30,7 +30,7 @@ def configure_telemetry(service_name: str) -> bool:
 
     Safe to call more than once; only the first call installs a provider.
     """
-    global _configured
+    global _configured  # noqa: PLW0603 - telemetry is configured once per process
     if _configured:
         return True
     if not (
