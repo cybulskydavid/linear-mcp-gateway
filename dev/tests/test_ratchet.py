@@ -201,6 +201,34 @@ def test_import_contracts_that_check_more_are_accepted() -> None:
     assert contracts_loosening(base, head) == []
 
 
+def test_a_change_to_what_every_contract_sees_is_refused() -> None:
+    """Stops reading imports made for type checking and changes the root package."""
+    base = {"root_package": "proxy", "contracts": []}
+    head = {"root_packages": ["proxy"], "exclude_type_checking_imports": True, "contracts": []}
+
+    assert contracts_loosening(base, head) == [
+        "import-linter: exclude_type_checking_imports changed in [tool.importlinter]",
+        "import-linter: root_package changed in [tool.importlinter]",
+        "import-linter: root_packages changed in [tool.importlinter]",
+    ]
+
+
+def test_a_layer_renamed_inside_a_container_is_reported_even_when_it_moved() -> None:
+    """Renames a layer inside a container, which the move map does not follow."""
+    base = {
+        "contracts": [{"name": "c", "type": "layers", "layers": ["api", "db"], "containers": ["a"]}]
+    }
+    head = {
+        "contracts": [
+            {"name": "c", "type": "layers", "layers": ["api", "store"], "containers": ["a"]}
+        ]
+    }
+
+    assert contracts_loosening(moved_contracts(base, {"a.db": "a.store"}), head) == [
+        "import contract 'c' no longer refuses a.db -> a.api",
+    ]
+
+
 def test_a_layer_or_container_taken_away_is_refused() -> None:
     """Drops the lowest layer of one contract and a container of another."""
     base = {

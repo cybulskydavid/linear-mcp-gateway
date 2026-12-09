@@ -113,6 +113,8 @@ uv run --frozen python dev/check.py
 That runs the hooks and the tests, and needs Docker. Add `--container` to run the tests in Linux,
 for a machine that cannot run them itself. To run the same check in Docker before each push,
 install the optional hook with `uv run --frozen python -m pre_commit install --hook-type pre-push`.
+It checks the working tree, so it refuses a push of a commit that is not checked out, or one that
+leaves changes uncommitted.
 
 Most changes are written by agents and reviewed by people. The agents work under
 [`CLAUDE.md`](CLAUDE.md), which takes in the rules shared with every assistant

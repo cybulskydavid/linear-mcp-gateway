@@ -329,7 +329,13 @@ def _narrowed(name: object, base: Table, head: Table) -> list[str]:
 def contracts_loosening(base: Table, head: Table) -> list[str]:
     """How the import contracts check less than they did; a new or tighter contract passes."""
     now = {contract.get("name"): contract for contract in head.get("contracts", [])}
-    found: list[str] = []
+    # Settings beside the contracts, such as `root_package` or `exclude_type_checking_imports`,
+    # decide which imports every contract sees, so any change to them is for a person to judge.
+    found = [
+        f"import-linter: {key} changed in [tool.importlinter]"
+        for key in sorted((base.keys() | head.keys()) - {"contracts"})
+        if base.get(key) != head.get(key)
+    ]
     for contract in base.get("contracts", []):
         name = contract.get("name")
         current = now.get(name)
@@ -479,7 +485,9 @@ def moved_contracts(importlinter: Table, modules: Mapping[str, str]) -> Table:
                 if key in contract
             },
         }
-        # With containers, layer names are relative to each container.
+        # With containers, layer names are relative to each container and are not followed: a layer
+        # renamed inside a container reads as a rule lost, so that move takes the label. No contract
+        # here uses containers.
         if "layers" in contract and not contract.get("containers"):
             moved["layers"] = [
                 _moved_layer(layer, modules) for layer in _as_list(contract["layers"])

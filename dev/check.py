@@ -11,6 +11,7 @@ Windows one whose application control blocks a compiled dependency. Other argume
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -34,6 +35,24 @@ IN_CONTAINER = (
 
 def _run(command: list[str]) -> int:
     return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def _git(*args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _not_what_is_pushed() -> str | None:
+    """Why the working tree is not the code a push sends, when pre-commit runs this before one."""
+    pushed = os.environ.get("PRE_COMMIT_TO_REF")
+    if not pushed:
+        return None
+    if _git("rev-parse", "HEAD") != _git("rev-parse", pushed):
+        return "the push sends a commit that is not checked out"
+    if _git("status", "--porcelain"):
+        return "the working tree has changes that are not committed"
+    return None
 
 
 def _database_is_running() -> bool | None:
@@ -85,6 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--container", action="store_true", help="run the tests in Linux")
     args, pytest_args = parser.parse_known_args(argv)
 
+    if problem := _not_what_is_pushed():
+        print(f"Not checked: {problem}. Check out and commit what you push.", file=sys.stderr)
+        return 1
     status = _run(["uv", "run", "--frozen", "pre-commit", "run", "--all-files"])
     if status:
         return status
