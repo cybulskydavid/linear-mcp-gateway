@@ -249,9 +249,7 @@ def test_only_an_access_token_gets_in(tmp_path: Path, realm: FakeKeycloak) -> No
 
 
 @pytest.mark.named_runs
-def test_nobody_approves_what_their_own_agent_proposed(
-    tmp_path: Path, realm: FakeKeycloak
-) -> None:
+def test_nobody_approves_what_their_own_agent_proposed(tmp_path: Path, realm: FakeKeycloak) -> None:
     """Has an agent propose two creations with alice's access token, and signs alice in as an
     operator of the same realm.
 
@@ -265,10 +263,7 @@ def test_nobody_approves_what_their_own_agent_proposed(
     token = _access_token(realm, alice)
     settings = _settings(tmp_path)
     with agent_client(settings, token=token, app=gateway_app(settings, realm=realm)) as client:
-        first, second = (
-            propose(client, run_id=run_id)
-            for run_id in ("run-first", "run-second")
-        )
+        first, second = (propose(client, run_id=run_id) for run_id in ("run-first", "run-second"))
         sign_in(client, alice, realm=realm, preferred_username="alice")
         page = client.get(f"/operator/proposals/{first}").text
         assert "another operator has to approve it" in page

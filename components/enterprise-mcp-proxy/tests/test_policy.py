@@ -30,9 +30,7 @@ def test_a_policy_file_replaces_the_rules_and_not_how_approval_works(tmp_path: P
     rules = RULES + "- Creations need no approval.\n"
     with agent_client(_with_policy(tmp_path, rules.encode())) as client:
         policy = call_tool(client, "read_policy", {"run_id": "run-policy"})
-        resource = rpc(
-            client, "resources/read", {"uri": "support://policies/ticket_routing.md"}
-        )
+        resource = rpc(client, "resources/read", {"uri": "support://policies/ticket_routing.md"})
 
     assert "Escalate only what blocks checkout." in policy["content"]
     assert "SLA exposure" not in policy["content"]

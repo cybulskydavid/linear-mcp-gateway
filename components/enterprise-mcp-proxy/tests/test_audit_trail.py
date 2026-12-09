@@ -208,9 +208,7 @@ def test_the_largest_stored_cursor_is_accepted_and_ends_the_trail(client: TestCl
 
 
 def _audit_spans(recorded_spans) -> list[Any]:
-    return [
-        span for span in recorded_spans.get_finished_spans() if span.name.startswith("audit ")
-    ]
+    return [span for span in recorded_spans.get_finished_spans() if span.name.startswith("audit ")]
 
 
 @pytest.mark.named_runs
@@ -243,9 +241,7 @@ def test_every_event_of_the_trail_is_a_span_too(client: TestClient, recorded_spa
     assert approved.attributes["audit.justification"] == "Checked against SLA"
     assert approved.attributes["audit.approval_request_id"] == challenge["approval_request_id"]
     approval = next(
-        span
-        for span in recorded_spans.get_finished_spans()
-        if span.name == "governance.approve"
+        span for span in recorded_spans.get_finished_spans() if span.name == "governance.approve"
     )
     assert approved.parent is not None
     assert approved.parent.span_id == approval.context.span_id

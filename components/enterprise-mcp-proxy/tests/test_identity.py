@@ -66,9 +66,9 @@ def test_the_same_subject_of_another_realm_is_somebody_else(tmp_path: Path) -> N
         sign_in(client, subject, realm=other)
         own = client.get(f"/operator/proposals/{raised['approval_request_id']}").text
         assert "made under your own account" in own
-        assert "made under your own account" not in client.get(
-            f"/operator/proposals/{waiting}"
-        ).text
+        assert (
+            "made under your own account" not in client.get(f"/operator/proposals/{waiting}").text
+        )
 
 
 def test_a_session_of_another_realm_is_not_a_session_here(tmp_path: Path) -> None:

@@ -94,9 +94,7 @@ def local_browser() -> httpx2.AsyncClient:
     return httpx2.AsyncClient(cookies=cookies)
 
 
-async def visit(
-    browser: httpx2.AsyncClient, method: str, url: str, **data: str
-) -> httpx2.Response:
+async def visit(browser: httpx2.AsyncClient, method: str, url: str, **data: str) -> httpx2.Response:
     request = httpx2.Request(method, url, data=data or None)
     browser.cookies.set_cookie_header(request)
     return await browser.send(request)

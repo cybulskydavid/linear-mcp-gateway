@@ -1,5 +1,6 @@
 minimum_pre_commit_version: '4.0.0'
-default_install_hook_types: [pre-commit, pre-push]
+# Install the pre-push hook explicitly to run the full suite before pushing.
+default_install_hook_types: [pre-commit]
 default_stages: [pre-commit]
 
 repos:
@@ -10,6 +11,30 @@ repos:
         entry: uv run --frozen ruff check
         language: system
         types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: Ruff format
+        entry: uv run --frozen ruff format --check
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      # Both run through Python: an application control policy may block their executables.
+      - id: mypy
+        name: Type check
+        entry: uv run --frozen python -m mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true
+      - id: import-linter
+        name: Check import contracts
+        entry: >-
+          uv run --frozen python -c
+          "import sys; from importlinter.cli import lint_imports_command;
+          sys.exit(lint_imports_command())"
+        language: system
+        types_or: [python, pyi, toml]
+        pass_filenames: false
         require_serial: true
       - id: check-yaml
         name: Check YAML
@@ -31,9 +56,9 @@ repos:
         entry: uv run --frozen python -m pre_commit_hooks.detect_private_key
         language: system
         types: [text]
-      - id: pytest
-        name: Run tests before push
-        entry: uv run --frozen pytest
+      - id: full-check
+        name: Run hooks and tests before push
+        entry: uv run --frozen python dev/check.py --container
         language: system
         pass_filenames: false
         always_run: true

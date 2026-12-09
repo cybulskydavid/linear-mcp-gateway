@@ -533,6 +533,41 @@ days:
 A decision and an issue count with the proposal they belong to. The times start at the proposal,
 not at the alert behind it, which the gateway never sees.
 
+## Oversight: what the deployer does
+
+The gateway gives the means for part of a deployer's obligations under the AI Act, where the
+agents behind it are high-risk systems. [The table in the architecture](architecture.md#ai-act-what-the-gateway-supports)
+says which, and which articles. The rest is this list, for whoever runs the gateway.
+
+**Choose the operators.** Grant `linear-gateway-operator` to named people who know the systems the
+agents touch and have the authority to say no, and train them in the operator pages
+([Approving a creation](#approving-a-creation)). Until 2.0.0 the role lets its holder decide every
+operation, so it is one decision for all of them. Review who holds it, and who holds an agent's
+account as well.
+
+**Keep the evidence.** The trail is in the state database, and the gateway never prunes it. Keep it,
+its backups and the spans in the collector for the period your use requires: under Articles 19 and
+26 of the AI Act, at least six months, unless other law says otherwise. The spans carry operators'
+justifications, so the collector's store is held like the database.
+
+**Watch what the agents do.** Notifications say what waits on an operator. [Measure the
+decisions](#measure-the-decisions) shows how often operators turn proposals down and how long they
+take. `GET /trace/{run_id}` gives one run's trail. A rise in rejections is the first sign that an
+agent is being used outside what it was set up for.
+
+**Halt an agent.** The gateway has no switch for this, by decision: an agent changes nothing in
+Linear without an operator's approval of that one operation. To stop one:
+
+1. In the realm, disable the agent's account, or the host's client, so the realm issues it no more
+   tokens. A token already issued is accepted until it expires, five minutes by Keycloak's default.
+   Until then the agent can search and propose, and a retry carries out any operation an operator
+   has already approved: disabling the account does not stop an approval already given.
+2. Reject its waiting proposals in the queue, and withdraw any approval not carried out yet. Only
+   then does the agent create nothing more.
+3. To stop every agent at once, stop the gateway's replicas. Nothing reaches Linear without it. An
+   approval not carried out yet is carried out when a replica starts, if it is still valid then;
+   withdraw it first if it should not be.
+
 ## Develop locally
 
 [`dev/compose.yaml`](../dev/compose.yaml) runs everything on this machine, bound to loopback:

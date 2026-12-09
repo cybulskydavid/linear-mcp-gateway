@@ -153,14 +153,14 @@ def check(adapter: LinearGraphQLAdapter) -> Verdict:
     try:
         adapter.ensure_ready()
         created = create()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure is a finding of the check
         unanswered("an issue can be created with an id of its own", error)
         return overall()
     report(Verdict.confirmed, f"created {created.issue_id} with an id of its own: {created.url}")
 
     try:
         found = adapter.get_issue(issue_id)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure is a finding of the check
         unanswered("the issue can be looked up by that id", error)
     else:
         compare(found.issue_id == created.issue_id, "the id finds that issue")
@@ -182,7 +182,7 @@ def check(adapter: LinearGraphQLAdapter) -> Verdict:
         stray = adapter.get_issue(str(uuid.uuid4()))
     except LinearIssueNotFound:
         report(Verdict.confirmed, missing)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure is a finding of the check
         report(Verdict.unresolved, f"{missing}: the gateway does not know {_failure(error)}")
     else:
         report(Verdict.mismatch, f"{missing}: a made-up id found {stray.issue_id}")
@@ -192,7 +192,7 @@ def check(adapter: LinearGraphQLAdapter) -> Verdict:
     second = "a second creation with that id"
     try:
         again = create()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure is a finding of the check
         if _refused_the_id(error, issue_id):
             report(Verdict.confirmed, f"{second} is refused: {_failure(error)}")
         elif isinstance(error, LinearIssueIdMismatch):
@@ -209,7 +209,7 @@ def check(adapter: LinearGraphQLAdapter) -> Verdict:
 
     try:
         matching = len(adapter.search_issues(query=title, limit=20))
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - any failure is a finding of the check
         report(Verdict.unresolved, f"how many such issues the team has: {_failure(error)}")
     else:
         # None found contradicts the creation above, so it says the search lags, not that all is

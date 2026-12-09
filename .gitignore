@@ -173,6 +173,7 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+.import_linter_cache/
 .dmypy.json
 dmypy.json
 
@@ -223,3 +224,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Claude Code settings of one person
+.claude/settings.local.json

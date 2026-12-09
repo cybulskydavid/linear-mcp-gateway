@@ -69,9 +69,7 @@ class LinearGraphQLAdapter(LinearAdapter):
         transport: httpx2.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        client_id, client_secret = validate_linear_connection(
-            team_id, client_id, client_secret
-        )
+        client_id, client_secret = validate_linear_connection(team_id, client_id, client_secret)
         self.team_id = team_id
         self._client = outbound_client(20.0, transport=transport)
         self._credential = LinearAppToken(self._client, client_id, client_secret, clock)
@@ -83,9 +81,7 @@ class LinearGraphQLAdapter(LinearAdapter):
         """Reuse the cached app token until renewal is due, or obtain one from Linear."""
         self._credential.authorization()
 
-    def _request(
-        self, operation: str, query: str, variables: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _request(self, operation: str, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         authorization = self._credential.authorization()
         response = self._post(operation, query, variables, authorization)
         if response.status_code == 401:

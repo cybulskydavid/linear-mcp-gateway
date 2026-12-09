@@ -44,9 +44,7 @@ class ProxyService:
         self.adapter = adapter
         self.execution = OperationExecution(settings=settings, store=store, adapter=adapter)
         self.settlement = OperationSettlement(settings=settings, store=store, adapter=adapter)
-        self.decisions = OperatorDecisions(
-            settings=settings, store=store, execution=self.execution
-        )
+        self.decisions = OperatorDecisions(settings=settings, store=store, execution=self.execution)
         self.runs = Runs(store)
         self.proposals = ProposalIntake(
             settings=settings, store=store, execution=self.execution, runs=self.runs

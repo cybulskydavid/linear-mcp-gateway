@@ -36,7 +36,11 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
   Tests run against PostgreSQL; a fake Linear adapter lives in `tests/support/`, never in the
   package.
 - Keep the packages' direction: `interfaces` above `governance`, and `governance` above
-  `identity`, `adapters`, `storage` and `observability`. `tests/test_layers.py` enforces it.
+  `identity`, `adapters`, `storage` and `observability`. The import contracts in `pyproject.toml`
+  enforce it. Before 1.0.0 the code moves to the target layout in `docs/architecture.md`, a step
+  at a time; do not add code that a later step would have to move.
+- Never let the gateway change or delete its audit trail: `run_events` and `past_proposals` only
+  grow.
 - Change the schema only with a new Alembic revision under `proxy/migrations`; never edit one
   that has been released.
 - Never put secrets in source, prompts, fixtures, documentation, or logs.

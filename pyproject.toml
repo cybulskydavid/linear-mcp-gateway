@@ -1,6 +1,8 @@
 [dependency-groups]
 dev = [
   "enterprise-mcp-proxy",
+  "import-linter>=2.17,<3",
+  "mypy>=2.4,<3",
   "pre-commit>=4,<5",
   "pre-commit-hooks>=5,<7",
   "pytest>=8.2,<9",
@@ -23,20 +25,176 @@ extend-exclude = [".venv-review", "data"]
 # `E` and `W` are the whole of pycodestyle, so the `line-length` above is enforced rather than
 # only declared. `B` catches real bug shapes, `I` keeps imports ordered, and `UP`, `SIM`, `C4`,
 # `RET` and `ARG` keep the style the codebase already follows from drifting.
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "C4", "RET", "ARG"]
+# `ASYNC` catches blocking calls in coroutines, `BLE` catches `except Exception`, `C90` and `PL`
+# keep functions small enough to review, and `PL` and `RUF` also reject invisible characters.
+# `TID251` refuses the APIs banned below.
+select = [
+  "E", "W", "F", "I", "B", "UP", "SIM", "C4", "RET", "ARG",
+  "ASYNC", "BLE", "C90", "PL", "RUF", "TID251",
+]
 # FastAPI's `Depends()` and `Header()` belong in argument defaults: that call site is how the
 # framework declares a dependency, and moving it into the body would disable it.
 ignore = ["B008"]
 
+# A decorator that turns mypy off for a whole function is a `# type: ignore` with no code and no
+# reason, which the ratchet refuses in a comment.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.no_type_check".msg = "it turns mypy off for the whole function; type it instead"
+"typing_extensions.no_type_check".msg = "it turns mypy off for the whole function; type it instead"
+
 [tool.ruff.lint.per-file-ignores]
 # Test doubles and callbacks implement a signature they are handed; an argument one of them
-# ignores is part of the contract it satisfies, not dead code.
-"components/*/tests/*" = ["ARG"]
+# ignores is part of the contract it satisfies, not dead code. A test states the values it
+# expects, and may import inside the function that needs the module.
+"components/*/tests/*" = ["ARG", "PLR2004", "PLC0415"]
+# What the code already did when the rules above were added. Remove an entry when its file is
+# fixed; do not add one for new code.
+".github/scripts/check_keycloak_oauth.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/adapters/linear.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/adapters/linear_responses.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/background/notifications.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/governance/audit.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/src/proxy/governance/execution.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/src/proxy/interfaces/mcp_layer.py" = ["PLR0913", "PLR0917"]
+"components/enterprise-mcp-proxy/src/proxy/interfaces/operator_web/__init__.py" = ["C901", "PLR0913", "PLR0917"]
+"components/enterprise-mcp-proxy/src/proxy/interfaces/operator_web/views.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/src/proxy/linear_check.py" = ["C901", "PLR0912", "PLR0915"]
+"components/enterprise-mcp-proxy/src/proxy/observability/access_log.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/observability/telemetry.py" = ["PLW0603"]
+"components/enterprise-mcp-proxy/src/proxy/settings.py" = ["PLR2004"]
+"components/enterprise-mcp-proxy/src/proxy/storage/store.py" = ["PLW2901"]
+"components/enterprise-mcp-proxy/src/proxy/storage/transaction.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/tests/support/fake_linear.py" = ["RUF100"]
+"components/enterprise-mcp-proxy/tests/support/gateway_helpers.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/tests/support/postgres.py" = ["PLW0603"]
+"components/enterprise-mcp-proxy/tests/support/simulated_linear.py" = ["PLR0911", "PLR0913", "PLW2901"]
+"components/enterprise-mcp-proxy/tests/test_linear_adapter.py" = ["RUF036"]
+"components/enterprise-mcp-proxy/tests/test_mcp_hosts.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/tests/test_settings.py" = ["PLW1510"]
+"components/enterprise-mcp-proxy/tests/test_state.py" = ["PLW1510", "RUF043"]
+
+[tool.importlinter]
+root_package = "proxy"
+
+# The modules at the top, such as `server`, `settings` and `models`, are no layer: they compose the
+# gateway or hold what every layer shares. An indirect import counts, so a layer cannot reach a
+# higher one through them either.
+[[tool.importlinter.contracts]]
+name = "Packages depend downwards"
+type = "layers"
+layers = [
+  "proxy.interfaces",
+  "proxy.background",
+  "proxy.governance",
+  "proxy.identity | proxy.adapters",
+  "proxy.storage | proxy.observability",
+]
+# `settings` composes the configuration of every part of the gateway, Linear's included.
+ignore_imports = ["proxy.settings -> proxy.adapters.linear_config"]
+
+[[tool.importlinter.contracts]]
+name = "Identity and adapters do not use the database"
+type = "forbidden"
+source_modules = ["proxy.identity", "proxy.adapters"]
+forbidden_modules = ["proxy.storage"]
+
+[[tool.importlinter.contracts]]
+name = "Background loops do not authenticate"
+type = "forbidden"
+source_modules = ["proxy.background"]
+forbidden_modules = ["proxy.identity"]
+# Resuming an approval runs governance, which names the person who approved it:
+# `background.resumption -> governance.execution -> identity.persons`. Only a direct import is
+# refused.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Gateway layers do not import Alembic migrations"
+type = "forbidden"
+source_modules = [
+  "proxy.adapters",
+  "proxy.background",
+  "proxy.governance",
+  "proxy.identity",
+  "proxy.observability",
+  "proxy.storage",
+]
+forbidden_modules = ["proxy.migrations"]
+
+[tool.mypy]
+files = ["components/enterprise-mcp-proxy/src", "dev", ".claude/hooks"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+# What the code already did when the type checker was added. Remove an entry when its module is
+# fixed; do not add one for new code.
+[[tool.mypy.overrides]]
+module = "proxy.adapters.linear_responses"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.admin"
+disable_error_code = ["no-untyped-call", "no-untyped-def"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.audit"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.decisions"
+disable_error_code = ["arg-type", "attr-defined"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.proposals"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+module = "proxy.governance.settlement"
+disable_error_code = ["arg-type", "union-attr"]
+
+[[tool.mypy.overrides]]
+module = "proxy.identity.oidc"
+disable_error_code = ["list-item"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.bearer"
+disable_error_code = ["no-any-return", "no-untyped-def"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.mcp_layer"
+disable_error_code = ["arg-type", "return-value"]
+
+[[tool.mypy.overrides]]
+module = "proxy.interfaces.operator_web.actions"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.migrations.*"
+disable_error_code = ["type-arg"]
+
+[[tool.mypy.overrides]]
+module = "proxy.server"
+disable_error_code = ["no-untyped-def", "return-value"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.records"
+disable_error_code = ["prop-decorator"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.store"
+disable_error_code = ["no-any-return"]
+
+[[tool.mypy.overrides]]
+module = "proxy.storage.transaction"
+disable_error_code = ["no-any-return", "no-untyped-def"]
 
 [tool.pytest.ini_options]
 testpaths = [
   "components/enterprise-mcp-proxy/tests",
+  "dev/tests",
 ]
+# The tests of `dev/` import its scripts by name.
+pythonpath = ["dev"]
 markers = [
   "named_runs: names its own runs, so the check that the gateway started them is lifted",
 ]

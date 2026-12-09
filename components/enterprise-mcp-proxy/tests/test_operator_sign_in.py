@@ -346,9 +346,7 @@ def test_the_page_offers_no_withdrawal_once_there_is_nothing_to_withdraw(
 
 
 @pytest.mark.named_runs
-def test_an_operator_closes_an_operation_from_the_page(
-    tmp_path: Path, realm: FakeKeycloak
-) -> None:
+def test_an_operator_closes_an_operation_from_the_page(tmp_path: Path, realm: FakeKeycloak) -> None:
     """Loses Linear's answer, finds no issue, and closes the operation in the browser.
 
     Checks the page offers it, a form that is not theirs and a justification that says nothing are
@@ -442,9 +440,7 @@ def _signed_in_from(client: TestClient, realm: FakeKeycloak, login: str) -> str:
 
 
 @pytest.mark.named_runs
-def test_a_sign_in_from_a_link_returns_to_its_proposal(
-    tmp_path: Path, realm: FakeKeycloak
-) -> None:
+def test_a_sign_in_from_a_link_returns_to_its_proposal(tmp_path: Path, realm: FakeKeycloak) -> None:
     """Opens the proposal a notification links to without a session, and signs in from there.
 
     Checks the sign-in ends on that proposal rather than on the queue.

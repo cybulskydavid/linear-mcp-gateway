@@ -171,7 +171,7 @@ class OperationExecution:
         """
         try:
             self._store.reset_credential_refusals()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - best effort: the issue already exists
             _logger.warning(
                 "Could not reset the count of credential refusals exception_type=%s",
                 type(exc).__name__,
@@ -267,7 +267,7 @@ class OperationExecution:
                     idempotency_key=operation_key,
                 )
                 span.set_attribute("linear.issue_id", issue.issue_id)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any other failure leaves the outcome unknown
             unreachable = self._unreachable(exc) if isinstance(exc, LinearUnavailable) else None
             if unreachable is None:
                 # Only this line records what kind of failure left the outcome unknown, which is
@@ -399,7 +399,7 @@ class OperationExecution:
                 approval_request_id,
                 type(conflict).__name__,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - left executing, for the operator to reconcile
             # A failure after the claim leaves the operation executing, for the operator to
             # reconcile. The approval is recorded either way.
             _logger.error(
@@ -439,7 +439,7 @@ class OperationExecution:
         """
         try:
             reachable = self.run_stored(approval_request_id) is None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one failure must not stop the other resumes
             _logger.error(
                 "Could not resume an approved operation approval_request_id=%s exception_type=%s",
                 approval_request_id,

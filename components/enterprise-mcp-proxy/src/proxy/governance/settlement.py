@@ -187,7 +187,7 @@ class OperationSettlement:
             if or_none:
                 return None
             raise OperationConflict(_NO_SUCH_ISSUE) from None
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any failure means the issue cannot be verified
             _logger.error(
                 "Could not read the issue offered for reconciliation "
                 "adapter=%s exception_type=%s key=%s",
