@@ -474,7 +474,7 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 | Command | What it does |
 |---|---|
 | `migrate` | brings the schema to this version's revision; run once per release, before the replicas |
-| `check` | exits with an error unless the schema is at this version's revision and the gateway's role cannot change the audit trail |
+| `check` | exits with an error unless the schema is at this version's revision, the gateway's role cannot change the audit trail and both audit triggers are enabled |
 | `retire-open-proposals` | after a restore, sets aside everything that could still execute |
 
 **Upgrades.** When `check` with the new image fails, stop every replica of the earlier version, run
@@ -501,8 +501,13 @@ set every open proposal and approval aside:
 docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
   python -m proxy.admin migrate    # grants the gateway's role, if the restore did not
 docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+  python -m proxy.admin check      # fails if the restore left an audit trigger out
+docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
   python -m proxy.admin retire-open-proposals
 ```
+
+`migrate` does not recreate a trigger the restore left out: the revision is already recorded, so
+`check` fails, and the answer is to restore the backup again in full.
 
 Set-aside proposals can still be read under their own ids, and nothing decides or executes them
 again, whatever the clock says. The command fails, and says so, if anything that could execute is

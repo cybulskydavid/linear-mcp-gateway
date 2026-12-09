@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import pytest
 from alembic import command
-from sqlalchemy import make_url, text
+from sqlalchemy import Engine, make_url, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
 from proxy.storage import (
@@ -655,9 +655,17 @@ def test_the_audit_trail_refuses_changes_even_from_its_owner(
         engine.dispose()
 
 
+def _rows(engine: Engine, table: str) -> list[dict[str, object]]:
+    """Every column of every row, in a stable order."""
+    with engine.connect() as connection:
+        rows = connection.execute(text(f"SELECT * FROM {table} AS r ORDER BY r::text"))
+        return [dict(row) for row in rows.mappings()]
+
+
 def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
     """Migrates a database to the revision before the guard, stores a run event and a set-aside
-    proposal, then migrates to the head. Checks both are still there and cannot be deleted."""
+    proposal, then migrates to the head. Checks every column of both is as it was, and that
+    neither row can be deleted."""
     engine = database_engine(postgres.empty_database(), pool_size=1)
     try:
         migrate(engine, "0003")
@@ -676,13 +684,39 @@ def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
                     "now(), 'issue-a')"
                 )
             )
+        stored = {table: _rows(engine, table) for table in ("run_events", "past_proposals")}
         migrate(engine)
 
-        for table in ("run_events", "past_proposals"):
+        for table, before in stored.items():
             with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
                 connection.execute(text(f"DELETE FROM {table}"))
-            with engine.connect() as connection:
-                kept = connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
-            assert kept == 1, table
+            assert len(before) == 1 and _rows(engine, table) == before, table
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "ALTER TABLE run_events DISABLE TRIGGER run_events_append_only",
+        "DROP TRIGGER past_proposals_append_only ON past_proposals",
+        "ALTER TABLE run_events ENABLE REPLICA TRIGGER run_events_append_only",
+    ],
+)
+def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, damage: str) -> None:
+    """Disables, drops or limits to replication one of the audit triggers, as a restore that
+    stopped part-way or a hand at the database would leave it, with the revision unchanged.
+
+    Checks the gateway does not start and `check` fails, both naming the table.
+    """
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
+    with engine.begin() as connection:
+        connection.execute(text(damage))
+    engine.dispose()
+    table = "past_proposals" if "past_proposals" in damage else "run_events"
+
+    with pytest.raises(AuditNotAppendOnly, match=f"keeps {table} append-only"):
+        ProxyStore(url)
+    checked = _admin(url, "check")
+    assert checked.returncode == 1 and "missing or disabled" in checked.stderr
