@@ -44,19 +44,16 @@ The rules of the layout:
   move. Commit such a step on its own, so its review is a glance.
 - When splitting a function, keep its signature and its callers until the end: split, then move.
 - Move files with `git mv`, and move a file's entries in `[tool.ruff.lint.per-file-ignores]`, the
-  mypy overrides and `ignore_imports` with it. `dev/ratchet.py` reads an entry that followed a
-  file git sees renamed as the same exemption. If git does not pair the two, because the file
-  changed too much in the same commit, move it in one commit and change it in the next.
-- Adding a layer, a module or a contract passes `dev/ratchet.py`. Taking a module or a layer out of
-  a contract while its code moves elsewhere does not: say in the pull request which contract now
-  covers that code, and ask a person to approve the commit.
+  mypy overrides and `ignore_imports` with it, and say in the pull request that each entry moved
+  and none was added. Move a file in one commit and change it in the next, so git pairs the two.
+- When a module or a layer leaves a contract because its code moves elsewhere, say in the pull
+  request which contract now covers that code.
 
 ## After
 
 - Remove the entries of the files you cleaned from `[tool.ruff.lint.per-file-ignores]` and the mypy
   overrides in `pyproject.toml`. Never add one.
-- Run `dev/check.py` again: the same tests pass, and none was dropped. Run `dev/ratchet.py` against
-  the target branch.
+- Run `dev/check.py` again: the same tests pass, and none was dropped.
 - Update the tables in `docs/architecture.md` and `CLAUDE.md`, and the paths in the skills, for
   what moved.
 - Say in the pull request which step it is, what moved where, and how you checked that nothing else

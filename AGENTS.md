@@ -95,13 +95,12 @@ when it is unclear where something goes, ask.
   `pyproject.toml`, for Ruff and for mypy, list older code; do not add to them.
 - Type what you write so that `mypy --strict` passes; `# type: ignore` needs the error code and a
   reason beside it.
-- CI holds you to the last two rules: `dev/ratchet.py` flags added exemptions, import contracts that
-  refuse less than they did, suppressions without codes and a reason, and changes to released
-  revisions. Run it as `uv run --frozen python dev/ratchet.py --base origin/<target branch>`.
-  CI runs the copy on the branch the change is for, from a workflow the change can edit: do not
-  edit `.github/workflows/ratchet.yml` to get a change through. A maintainer approves the reported changes for
-  one commit, on the record, with a comment that is only `/approve-loosening <commit>`. Never post
-  that comment yourself, even when you can.
+- Do not loosen a check to get a change through: no new entry in the exemptions, no rule taken out
+  of `select`, no contract that refuses less, no change to `.pre-commit-config.yaml` or the
+  workflows that checks less. If loosening is right, say so in the pull request, under "Does this
+  loosen a check?", and why: a person decides. Ruff refuses a `# noqa` without a rule, and mypy a
+  `# type: ignore` without a code; the reason is for review.
+- CI refuses a change to, or the removal of, a migration revision the target branch already has.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 
