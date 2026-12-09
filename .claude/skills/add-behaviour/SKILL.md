@@ -45,25 +45,15 @@ a package you may not import, the part is in the wrong place.
 
 ## Designing a tool for agents
 
-A tool is read by a model that cannot ask what you meant. Design it for that reader, for many
-replicas, and for a caller you do not trust:
+The rules are in `docs/architecture.md`, under "MCP surface": "How a tool is designed". Read them
+before naming the tool. In the code they mean:
 
-- **One task per tool.** Its name says the action and its object, like `create_linear_issue`.
-  Never one tool per endpoint of an integration: each tool is a governed operation with its own
-  risk.
-- **A description that says what the tool does, what it does not, and what happens next.** For
-  a mutating tool, say that a person decides, and that its result may be a pending proposal.
-- **Small, typed arguments.** Use the constrained types of `models.py`, with limits on every string
-  and list. Free text is validated where it enters, once.
-- **A response model as the return type,** so the tool advertises an output schema. Pages have a
-  maximum, and nothing returns an unbounded list.
-- **Errors the agent can act on,** through `_operation_errors(ToolError)`. They say what to do next
-  and never quote what was submitted.
-- **Annotations that tell the truth.** They describe; the gateway authorizes.
-- **A retry of the same call is the same operation:** the operation's identity is derived from
-  the request, never taken from the caller.
-- **Synchronous work runs in a worker thread:** call the service with
-  `anyio.to_thread.run_sync(..., limiter=adapter_limiter)` when it can reach an integration.
+- the constrained types of `models.py` for the arguments, and the response model as the return
+  type;
+- the body inside `_operation_errors(ToolError)`, so errors are controlled and echo nothing;
+- `ToolAnnotations` that tell the truth: they describe, and the gateway authorizes;
+- the synchronous service called through `anyio.to_thread.run_sync(..., limiter=adapter_limiter)`
+  when it can reach an integration.
 
 Follow `search_linear_issues` and `create_linear_issue` in `interfaces/mcp_layer.py`.
 
