@@ -18,9 +18,10 @@ An exemption that moves with its file, in a per-file ignore, a mypy override or 
 is the same exemption. A move counts when git sees the file renamed, so move files with `git mv`.
 
 A loosening that is right is a person's decision, for one commit: CI lets it through when someone
-who can write to the repository has commented `/approve-loosening <commit>` on the pull request,
-naming the commit under review in full. A later push is a new commit, which needs a comment of its
-own. Only the standard library is used, so CI runs this without installing the project.
+GitHub says can write to the repository has commented `/approve-loosening <commit>` on the pull
+request, and nothing else, naming the commit under review in full. A later push is a new commit,
+which needs a comment of its own. Only the standard library is used, so CI runs this without
+installing the project.
 """
 
 from __future__ import annotations
@@ -79,8 +80,8 @@ CONFIGURING_COMMENT = re.compile(r"#\s*(?:ruff|flake8)\s*:\s*noqa|#\s*mypy\s*:",
 REASON = re.compile(r"[A-Za-z]{2,}")
 HUNK = re.compile(r"@@ -\S+ \+(?P<start>\d+)")
 APPROVE = "/approve-loosening"
-# Who may approve: what GitHub calls the author of a comment who can write to the repository.
-APPROVERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+# Who may approve: the permissions GitHub gives someone who can write to the repository.
+WRITERS = {"admin", "write"}
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CONTRACT_MODULES = (
     "allowed_importers",
@@ -285,6 +286,9 @@ def _ruff_findings(root: Path, since: str, moves: Mapping[str, str]) -> list[str
                 f"{path}: set Ruff's {key} under [tool.ruff.lint]"
                 for key in sorted(new.keys() & TOP_LEVEL_RULES)
             ]
+            # What the root inherits is not compared here, so it may inherit nothing.
+            if "extend" in new:
+                found.append(f"{path}: the root Ruff configuration may not extend another one")
         elif _is_ruff_config_here(root, path):
             found += nested_problems(path, new)
         directory = "" if "/" not in path else f"{PurePosixPath(path).parent}/"
@@ -689,26 +693,30 @@ def findings(root: Path, base: str, released: str) -> list[str]:
     return found
 
 
-def approved(comments: Iterable[Mapping[str, Any]], head: str) -> bool:
-    """Whether someone who can write to the repository approved this exact commit: a line of a
-    comment that reads `/approve-loosening <head>` and nothing else. An approval of any other
-    commit, earlier or later, does not count."""
+def approved(comments: Iterable[Mapping[str, Any]], head: str, writers: set[str]) -> bool:
+    """Whether someone who can write to the repository approved this exact commit, with a comment
+    that is `/approve-loosening <head>` and nothing else. An approval of any other commit, earlier
+    or later, does not count, and neither does the command quoted inside another comment."""
     if not COMMIT.fullmatch(head):
         return False
     wanted = f"{APPROVE} {head}"
     return any(
-        comment.get("author_association") in APPROVERS
-        and wanted in (line.strip() for line in str(comment.get("body") or "").splitlines())
+        (comment.get("user") or {}).get("login") in writers
+        and str(comment.get("body") or "").strip() == wanted
         for comment in comments
     )
 
 
+def _read_json(path: Path, what: str) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"cannot read the {what} in {path}: {exc}") from exc
+
+
 def read_comments(path: Path) -> list[Mapping[str, Any]]:
     """The comments `gh api --paginate --slurp` saved: a list of pages, each a list of comments."""
-    try:
-        pages = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise Unreadable(f"cannot read the approvals in {path}: {exc}") from exc
+    pages = _read_json(path, "approvals")
     if not isinstance(pages, list):
         raise Unreadable(f"the approvals in {path} are not a list")
     return [
@@ -717,6 +725,14 @@ def read_comments(path: Path) -> list[Mapping[str, Any]]:
         for comment in (page if isinstance(page, list) else [page])
         if isinstance(comment, dict)
     ]
+
+
+def read_writers(path: Path) -> set[str]:
+    """Who can write to the repository, from a map of each login to the permission GitHub gives."""
+    permissions = _read_json(path, "permissions")
+    if not isinstance(permissions, dict):
+        raise Unreadable(f"the permissions in {path} are not a map")
+    return {login for login, permission in permissions.items() if permission in WRITERS}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -729,10 +745,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--approvals", type=Path, help="the pull request's comments, as `gh api` saved them"
     )
+    parser.add_argument(
+        "--permissions", type=Path, help="each commenter's permission on the repository"
+    )
     args = parser.parse_args(argv)
     try:
         found = findings(ROOT, args.base, args.released)
         comments = read_comments(args.approvals) if args.approvals and found else []
+        writers = read_writers(args.permissions) if args.permissions and found else set()
     except Unreadable as exc:
         print(exc, file=sys.stderr)
         return 2
@@ -741,14 +761,14 @@ def main(argv: list[str] | None = None) -> int:
     if not found:
         print("Nothing loosens the checks.")
         return 0
-    if approved(comments, args.head):
+    if approved(comments, args.head, writers):
         print(f"Approved for {args.head}.")
         return 0
     commit = args.head if COMMIT.fullmatch(args.head) else "<full commit>"
     print(
         "\nFix the code rather than loosen the checks. If loosening is right, a person who can "
-        f"write to the repository comments `{APPROVE} {commit}` on the pull request, then runs "
-        "this check again. The approval holds for that commit only.",
+        f"write to the repository comments `{APPROVE} {commit}`, alone, on the pull request, then "
+        "runs this check again. The approval holds for that commit only.",
         file=sys.stderr,
     )
     return 1

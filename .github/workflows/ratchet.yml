@@ -1,8 +1,8 @@
 name: Ratchet
 
-# A loosening passes only for the commit a person approved: someone who can write to the repository
-# comments `/approve-loosening <full commit>` on the pull request, then runs this check again. The
-# token only reads, and the step that runs the pull request's code has none.
+# A loosening passes only for the commit a person approved: someone GitHub says can write to the
+# repository comments `/approve-loosening <full commit>`, alone, on the pull request, then runs this
+# check again. The token only reads, and the step that runs the pull request's code has none.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -27,16 +27,28 @@ jobs:
           # The comparison needs the base branch with its history, and `main` for the revisions.
           fetch-depth: 0
           persist-credentials: false
-      - name: Read the approvals
+      - name: Read the approvals and who wrote them
         env:
           GH_TOKEN: ${{ github.token }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
-        run: >-
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PULL_REQUEST}/comments"
-          > "${RUNNER_TEMP}/approvals.json"
+          OWNER: ${{ github.repository_owner }}
+        # The owner is looked up too, so the permission lookup runs on every pull request.
+        run: |
+          comments="${RUNNER_TEMP}/approvals.json"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/issues/${PULL_REQUEST}/comments" \
+            > "${comments}"
+          logins=$(jq -r --arg owner "${OWNER}" '[.[][]
+            | select(.body | contains("/approve-loosening")) | .user.login] + [$owner]
+            | unique[] | select(test("^[A-Za-z0-9-]+$"))' "${comments}")
+          for login in ${logins}; do
+            gh api "repos/${GITHUB_REPOSITORY}/collaborators/${login}/permission" \
+              --jq '{(.user.login): .permission}' || true
+          done | jq -s 'add // {}' > "${RUNNER_TEMP}/permissions.json"
+          echo "Permissions read for: $(jq -r 'keys | join(", ")' "${RUNNER_TEMP}/permissions.json")"
       - name: Refuse looser checks
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: >-
           python3 dev/ratchet.py --base "origin/${GITHUB_BASE_REF}" --released origin/main
           --head "${HEAD}" --approvals "${RUNNER_TEMP}/approvals.json"
+          --permissions "${RUNNER_TEMP}/permissions.json"

@@ -519,10 +519,11 @@ def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> Non
 
 OLD_COMMIT = "a" * 40
 NEW_COMMIT = "b" * 40
+WRITERS = {"maintainer"}
 
 
-def _comment(body: str, association: str = "OWNER") -> dict[str, str]:
-    return {"body": body, "author_association": association}
+def _comment(body: str, login: str = "maintainer") -> dict[str, object]:
+    return {"body": body, "user": {"login": login}}
 
 
 @pytest.mark.parametrize(
@@ -535,53 +536,61 @@ def _comment(body: str, association: str = "OWNER") -> dict[str, str]:
         ],
     ],
 )
-def test_an_approval_holds_for_its_own_commit_in_any_order(comments: list[dict[str, str]]) -> None:
+def test_an_approval_holds_for_its_own_commit_in_any_order(
+    comments: list[dict[str, object]],
+) -> None:
     """Approves one commit, alone or among approvals of others in either order. Checks it counts
     for that commit, and not for another."""
-    assert approved(comments, OLD_COMMIT)
-    assert approved([*reversed(comments)], OLD_COMMIT)
-    assert not approved([c for c in comments if OLD_COMMIT in c["body"]], NEW_COMMIT)
+    assert approved(comments, OLD_COMMIT, WRITERS)
+    assert approved([*reversed(comments)], OLD_COMMIT, WRITERS)
+    assert not approved([c for c in comments if OLD_COMMIT in str(c["body"])], NEW_COMMIT, WRITERS)
 
 
 @pytest.mark.parametrize(
-    ("body", "association", "head"),
+    ("body", "login", "head"),
     [
-        (f"/approve-loosening {OLD_COMMIT}", "CONTRIBUTOR", OLD_COMMIT),
-        (f"/approve-loosening {OLD_COMMIT}", "NONE", OLD_COMMIT),
-        (f"/approve-loosening {OLD_COMMIT[:12]}", "OWNER", OLD_COMMIT),
-        (f"> /approve-loosening {OLD_COMMIT}", "OWNER", OLD_COMMIT),
-        (f"please /approve-loosening {OLD_COMMIT}", "OWNER", OLD_COMMIT),
-        ("/approve-loosening ", "OWNER", ""),
+        (f"/approve-loosening {OLD_COMMIT}", "contributor", OLD_COMMIT),
+        (f"/approve-loosening {OLD_COMMIT[:12]}", "maintainer", OLD_COMMIT),
+        (f"> /approve-loosening {OLD_COMMIT}", "maintainer", OLD_COMMIT),
+        (f"To approve:\n```\n/approve-loosening {OLD_COMMIT}\n```", "maintainer", OLD_COMMIT),
+        (f"/approve-loosening {OLD_COMMIT}\nand more", "maintainer", OLD_COMMIT),
+        ("/approve-loosening ", "maintainer", ""),
     ],
 )
-def test_an_approval_needs_a_writer_and_the_full_commit_on_a_line_of_its_own(
-    body: str, association: str, head: str
+def test_an_approval_needs_a_writer_and_a_comment_that_is_only_the_command(
+    body: str, login: str, head: str
 ) -> None:
-    """Refuses an approval by someone who cannot write, of a shortened commit, quoted, inside a
-    sentence, or with no commit under review."""
-    assert not approved([_comment(body, association)], head)
+    """Refuses an approval by someone who cannot write, of a shortened commit, quoted, shown in a
+    code block or followed by more text, or with no commit under review."""
+    assert not approved([_comment(body, login)], head, WRITERS)
 
 
 def test_approval_accepts_findings_only_for_the_commit_and_still_needs_a_successful_check(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Reads saved comment pages. Checks a finding fails without an approval of the commit under
-    review, passes with one, and that unreadable input still fails."""
+    """Reads saved comment pages and permissions. Checks a finding fails without an approval of the
+    commit under review or by a reader, passes with a writer's, and that unreadable input still
+    fails."""
     unreadable_exit_code = 2
     pages = tmp_path / "approvals.json"
     pages.write_text(json.dumps([[_comment(f"/approve-loosening {OLD_COMMIT}")]]), encoding="utf-8")
+    writer, reader = tmp_path / "writer.json", tmp_path / "reader.json"
+    writer.write_text(json.dumps({"maintainer": "admin"}), encoding="utf-8")
+    reader.write_text(json.dumps({"maintainer": "read"}), encoding="utf-8")
     monkeypatch.setattr(
         "ratchet.findings",
-        Mock(side_effect=[["finding"], ["finding"], ["finding"], Unreadable("missing base")]),
+        Mock(side_effect=[["finding"]] * 4 + [Unreadable("missing base")]),
     )
-    approvals = ["--approvals", str(pages)]
 
-    assert main(["--base", "main", "--head", NEW_COMMIT, *approvals]) == 1
-    assert main(["--base", "main", "--head", OLD_COMMIT, *approvals]) == 0
-    assert main(
-        ["--base", "main", "--head", OLD_COMMIT, "--approvals", str(tmp_path / "none")]
-    ) == (unreadable_exit_code)
-    assert main(["--base", "main", "--head", OLD_COMMIT, *approvals]) == unreadable_exit_code
+    def run(head: str, permissions: Path) -> int:
+        saved = ["--approvals", str(pages), "--permissions", str(permissions)]
+        return main(["--base", "main", "--head", head, *saved])
+
+    assert run(NEW_COMMIT, writer) == 1
+    assert run(OLD_COMMIT, reader) == 1
+    assert run(OLD_COMMIT, writer) == 0
+    assert run(OLD_COMMIT, tmp_path / "none.json") == unreadable_exit_code
+    assert run(OLD_COMMIT, writer) == unreadable_exit_code
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
@@ -647,6 +656,7 @@ def _ruff_finds_long_lines(root: Path) -> bool:
     ("path", "text", "still_checked"),
     [
         ("sub/ruff.toml", "", False),
+        ("pyproject.toml", '[tool.ruff]\nextend = "shared.toml"\nline-length = 20\n', False),
         ("sub/ruff.toml", 'extend = "../shared.toml"\n', False),
         (
             "sub/pyproject.toml",
@@ -669,7 +679,9 @@ def test_a_nested_configuration_is_reported_whenever_real_ruff_checks_less(
     line, and passes the one under which it still does."""
     _git(tmp_path, "init", "--quiet", "--initial-branch=main")
     _write(tmp_path, "pyproject.toml", "[tool.ruff]\nline-length = 20\n")
-    _write(tmp_path, "shared.toml", "line-length = 200\n")
+    _write(
+        tmp_path, "shared.toml", "line-length = 200\n[lint.pycodestyle]\nmax-line-length = 1000\n"
+    )
     _write(tmp_path, "sub/a.py", LONG_LINE)
     _git(tmp_path, "add", "--all")
     _git(tmp_path, "commit", "--quiet", "--message", "root")
