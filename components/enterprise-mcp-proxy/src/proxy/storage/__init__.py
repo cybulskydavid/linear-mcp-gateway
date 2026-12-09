@@ -9,7 +9,13 @@ from proxy.storage.records import (
     StoredOperation,
     Unfinished,
 )
-from proxy.storage.schema import StateDatabaseNotReady, migrate, require_current
+from proxy.storage.schema import (
+    AuditNotAppendOnly,
+    StateDatabaseNotReady,
+    migrate,
+    require_append_only_audit,
+    require_current,
+)
 from proxy.storage.store import (
     NOTIFICATION_SWEEP_LOCK,
     AdvisoryLock,
@@ -23,6 +29,7 @@ __all__ = [
     "AdvisoryLock",
     "Attention",
     "AttentionReason",
+    "AuditNotAppendOnly",
     "LinearBackoff",
     "OperationState",
     "ProxyStore",
@@ -33,5 +40,6 @@ __all__ = [
     "Unfinished",
     "database_engine",
     "migrate",
+    "require_append_only_audit",
     "require_current",
 ]

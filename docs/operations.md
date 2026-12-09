@@ -24,7 +24,9 @@ docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-pro
 
 It needs:
 - **PostgreSQL** for all of its state. It has been tested with PostgreSQL 17. Any number of replicas
-  share one database, and nothing is kept in the container.
+  share one database, and nothing is kept in the container. It needs
+  [two roles](#the-state-database): one that owns the schema and migrates it, and one the gateway
+  runs as.
 - **An OpenID Connect provider**, such as a Keycloak realm. Agents' MCP hosts get OAuth access
   tokens from it, and operators sign in to the gateway's pages through it.
 - **A Linear OAuth application** with client credentials tokens, and the team it creates issues in.
@@ -37,7 +39,7 @@ It needs:
 docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin check
 ```
 
-If that succeeds, the database is already at the release's revision: replace the replicas one at a
+`check` signs in as the gateway's role. If that succeeds, the database is already at the release's revision: replace the replicas one at a
 time, as step 2 below. If it fails, the release brings a migration, and **the replicas of the
 earlier version have to be stopped first**, every one of them. A replica checks the revision only
 when it starts, so one still running would go on writing what its own revision knew: a run it
@@ -48,8 +50,11 @@ proposal it stores after `0003` has no issue id. Then:
    hook. It takes a lock, so two jobs started together run one after the other.
 
    ```shell
-   docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin migrate
+   docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
+     enterprise-mcp-proxy:<version> python -m proxy.admin migrate
    ```
+
+   Only this job gets the owner's URL; never give it to a replica.
 
 2. Start or replace the replicas, with the [configuration](#configuration) below. A replica only
    checks the schema: on a database that is not at its revision it refuses to start, and names the
@@ -99,7 +104,7 @@ limit or two equal secrets stop the gateway rather than fall back to a default.
 | Variable | Required | Meaning |
 |---|---|---|
 | `MCP_PUBLIC_BASE_URL` | yes | the address people and MCP hosts open the gateway at, `https://` with no path |
-| `MCP_DATABASE_URL` | yes | the state database, `postgresql://user:password@host:5432/database` (or `postgres://`); percent-encode a password's `@`, `:`, `/`, `%` and the like, as `p%40ss` for `p@ss` |
+| `MCP_DATABASE_URL` | yes | the state database as the [gateway's role](#the-state-database), `postgresql://user:password@host:5432/database` (or `postgres://`); percent-encode a password's `@`, `:`, `/`, `%` and the like, as `p%40ss` for `p@ss` |
 | `MCP_DATABASE_POOL_SIZE` | no | connections each replica keeps open (`10`) |
 | `MCP_OAUTH_ISSUER` | yes | the realm MCP hosts get access tokens from, `https://<host>/realms/<realm>` |
 | `MCP_OAUTH_SCOPE` | no | the scope an access token must carry (`linear-gateway`) |
@@ -440,16 +445,33 @@ file.
 ## The state database
 
 PostgreSQL holds every proposal, decision, result and audit event, the tool-call budgets, and the
-hold on Linear after a refusal. Give the gateway a database and a role of its own; the role owns
-the schema, since migrations create and change it.
+hold on Linear after a refusal. Give the gateway a database of its own, and two roles in it:
 
-`python -m proxy.admin` administers it, from the gateway's own image. It reads `MCP_DATABASE_URL`
-and no other setting:
+- **The owner** creates and changes the schema. Only the `migrate` job signs in as it, with
+  `MCP_MIGRATION_DATABASE_URL`.
+- **The gateway's role** is what every replica signs in as, with `MCP_DATABASE_URL`. It owns
+  nothing, and on `run_events` and `past_proposals` it may only read and add.
+
+```sql
+CREATE ROLE gateway_owner LOGIN PASSWORD '...';
+CREATE DATABASE gateway OWNER gateway_owner;
+CREATE ROLE gateway LOGIN PASSWORD '...';
+```
+
+`migrate` grants the gateway's role what it needs on every table, so run it again after anything
+that loses grants. A replica refuses to start as a role that could change or delete the audit
+trail: a superuser, the owner, a member of the owner, or a role granted `UPDATE`, `DELETE` or
+`TRUNCATE` on an audit table. A gateway that ran as the owner before keeps that role as the owner
+and creates a second one for the replicas. This stops the gateway, not the database's
+administrators: the owner and a superuser can still change the trail, so restrict who holds them.
+
+`python -m proxy.admin` administers it, from the gateway's own image. It reads `MCP_DATABASE_URL`,
+and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 
 | Command | What it does |
 |---|---|
 | `migrate` | brings the schema to this version's revision; run once per release, before the replicas |
-| `check` | exits with an error unless the schema is at this version's revision |
+| `check` | exits with an error unless the schema is at this version's revision and the gateway's role cannot change the audit trail |
 | `retire-open-proposals` | after a restore, sets aside everything that could still execute |
 
 **Upgrades.** When `check` with the new image fails, stop every replica of the earlier version, run
@@ -465,7 +487,7 @@ archive for point-in-time recovery that your PostgreSQL service offers. A logica
 gateway is consistent, because `pg_dump` reads one snapshot.
 
 ```shell
-pg_dump --format=custom --file=gateway-$(date +%F).dump "$MCP_DATABASE_URL"
+pg_dump --format=custom --file=gateway-$(date +%F).dump "$MCP_MIGRATION_DATABASE_URL"
 ```
 
 **A restored database authorizes nothing.** It does not know what was decided or executed after the
@@ -473,6 +495,8 @@ backup, so an approval in it may already have created its issue. Before any repl
 set every open proposal and approval aside:
 
 ```shell
+docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+  python -m proxy.admin migrate    # grants the gateway's role, if the restore did not
 docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
   python -m proxy.admin retire-open-proposals
 ```

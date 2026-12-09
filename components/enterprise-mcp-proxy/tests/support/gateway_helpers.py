@@ -32,7 +32,7 @@ from proxy.interfaces.mcp_layer import create_mcp_server
 from proxy.models import RUN_ID_META_KEY
 from proxy.server import create_app
 from proxy.settings import ProxySettings
-from proxy.storage import ProxyStore, StoredOperation
+from proxy.storage import ProxyStore, StoredOperation, database_engine
 from support.fake_keycloak import (
     AGENT_ID,
     AGENT_SUBJECT,
@@ -47,7 +47,7 @@ from support.fake_keycloak import (
     FakeKeycloak,
 )
 from support.fake_linear import MockLinearAdapter
-from support.postgres import database_for
+from support.postgres import database_for, owner_url
 
 __all__ = ["AGENT_ID", "OPERATOR_ID", "REALM", "FakeKeycloak", "MockLinearAdapter"]
 
@@ -152,13 +152,14 @@ def add_event(
 
 
 def change_state(settings: ProxySettings, statement: str, **parameters: Any) -> int:
-    """Changes the state database behind the gateway's back; returns how many rows changed."""
-    store = gateway_store(settings)
+    """Changes the state database behind the gateway's back, as its owner; returns how many rows
+    changed."""
+    engine = database_engine(owner_url(settings.database_url.get_secret_value()), pool_size=1)
     try:
-        with store.engine.begin() as connection:
+        with engine.begin() as connection:
             return connection.execute(text(statement), parameters).rowcount
     finally:
-        store.close()
+        engine.dispose()
 
 
 def read_state(settings: ProxySettings, statement: str, **parameters: Any) -> list[tuple]:

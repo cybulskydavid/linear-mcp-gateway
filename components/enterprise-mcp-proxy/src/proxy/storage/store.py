@@ -19,7 +19,7 @@ from proxy.storage.records import (
     StoredOperation,
     Unfinished,
 )
-from proxy.storage.schema import require_current
+from proxy.storage.schema import require_append_only_audit, require_current
 from proxy.storage.transaction import StoreTransaction
 
 # Every write transaction takes this lock first, so writes run one at a time across every replica.
@@ -110,6 +110,7 @@ class ProxyStore:
         self._pinned: ContextVar[Connection | None] = ContextVar("pinned", default=None)
         try:
             require_current(engine)
+            require_append_only_audit(engine)
         except BaseException:
             engine.dispose()
             raise

@@ -11,10 +11,25 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, text
+from psycopg import sql
+from sqlalchemy import Connection, Engine, text
 
 # Advisory lock keys, one per kind of work that must not run twice at once.
 MIGRATION_LOCK = 0x5052_4F58_0001
+
+# The tables the gateway only ever adds to.
+AUDIT_TABLES = ("run_events", "past_proposals")
+
+# What would let a role rewrite the trail: its own privileges, or being able to act as the owner of
+# a table or of its schema, which covers a superuser.
+_CAN_REWRITE_AUDIT = text(
+    "SELECT current_user, coalesce(bool_or("
+    "pg_has_role(c.relowner, 'MEMBER') OR pg_has_role(n.nspowner, 'MEMBER') "
+    "OR has_table_privilege(c.oid, 'UPDATE, DELETE, TRUNCATE') "
+    "OR has_any_column_privilege(c.oid, 'UPDATE')), false) "
+    "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE c.oid IN (SELECT to_regclass(name) FROM unnest(CAST(:tables AS text[])) AS name)"
+)
 
 
 class StateDatabaseNotReady(RuntimeError):
@@ -25,6 +40,17 @@ class StateDatabaseNotReady(RuntimeError):
         super().__init__(
             f"The state database {state}; this gateway needs revision {expected}. Run "
             "`python -m proxy.admin migrate` with this gateway's image first."
+        )
+
+
+class AuditNotAppendOnly(RuntimeError):
+    """The database role the gateway signed in as could change or delete the audit trail."""
+
+    def __init__(self, role: str) -> None:
+        super().__init__(
+            f"The database role {role} can change or delete the audit trail. Give the gateway a "
+            "role of its own that owns nothing: run `python -m proxy.admin migrate` with "
+            "MCP_MIGRATION_DATABASE_URL naming the schema's owner and MCP_DATABASE_URL that role."
         )
 
 
@@ -58,13 +84,69 @@ def require_current(engine: Engine) -> None:
         raise StateDatabaseNotReady(current, expected)
 
 
-def migrate(engine: Engine, revision: str = "head") -> None:
-    """Bring the database to this gateway's revision, or to `revision`, which only tests name.
-    Postgres changes its schema in a transaction, so every revision commits together, or none
-    does."""
+def require_append_only_audit(engine: Engine) -> None:
+    """Refuse a database role that could rewrite the audit trail."""
+    with engine.connect() as connection:
+        role, can_rewrite = connection.execute(
+            _CAN_REWRITE_AUDIT, {"tables": list(AUDIT_TABLES)}
+        ).one()
+    if can_rewrite:
+        raise AuditNotAppendOnly(role)
+
+
+def _grant_gateway_privileges(connection: Connection, role: str) -> None:
+    """The gateway's role reads and writes what it works on, and only adds to the audit trail.
+
+    Applied after every migration, so a new table needs no grant of its own and a restored copy
+    gets them back.
+    """
+    if connection.execute(text("SELECT current_user")).scalar_one() == role:
+        raise RuntimeError(
+            f"{role} migrates the schema, so it owns the audit trail; give the gateway another role"
+        )
+    found = connection.execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :role"), {"role": role}
+    ).first()
+    if found is None:
+        raise RuntimeError(f"the database has no role {role}; create it, with LOGIN, first")
+
+    schema = sql.Identifier(connection.execute(text("SELECT current_schema()")).scalar_one())
+    tables = connection.execute(
+        text("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")
+    ).scalars()
+    grantee = sql.Identifier(role)
+    statements = [
+        sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, grantee),
+        sql.SQL("GRANT USAGE ON ALL SEQUENCES IN SCHEMA {} TO {}").format(schema, grantee),
+    ]
+    for table in tables:
+        if table == "alembic_version":
+            privileges = "SELECT"
+        elif table in AUDIT_TABLES:
+            privileges = "SELECT, INSERT"
+        else:
+            privileges = "SELECT, INSERT, UPDATE, DELETE"
+        name = sql.Identifier(table)
+        statements += [
+            sql.SQL("REVOKE ALL ON {} FROM {}").format(name, grantee),
+            sql.SQL("GRANT {} ON {} TO {}").format(sql.SQL(privileges), name, grantee),
+        ]
+    # The driver quotes the names; SQLAlchemy would read a colon in one as a parameter.
+    driver = connection.connection.driver_connection
+    assert driver is not None, "a connection inside a transaction has its driver's"
+    for statement in statements:
+        driver.execute(statement)
+
+
+def migrate(engine: Engine, revision: str = "head", *, gateway_role: str | None = None) -> None:
+    """Bring the database to this gateway's revision, or to `revision`, which only tests name,
+    and grant `gateway_role` what the gateway needs. Postgres changes its schema in a transaction,
+    so every revision and grant commits together, or none does."""
     config = _config()
     with engine.begin() as connection:
         # Two migrations started together, by two deploy jobs for instance, run one after the other.
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK})
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
+        if gateway_role is not None:
+            _grant_gateway_privileges(connection, gateway_role)

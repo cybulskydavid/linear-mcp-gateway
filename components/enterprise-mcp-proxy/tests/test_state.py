@@ -14,14 +14,17 @@ from unittest.mock import patch
 
 import pytest
 from alembic import command
-from sqlalchemy import text
+from sqlalchemy import make_url, text
+from sqlalchemy.exc import ProgrammingError
 
 from proxy.storage import (
     NOTIFICATION_SWEEP_LOCK,
+    AuditNotAppendOnly,
     ProxyStore,
     StateDatabaseNotReady,
     database_engine,
     migrate,
+    require_append_only_audit,
 )
 from proxy.storage.schema import current_revision, head_revision
 from support import postgres
@@ -63,7 +66,7 @@ def _has_table(url: str, table: str) -> bool:
 def _migrate(url: str) -> None:
     engine = database_engine(url, pool_size=1)
     try:
-        migrate(engine)
+        migrate(engine, gateway_role=postgres.GATEWAY_ROLE)
     finally:
         engine.dispose()
 
@@ -79,7 +82,7 @@ def test_a_database_without_the_schema_is_refused_until_it_is_migrated() -> None
         ProxyStore(url)
 
     _migrate(url)
-    ProxyStore(url).close()
+    ProxyStore(postgres.gateway_url(url)).close()
     head = _revision(url)
     _migrate(url)
     assert _revision(url) == head
@@ -97,10 +100,11 @@ def test_a_postgres_url_the_settings_accept_is_one_the_gateway_runs_on(tmp_path:
     short = "postgres://" + url.split("://", 1)[1]
     _migrate(short)
     assert _revision(url) == head_revision()
-    with agent_client(gateway_settings(tmp_path, database_url=short)) as client:
+    gateway = postgres.gateway_url(short)
+    with agent_client(gateway_settings(tmp_path, database_url=gateway)) as client:
         approval_id = propose(client)
     assert _revision(short) == head_revision()
-    store = ProxyStore(url)
+    store = ProxyStore(postgres.gateway_url(url))
     try:
         assert store.get_proposal(approval_id) is not None
     finally:
@@ -122,7 +126,7 @@ def test_a_database_from_a_later_gateway_is_refused_untouched(tmp_path: Path) ->
     Checks it is refused with both revisions named, and its revision is left as it was.
     """
     url = gateway_settings(tmp_path).database_url.get_secret_value()
-    engine = database_engine(url, pool_size=1)
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
     head = head_revision()
     with engine.begin() as connection:
         connection.execute(text("UPDATE alembic_version SET version_num = 'from-the-future'"))
@@ -250,9 +254,11 @@ def test_two_migrations_started_together_both_finish() -> None:
         engine.dispose()
 
 
-def _admin(database_url: str | None, *arguments: str) -> subprocess.CompletedProcess[str]:
+def _admin(
+    database_url: str | None, *arguments: str, owner: str | None = None
+) -> subprocess.CompletedProcess[str]:
     """Runs `python -m proxy.admin` as an operator would, with only the database in its
-    environment."""
+    environment: `database_url` as the gateway's, `owner` as the one that migrates."""
     environment = {
         key: value
         for key, value in os.environ.items()
@@ -260,6 +266,8 @@ def _admin(database_url: str | None, *arguments: str) -> subprocess.CompletedPro
     }
     if database_url is not None:
         environment["MCP_DATABASE_URL"] = database_url
+    if owner is not None:
+        environment["MCP_MIGRATION_DATABASE_URL"] = owner
     return subprocess.run(
         [sys.executable, "-m", "proxy.admin", *arguments],
         env=environment,
@@ -275,12 +283,13 @@ def test_the_admin_command_migrates_and_checks_with_the_database_url_alone() -> 
 
     Checks the first check fails and says what to run, and the rest succeed.
     """
-    url = postgres.empty_database()
+    owner = postgres.empty_database()
+    url = postgres.gateway_url(owner)
 
     before = _admin(url, "check")
     assert before.returncode == 1 and "proxy.admin migrate" in before.stderr
     for action in ("migrate", "check"):
-        done = _admin(url, action)
+        done = _admin(url, action, owner=owner)
         assert done.returncode == 0, done.stderr
         assert "up to date" in done.stdout
 
@@ -292,8 +301,11 @@ def test_a_password_a_url_has_to_encode_migrates_and_is_never_printed() -> None:
     Checks both succeed and neither prints the password: Alembic is handed the connection, never
     the URL, so its configuration has no `%` of the password to take for its own syntax.
     """
-    url = postgres.database_with_password("never-printed@%:/#?")
-    migrated = _admin(url, "migrate")
+    owner = postgres.database_with_password("never-printed@%:/#?")
+    password = "never-printed-either%:/#?"
+    role = postgres.role_with_password(password)
+    url = make_url(owner).set(username=role, password=password).render_as_string(False)
+    migrated = _admin(url, "migrate", owner=owner)
     checked = _admin(url, "check")
 
     assert migrated.returncode == 0 and checked.returncode == 0
@@ -370,7 +382,7 @@ def test_retiring_says_so_when_something_could_still_execute(tmp_path: Path) -> 
     with agent_client(settings) as client:
         propose(client)
     url = settings.database_url.get_secret_value()
-    engine = database_engine(url, pool_size=1)
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
     with engine.begin() as connection:
         connection.execute(
             text(
@@ -520,3 +532,106 @@ def test_a_trail_is_read_through_its_index(tmp_path: Path) -> None:
             assert "run_events_by_run_and_caller" in " ".join(plan)
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("table", ["run_events", "past_proposals"])
+@pytest.mark.parametrize(
+    "statement", ["UPDATE {} SET caller_id = 'x'", "DELETE FROM {}", "TRUNCATE {}"]
+)
+def test_the_gateway_role_cannot_change_or_delete_the_audit_trail(
+    tmp_path: Path, table: str, statement: str
+) -> None:
+    """Rewrites, deletes and empties each audit table as the role the gateway signs in as.
+
+    Checks the database refuses each for want of the privilege, whatever the gateway's code does.
+    """
+    engine = database_engine(
+        gateway_settings(tmp_path).database_url.get_secret_value(), pool_size=1
+    )
+    try:
+        with (
+            pytest.raises(ProgrammingError, match="permission denied"),
+            engine.begin() as connection,
+        ):
+            connection.execute(text(statement.format(table)))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        None,
+        "GRANT UPDATE ON run_events TO {role}",
+        "GRANT DELETE ON past_proposals TO {role}",
+        "GRANT TRUNCATE ON run_events TO {role}",
+        "GRANT UPDATE (details) ON run_events TO {role}",
+        "GRANT {owner} TO {role}",
+    ],
+)
+def test_a_gateway_does_not_start_as_a_role_that_could_rewrite_the_audit_trail(
+    tmp_path: Path, grant: str | None
+) -> None:
+    """Starts a store as the schema's owner, or as the gateway's role after granting it one way to
+    change the audit trail, membership of the owner included.
+
+    Checks each is refused, and says what to run.
+    """
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    owner = postgres.owner_url(url)
+    if grant is None:
+        url = owner
+    else:
+        statement = grant.format(role=postgres.GATEWAY_ROLE, owner=make_url(owner).username)
+        engine = database_engine(owner, pool_size=1)
+        with engine.begin() as connection:
+            connection.execute(text(statement))
+        engine.dispose()
+    try:
+        with pytest.raises(AuditNotAppendOnly, match="MCP_MIGRATION_DATABASE_URL"):
+            ProxyStore(url)
+    finally:
+        if grant == "GRANT {owner} TO {role}":
+            # Membership belongs to the server, so the session's role must lose it again.
+            engine = database_engine(owner, pool_size=1)
+            with engine.begin() as connection:
+                connection.execute(
+                    text(f"REVOKE {make_url(owner).username} FROM {postgres.GATEWAY_ROLE}")
+                )
+            engine.dispose()
+
+
+def test_migrating_again_gives_the_gateway_role_back_its_grants(tmp_path: Path) -> None:
+    """Takes every privilege on the proposals from the gateway's role, as a restore without them
+    would, and migrates again. Checks the role can write them once more, and still not the trail."""
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    owner = database_engine(postgres.owner_url(url), pool_size=1)
+    gateway = database_engine(url, pool_size=1)
+    try:
+        with owner.begin() as connection:
+            connection.execute(text(f"REVOKE ALL ON operations FROM {postgres.GATEWAY_ROLE}"))
+        migrate(owner, gateway_role=postgres.GATEWAY_ROLE)
+        with gateway.begin() as connection:
+            connection.execute(text("DELETE FROM operations"))
+        require_append_only_audit(gateway)
+    finally:
+        owner.dispose()
+        gateway.dispose()
+
+
+def test_the_admin_command_migrates_only_for_a_role_of_its_own() -> None:
+    """Migrates through the command without the owner's URL, with the owner as the gateway's role,
+    and with a role that does not exist. Checks each is refused and says why, and that a refused
+    migration keeps no schema."""
+    owner = postgres.empty_database()
+
+    without_owner = _admin(postgres.gateway_url(owner), "migrate")
+    same_role = _admin(owner, "migrate", owner=owner)
+    absent = make_url(owner).set(username="proxy_test_absent_role").render_as_string(False)
+    unknown_role = _admin(absent, "migrate", owner=owner)
+
+    assert "set MCP_MIGRATION_DATABASE_URL" in without_owner.stderr
+    assert "give the gateway another role" in same_role.stderr
+    assert "has no role proxy_test_absent_role" in unknown_role.stderr
+    assert [run.returncode for run in (without_owner, same_role, unknown_role)] == [1, 1, 1]
+    assert not _has_table(owner, "operations")
