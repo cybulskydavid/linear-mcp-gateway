@@ -477,7 +477,7 @@ def _register_governed_creation(
             "read_policy returned."
         ),
     )
-    async def create_linear_issue(
+    async def create_linear_issue(  # noqa: PLR0913, PLR0917 - the tool's arguments are its schema
         run_id: RunId,
         title: IssueTitle,
         description: IssueDescription,

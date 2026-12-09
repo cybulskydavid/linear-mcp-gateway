@@ -194,7 +194,9 @@ def test_the_dev_compose_passes_the_documented_limits_through(
     docker = shutil.which("docker")
     if docker is None:
         pytest.skip("Docker Compose is not installed")
-    version = subprocess.run([docker, "compose", "version"], capture_output=True, timeout=15)
+    version = subprocess.run(
+        [docker, "compose", "version"], capture_output=True, timeout=15, check=False
+    )
     if version.returncode != 0:
         pytest.skip("Docker Compose is not available")
 

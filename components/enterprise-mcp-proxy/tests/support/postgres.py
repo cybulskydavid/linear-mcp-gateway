@@ -26,7 +26,7 @@ _roles: list[str] = []
 
 
 def _server_url() -> URL:
-    global _server
+    global _server  # noqa: PLW0603 - one test server per session
     if _server is None:
         url = make_url(os.getenv("MCP_TEST_DATABASE_URL") or DEFAULT_SERVER)
         _server = url.set(drivername="postgresql+psycopg")
