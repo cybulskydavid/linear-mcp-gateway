@@ -215,6 +215,7 @@ def test_the_dev_compose_passes_the_documented_limits_through(
     env_file = tmp_path / "compose.env"
     required = (
         "POSTGRES_PASSWORD",
+        "GATEWAY_PASSWORD",
         "KC_LOCAL_PASSWORD",
         "MCP_OIDC_CLIENT_SECRET",
         "DEV_USER_PASSWORD",
