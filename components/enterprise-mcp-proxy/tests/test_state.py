@@ -655,6 +655,25 @@ def test_the_audit_trail_refuses_changes_even_from_its_owner(
         engine.dispose()
 
 
+@pytest.mark.parametrize("table", ["run_events", "past_proposals"])
+@pytest.mark.parametrize(
+    "statement", ["UPDATE {} SET caller_id = 'x'", "DELETE FROM {}", "TRUNCATE {}"]
+)
+def test_the_audit_trail_refuses_changes_in_replication_mode(
+    tmp_path: Path, table: str, statement: str
+) -> None:
+    """Rewrites, deletes and empties each audit table in a session set to replication mode, where
+    ordinary triggers do not fire. Checks the database refuses each as append-only."""
+    url = gateway_settings(tmp_path).database_url.get_secret_value()
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
+    try:
+        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(text(statement.format(table)))
+    finally:
+        engine.dispose()
+
+
 def _rows(engine: Engine, table: str) -> list[dict[str, object]]:
     """Every column of every row, in a stable order."""
     with engine.connect() as connection:
@@ -695,19 +714,30 @@ def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
         engine.dispose()
 
 
+def _documented_trigger_repair() -> str:
+    """The statements the operations document gives under "Audit triggers", as an operator runs
+    them."""
+    operations = Path(__file__).parents[3] / "docs" / "operations.md"
+    section = operations.read_text(encoding="utf-8").split("**Audit triggers.**")[1]
+    return section.split("```sql\n")[1].split("```")[0]
+
+
 @pytest.mark.parametrize(
     "damage",
     [
         "ALTER TABLE run_events DISABLE TRIGGER run_events_append_only",
         "DROP TRIGGER past_proposals_append_only ON past_proposals",
         "ALTER TABLE run_events ENABLE REPLICA TRIGGER run_events_append_only",
+        "ALTER TABLE run_events ENABLE TRIGGER run_events_append_only",
     ],
 )
 def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, damage: str) -> None:
-    """Disables, drops or limits to replication one of the audit triggers, as a restore that
-    stopped part-way or a hand at the database would leave it, with the revision unchanged.
+    """Disables, drops, limits to replication or sets back to ordinary one of the audit triggers,
+    as a restore that stopped part-way or a hand at the database would leave it, with the revision
+    unchanged.
 
-    Checks the gateway does not start and `check` fails, both naming the table.
+    Checks the gateway does not start and `check` fails, both naming the table, and that after the
+    statements the operations document gives for it the gateway starts again.
     """
     url = gateway_settings(tmp_path).database_url.get_secret_value()
     engine = database_engine(postgres.owner_url(url), pool_size=1)
@@ -719,4 +749,13 @@ def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, d
     with pytest.raises(AuditNotAppendOnly, match=f"keeps {table} append-only"):
         ProxyStore(url)
     checked = _admin(url, "check")
-    assert checked.returncode == 1 and "missing or disabled" in checked.stderr
+    assert checked.returncode == 1 and "does not fire always" in checked.stderr
+
+    engine = database_engine(postgres.owner_url(url), pool_size=1)
+    with engine.begin() as connection:
+        # No parameters, so the `%` of the function's message is not read as a placeholder.
+        connection.execution_options(no_parameters=True).exec_driver_sql(
+            _documented_trigger_repair()
+        )
+    engine.dispose()
+    ProxyStore(url).close()

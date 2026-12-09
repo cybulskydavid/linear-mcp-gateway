@@ -464,9 +464,25 @@ trail: a superuser, the owner, a member of the owner, or a role granted `UPDATE`
 `TRUNCATE` on an audit table. A gateway that ran as the owner before keeps that role as the owner
 and creates a second one for the replicas.
 
-Triggers on the two tables refuse `UPDATE`, `DELETE` and `TRUNCATE` from anyone, the owner
-included. They stop an accident, not the database's administrators: the owner and a superuser can
-disable them, so restrict who holds those.
+**Audit triggers.** A trigger on each of the two tables refuses `UPDATE`, `DELETE` and `TRUNCATE`
+in every session, the owner's and a replication session included. They stop an accident, not the
+database's administrators: the owner and a superuser can disable or drop them, and `ALTER TABLE` and
+`DROP TABLE`, which no such trigger sees, can rewrite or remove the trail. Restrict who holds those.
+
+A replica refuses a database where a trigger is missing or does not fire always. Unless the database
+was just restored, find out who changed it, and then set the triggers up again as the schema's owner:
+
+```sql
+CREATE OR REPLACE FUNCTION refuse_audit_change() RETURNS trigger LANGUAGE plpgsql AS
+'BEGIN RAISE EXCEPTION ''% is append-only: % is refused'', TG_TABLE_NAME, TG_OP
+USING ERRCODE = ''restrict_violation''; END';
+CREATE OR REPLACE TRIGGER run_events_append_only BEFORE UPDATE OR DELETE OR TRUNCATE
+ON run_events FOR EACH STATEMENT EXECUTE FUNCTION refuse_audit_change();
+ALTER TABLE run_events ENABLE ALWAYS TRIGGER run_events_append_only;
+CREATE OR REPLACE TRIGGER past_proposals_append_only BEFORE UPDATE OR DELETE OR TRUNCATE
+ON past_proposals FOR EACH STATEMENT EXECUTE FUNCTION refuse_audit_change();
+ALTER TABLE past_proposals ENABLE ALWAYS TRIGGER past_proposals_append_only;
+```
 
 `python -m proxy.admin` administers it, from the gateway's own image. It reads `MCP_DATABASE_URL`,
 and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
@@ -474,7 +490,7 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 | Command | What it does |
 |---|---|
 | `migrate` | brings the schema to this version's revision; run once per release, before the replicas |
-| `check` | exits with an error unless the schema is at this version's revision, the gateway's role cannot change the audit trail and both audit triggers are enabled |
+| `check` | exits with an error unless the schema is at this version's revision, the gateway's role cannot change the audit trail and both audit triggers fire always |
 | `retire-open-proposals` | after a restore, sets aside everything that could still execute |
 
 **Upgrades.** When `check` with the new image fails, stop every replica of the earlier version, run
