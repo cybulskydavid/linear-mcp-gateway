@@ -388,6 +388,16 @@ def test_a_suppression_without_codes_or_reason_is_refused(comment: str, problem:
     assert problem in found[0]
 
 
+@pytest.mark.parametrize("comment", ["# fmt: off", "# fmt: skip", "#fmt:off"])
+def test_a_comment_that_turns_the_formatter_off_is_refused(comment: str) -> None:
+    """Adds a comment that keeps `ruff format` off some lines. Checks it is reported."""
+    source = f"a = [1,2]  {comment}\n"
+
+    assert suppression_problems("a.py", source, {1}) == [
+        "a.py:1: turns the formatter off in a comment"
+    ]
+
+
 def test_a_suppression_with_codes_and_a_reason_is_accepted() -> None:
     """Adds suppressions that name their codes and say why, one where the code is in a string,
     and a bare one on a line the change did not add. Checks none is reported."""
@@ -502,18 +512,19 @@ def test_a_branch_is_compared_with_where_it_left_its_base(tmp_path: Path) -> Non
     _git(tmp_path, "add", "clean.py")
     _git(tmp_path, "commit", "--quiet", "--message", "clean branch change")
 
-    assert findings(tmp_path, "main", "main") == []
+    assert findings(tmp_path, "main") == []
 
     _write(tmp_path, "pyproject.toml", '[tool.ruff.lint]\nselect = ["E"]\n')
     _write(tmp_path, "loose.py", "x = f()  # noqa\n")
     _write(tmp_path, REVISION, 'revision = "0001"\nchanged = True\n')
 
-    found = findings(tmp_path, "main", "main")
+    found = findings(tmp_path, "main")
 
     assert found == [
         "pyproject.toml: Ruff no longer selects PL",
         "loose.py:1: `# noqa` does not name the codes it silences",
-        f"{REVISION} is on main, so a database may already be at it: add a revision instead",
+        f"{REVISION} is on the branch this change is for, so a database may already be at it: "
+        "add a revision instead",
     ]
 
 
@@ -607,7 +618,7 @@ def test_a_file_moved_with_git_keeps_its_exemption(tmp_path: Path) -> None:
     _git(tmp_path, "mv", "src/old.py", "src/new.py")
     _write(tmp_path, "pyproject.toml", ignores.format("src/new.py"))
 
-    assert findings(tmp_path, "main", "main") == []
+    assert findings(tmp_path, "main") == []
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
@@ -626,7 +637,7 @@ def test_a_new_nested_configuration_that_selects_less_is_found(tmp_path: Path) -
         '[tool.ruff]\nextend = "../pyproject.toml"\n[tool.ruff.lint]\nselect = ["E"]\n',
     )
 
-    assert findings(tmp_path, "main", "main") == [
+    assert findings(tmp_path, "main") == [
         "c/pyproject.toml: Ruff's lint.select may be set only in the root configuration",
         "pyproject.toml: Ruff's line-length is now 1000",
     ]
@@ -691,4 +702,53 @@ def test_a_nested_configuration_is_reported_whenever_real_ruff_checks_less(
     _write(tmp_path, path, text)
 
     assert _ruff_finds_long_lines(tmp_path) is still_checked
-    assert bool(findings(tmp_path, "main", "main")) is not still_checked
+    assert bool(findings(tmp_path, "main")) is not still_checked
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_a_change_to_what_ci_runs_is_found_and_a_new_hook_version_is_not(tmp_path: Path) -> None:
+    """Bumps a hook's version and adds a comment, then gives mypy an exclusion and edits a
+    workflow. Checks only the second pair is reported."""
+    hooks = "repos:\n  - repo: local\n    rev: {}\n    hooks:\n      - id: mypy\n"
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    _write(tmp_path, ".pre-commit-config.yaml", hooks.format("v1"))
+    _write(tmp_path, ".github/workflows/ci.yml", "on: pull_request\n")
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "hooks")
+    _git(tmp_path, "switch", "--quiet", "--create", "change")
+    _write(tmp_path, ".pre-commit-config.yaml", "# the hooks\n" + hooks.format("v2"))
+
+    assert findings(tmp_path, "main") == []
+
+    _write(tmp_path, ".pre-commit-config.yaml", hooks.format("v2") + "        exclude: src/\n")
+    _write(tmp_path, ".github/workflows/ci.yml", "on: workflow_dispatch\n")
+
+    assert findings(tmp_path, "main") == [
+        ".github/workflows/ci.yml changes which checks CI runs, or how",
+        ".pre-commit-config.yaml changes which checks CI runs, or how",
+    ]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git, which CI has")
+def test_a_revision_added_where_the_change_is_not_going_is_not_its_concern(tmp_path: Path) -> None:
+    """Adds a revision to main after a branch left it, as a fix released there would. Checks the
+    branch, which does not have it, is not reported for it, and is for editing one it had."""
+    later = REVISION.replace("0001_initial", "0002_fix")
+    _git(tmp_path, "init", "--quiet", "--initial-branch=main")
+    _write(tmp_path, REVISION, 'revision = "0001"\n')
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "first")
+    _git(tmp_path, "branch", "feature")
+    _write(tmp_path, later, 'revision = "0002"\n')
+    _git(tmp_path, "add", "--all")
+    _git(tmp_path, "commit", "--quiet", "--message", "fix on main")
+    _git(tmp_path, "switch", "--quiet", "feature")
+
+    assert findings(tmp_path, "main") == []
+
+    _write(tmp_path, REVISION, 'revision = "0001"\nchanged = True\n')
+
+    assert findings(tmp_path, "main") == [
+        f"{REVISION} is on the branch this change is for, so a database may already be at it: "
+        "add a revision instead"
+    ]

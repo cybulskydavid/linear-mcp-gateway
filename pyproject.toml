@@ -45,15 +45,13 @@ ignore = ["B008"]
 ".github/scripts/check_keycloak_oauth.py" = ["PLR2004"]
 "components/enterprise-mcp-proxy/src/proxy/adapters/linear.py" = ["PLR2004"]
 "components/enterprise-mcp-proxy/src/proxy/adapters/linear_responses.py" = ["PLR2004"]
-"components/enterprise-mcp-proxy/src/proxy/background/notifications.py" = ["BLE001", "PLR2004"]
-"components/enterprise-mcp-proxy/src/proxy/background/resumption.py" = ["BLE001"]
+"components/enterprise-mcp-proxy/src/proxy/background/notifications.py" = ["PLR2004"]
 "components/enterprise-mcp-proxy/src/proxy/governance/audit.py" = ["PLR0913"]
-"components/enterprise-mcp-proxy/src/proxy/governance/execution.py" = ["BLE001", "PLR0913"]
-"components/enterprise-mcp-proxy/src/proxy/governance/settlement.py" = ["BLE001"]
-"components/enterprise-mcp-proxy/src/proxy/interfaces/mcp_layer.py" = ["BLE001", "PLR0913", "PLR0917"]
+"components/enterprise-mcp-proxy/src/proxy/governance/execution.py" = ["PLR0913"]
+"components/enterprise-mcp-proxy/src/proxy/interfaces/mcp_layer.py" = ["PLR0913", "PLR0917"]
 "components/enterprise-mcp-proxy/src/proxy/interfaces/operator_web/__init__.py" = ["C901", "PLR0913", "PLR0917"]
 "components/enterprise-mcp-proxy/src/proxy/interfaces/operator_web/views.py" = ["PLR0913"]
-"components/enterprise-mcp-proxy/src/proxy/linear_check.py" = ["BLE001", "C901", "PLR0912", "PLR0915"]
+"components/enterprise-mcp-proxy/src/proxy/linear_check.py" = ["C901", "PLR0912", "PLR0915"]
 "components/enterprise-mcp-proxy/src/proxy/observability/access_log.py" = ["PLR2004"]
 "components/enterprise-mcp-proxy/src/proxy/observability/telemetry.py" = ["PLW0603"]
 "components/enterprise-mcp-proxy/src/proxy/settings.py" = ["PLR2004"]
@@ -88,17 +86,19 @@ layers = [
 ignore_imports = ["proxy.settings -> proxy.adapters.linear_config"]
 
 [[tool.importlinter.contracts]]
-name = "Only governance and background use the database"
+name = "Identity and adapters do not use the database"
 type = "forbidden"
 source_modules = ["proxy.identity", "proxy.adapters"]
 forbidden_modules = ["proxy.storage"]
-allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Background loops do not authenticate"
 type = "forbidden"
 source_modules = ["proxy.background"]
 forbidden_modules = ["proxy.identity"]
+# Resuming an approval runs governance, which names the person who approved it:
+# `background.resumption -> governance.execution -> identity.persons`. Only a direct import is
+# refused.
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
@@ -113,7 +113,6 @@ source_modules = [
   "proxy.storage",
 ]
 forbidden_modules = ["proxy.migrations"]
-allow_indirect_imports = true
 
 [tool.mypy]
 files = ["components/enterprise-mcp-proxy/src", "dev", ".claude/hooks"]

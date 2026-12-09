@@ -78,3 +78,25 @@ def test_stop_checks_all_files_after_config_change_or_removal(
 
     extra = ["new.py"] if remove else ["new.py", "pyproject.toml"]
     assert gate._checks() == [["--all-files"], ["--files", *extra]]
+
+
+@pytest.mark.parametrize(("on", "blocked"), [(set(), False), ({"origin/feat/1.0.0"}, True)])
+def test_an_edit_to_a_revision_on_an_integration_branch_is_refused(
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    on: set[str],
+    blocked: bool,
+) -> None:
+    """Edits a revision that no integration branch has, then one that the 1.0.0 branch has.
+    Checks only the second is refused."""
+    revision = f"{gate.REVISIONS}0001_initial.py"
+
+    def has(*command: str) -> subprocess.CompletedProcess[str]:
+        ref = command[-1].partition(":")[0]
+        return subprocess.CompletedProcess(command, 0 if ref in on else 1, "", "")
+
+    monkeypatch.setattr(gate, "_run", has)
+    event = {"tool_input": {"file_path": str(tmp_path / revision)}}
+
+    assert (gate.before_edit(event) == gate.BLOCK) is blocked

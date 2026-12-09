@@ -13,11 +13,13 @@ not try to get around the policy.
 If the check was not run, or failed, say so.
 
 Hooks in `.claude/settings.json` hold you to part of this: a Python file is formatted and linted
-as soon as you write it, an edit to a revision on `origin/main` is refused, and before you finish
+as soon as you write it, an edit to a revision on `origin/main` or `origin/feat/1.0.0` is refused,
+and before you finish
 the pre-commit hooks cover local commits and working-tree changes since the branch point with the
 upstream branch, or `origin/main` if there is no upstream. They check the whole tree after a
 removal or a change to the checks' configuration, or when no branch point can be found. They do
-not run the tests.
+not run the tests. They are a convenience, not the boundary: they watch the edit tools, not files
+changed through the shell, and a hook that fails lets the work through. CI is the boundary.
 
 ## Skills
 
@@ -48,8 +50,9 @@ with this repository, this repository wins:
 | `adapters` | calls to Linear | `observability` |
 | `storage`, `observability` | the database; traces and outbound calls | nothing above |
 
-The import contracts in `pyproject.toml` are the authority, and they count indirect imports. Do not
-widen them or add to `ignore_imports` to make an import work.
+The import contracts in `pyproject.toml` are the authority. They count indirect imports, except
+"Background loops do not authenticate", which says why. Do not widen them or add to
+`ignore_imports` to make an import work.
 
 This table describes the code as it is. Before 1.0.0 it moves to the layout in
 `docs/architecture.md`, under "Target layout, before 1.0.0": a generic `core`, one package per kind
@@ -71,8 +74,9 @@ when it is unclear where something goes, ask.
 - CI holds you to the last two rules: `dev/ratchet.py` flags added exemptions, import contracts that
   refuse less than they did, suppressions without codes and a reason, and changes to released
   revisions. Run it as `uv run --frozen python dev/ratchet.py --base origin/<target branch>`.
-  A person who can write to the repository approves the reported changes for one commit with a
-  comment that is only `/approve-loosening <commit>`. Never post that comment yourself, even when you can.
+  CI runs the copy on the branch the change is for. A maintainer approves the reported changes for
+  one commit, on the record, with a comment that is only `/approve-loosening <commit>`. Never post
+  that comment yourself, even when you can.
 - Write invisible and direction-changing characters as `\u` escapes, and read the diff before a
   commit.
 

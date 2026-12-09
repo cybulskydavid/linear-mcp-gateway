@@ -157,7 +157,7 @@ The import contracts move to this as the code does.
 behaviour:
 1. This decision.
 2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
-3. The exemption check follows files that move.
+3. The exemption check follows files that move. Done, in the pull request that set up the checks.
 4. Fixes for the faults the type checker found.
 5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
 6. A schema revision with names that say nothing of Linear.
@@ -626,9 +626,12 @@ The obligations below fall on providers and deployers of high-risk AI systems un
 of these obligations. Meeting them is the provider's and the deployer's, so this project does not
 claim that a deployment complies.
 
-**When they apply.** As amended by the Digital Omnibus on AI (OJ L 2026/1744), Chapter III
-Sections 1 to 3 apply from 2 December 2027 for systems that are high-risk under Annex III, and
-from 2 August 2028 for those under Annex I (Article 113(c)).
+**When they apply.** As amended by the
+[Digital Omnibus on AI](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601744),
+Chapter III Sections 1 to 3 apply from 2 December 2027 for systems that are high-risk under
+Annex III, and from 2 August 2028 for those under Annex I (Article 113(c), as the
+[AI Act Service Desk](https://ai-act-service-desk.ec.europa.eu/en/ai-act/article-113) gives it from
+the consolidated text of 27 July 2026).
 
 | Obligation | What the gateway gives | What stays with the deployer |
 |---|---|---|

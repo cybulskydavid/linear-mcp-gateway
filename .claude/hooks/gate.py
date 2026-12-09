@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-# A revision on this branch may already have run against somebody's database.
-RELEASED = "origin/main"
+# A revision on one of these branches may already have run against somebody's database: `main`,
+# and the branch that gathers the work for 1.0.0 until it is merged there.
+INTEGRATION = ("origin/main", "origin/feat/1.0.0")
 REVISIONS = "components/enterprise-mcp-proxy/src/proxy/migrations/versions/"
 # These files can change which checks apply to otherwise untouched sources.
 CHECK_CONFIGS = {
@@ -73,7 +74,7 @@ def _edited(event: Event) -> str | None:
 
 def _change_base() -> str | None:
     """Find the branch point so checks include changes that are already committed locally."""
-    for ref in ("@{upstream}", RELEASED):
+    for ref in ("@{upstream}", INTEGRATION[0]):
         result = _run("git", "merge-base", "HEAD", ref)
         if result.returncode == 0:
             return result.stdout.strip()
@@ -106,11 +107,14 @@ def before_edit(event: Event) -> int:
     path = _edited(event)
     if path is None or not path.startswith(REVISIONS) or not path.endswith(".py"):
         return 0
-    if _run("git", "cat-file", "-e", f"{RELEASED}:{path}").returncode != 0:
+    on = [
+        ref for ref in INTEGRATION if _run("git", "cat-file", "-e", f"{ref}:{path}").returncode == 0
+    ]
+    if not on:
         return 0
     return _block(
-        f"{path} is on {RELEASED}, so a database may already be at this revision. Do not change "
-        "it: add a new revision instead, as the new-migration skill describes."
+        f"{path} is on {on[0]}, so a database may already be at this revision. Do not change it: "
+        "add a new revision instead, as the new-migration skill describes."
     )
 
 

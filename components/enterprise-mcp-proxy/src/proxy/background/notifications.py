@@ -193,7 +193,7 @@ class AttentionMonitor:
             return Delivery.outdated
         try:
             self._notifier.send(notification_text(attention, self._settings))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a failed webhook is logged, not raised
             # The type and the status say what went wrong. The exception's own text is withheld:
             # an HTTP error quotes the URL, and the URL is the webhook's credential.
             _logger.error(
@@ -254,7 +254,7 @@ class AttentionMonitor:
         while True:
             try:
                 await self.sweep()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - the loop must outlive a failed sweep
                 _logger.error(
                     "Sweep for operations waiting on an operator failed exception_type=%s",
                     type(exc).__name__,
