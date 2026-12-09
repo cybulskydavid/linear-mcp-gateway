@@ -1,4 +1,4 @@
-"""Alembic's entry point. The connection comes from `proxy.storage.schema`, never from a URL.
+"""Alembic's entry point. The connection comes from `proxy.persistence.schema`, never from a URL.
 
 A URL would carry the password through Alembic's configuration, which could print it in an error.
 """

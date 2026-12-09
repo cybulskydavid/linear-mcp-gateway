@@ -15,7 +15,7 @@ from functools import partial
 
 from opentelemetry import trace
 
-from proxy.storage import StoreTransaction
+from proxy.persistence import StoreTransaction
 
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")

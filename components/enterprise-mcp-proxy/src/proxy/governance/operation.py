@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from proxy.adapters.operation_identity import derived_issue_id
 from proxy.errors import OperationConflict
+from proxy.integrations.linear.operation_identity import derived_issue_id
 from proxy.models import LINEAR_PRIORITY, CreateLinearIssueRequest, LinearIssue
+from proxy.persistence import OperationState, SourceCaseKey, StoredOperation
 from proxy.settings import ProxySettings
-from proxy.storage import OperationState, SourceCaseKey, StoredOperation
 
 # A call to Linear gives up after well under a minute. One that claimed its operation this long ago
 # and has not finished was most likely cut off by a stop. A replica paused meanwhile can still send

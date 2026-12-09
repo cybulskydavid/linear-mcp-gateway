@@ -60,17 +60,17 @@ layers = [
   "proxy.interfaces",
   "proxy.background",
   "proxy.governance",
-  "proxy.identity | proxy.adapters",
-  "proxy.storage | proxy.observability",
+  "proxy.identity | proxy.integrations",
+  "proxy.persistence | proxy.observability",
 ]
 # `settings` composes the configuration of every part of the gateway, Linear's included.
-ignore_imports = ["proxy.settings -> proxy.adapters.linear_config"]
+ignore_imports = ["proxy.settings -> proxy.integrations.linear.linear_config"]
 
 [[tool.importlinter.contracts]]
-name = "Identity and adapters do not use the database"
+name = "Identity and integrations do not use the database"
 type = "forbidden"
-source_modules = ["proxy.identity", "proxy.adapters"]
-forbidden_modules = ["proxy.storage"]
+source_modules = ["proxy.identity", "proxy.integrations"]
+forbidden_modules = ["proxy.persistence"]
 
 [[tool.importlinter.contracts]]
 name = "Background loops do not authenticate"
@@ -86,12 +86,12 @@ allow_indirect_imports = true
 name = "Gateway layers do not import Alembic migrations"
 type = "forbidden"
 source_modules = [
-  "proxy.adapters",
   "proxy.background",
   "proxy.governance",
   "proxy.identity",
+  "proxy.integrations",
   "proxy.observability",
-  "proxy.storage",
+  "proxy.persistence",
 ]
 forbidden_modules = ["proxy.migrations"]
 
@@ -105,7 +105,7 @@ enable_error_code = ["ignore-without-code"]
 # What the code already did when the type checker was added. Remove an entry when its module is
 # fixed; do not add one for new code.
 [[tool.mypy.overrides]]
-module = "proxy.adapters.linear_responses"
+module = "proxy.integrations.linear.linear_responses"
 disable_error_code = ["no-any-return"]
 
 [[tool.mypy.overrides]]
@@ -145,15 +145,15 @@ module = "proxy.server"
 disable_error_code = ["no-untyped-def", "return-value"]
 
 [[tool.mypy.overrides]]
-module = "proxy.storage.records"
+module = "proxy.persistence.records"
 disable_error_code = ["prop-decorator"]
 
 [[tool.mypy.overrides]]
-module = "proxy.storage.store"
+module = "proxy.persistence.store"
 disable_error_code = ["no-any-return"]
 
 [[tool.mypy.overrides]]
-module = "proxy.storage.transaction"
+module = "proxy.persistence.transaction"
 disable_error_code = ["no-any-return", "no-untyped-def"]
 
 [tool.pytest.ini_options]

@@ -8,7 +8,7 @@ from collections.abc import Callable
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
-from proxy.adapters.errors import LinearRefusedCredential, LinearUnavailable
+from proxy.integrations.linear.errors import LinearRefusedCredential, LinearUnavailable
 from proxy.observability.outbound import traced_request
 
 _TOKEN_URL = "https://api.linear.app/oauth/token"

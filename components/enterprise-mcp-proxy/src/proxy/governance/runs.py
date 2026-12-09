@@ -12,7 +12,7 @@ import uuid
 
 from proxy.errors import RunNotFound
 from proxy.identity.persons import CallerIdentity
-from proxy.storage import ProxyStore, StoreTransaction
+from proxy.persistence import ProxyStore, StoreTransaction
 
 
 class Runs:

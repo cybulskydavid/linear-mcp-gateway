@@ -13,9 +13,9 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.adapters.models import AdapterIssue
 from proxy.identity.persons import person_name
-from proxy.storage import OperationState
+from proxy.integrations.linear.models import AdapterIssue
+from proxy.persistence import OperationState
 from support.fake_keycloak import ISSUER, PUBLIC_BASE_URL
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (

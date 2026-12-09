@@ -14,7 +14,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 from sqlalchemy import Connection, text
 
-from proxy.storage.records import (
+from proxy.persistence.records import (
     OPERATION_COLUMNS,
     PAST_EXPIRY,
     OperationState,

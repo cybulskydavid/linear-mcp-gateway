@@ -13,25 +13,25 @@ from typing import Any
 import httpx2
 from pydantic import SecretStr
 
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.errors import (
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.errors import (
     LinearGraphQLResponseError,
     LinearIssueIdMismatch,
     LinearIssueNotFound,
     LinearRefusedCredential,
     LinearUnavailable,
 )
-from proxy.adapters.linear_auth import LinearAppToken
-from proxy.adapters.linear_config import validate_linear_connection
-from proxy.adapters.linear_responses import (
+from proxy.integrations.linear.linear_auth import LinearAppToken
+from proxy.integrations.linear.linear_config import validate_linear_connection
+from proxy.integrations.linear.linear_responses import (
     IssueCreateResult,
     IssueSearchResult,
     LinearIssueResponse,
     graphql_data,
     is_issue_not_found,
 )
-from proxy.adapters.models import AdapterIssue
-from proxy.adapters.operation_identity import operation_description
+from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.operation_identity import operation_description
 from proxy.observability.outbound import outbound_client, traced_request
 
 # Every query includes the issue identity, browser URL and team for response validation.

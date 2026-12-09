@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from proxy.adapters.linear_config import LinearSettings
+from proxy.integrations.linear.linear_config import LinearSettings
 
 
 class ProxySettings(BaseSettings):

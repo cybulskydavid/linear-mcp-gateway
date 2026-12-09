@@ -17,12 +17,12 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.adapters.linear import LinearGraphQLAdapter
-from proxy.adapters.models import AdapterIssue
-from proxy.adapters.operation_identity import operation_description
 from proxy.errors import IN_FLIGHT_DETAIL, OperationConflict, OperationInFlight
 from proxy.governance.operation import identify
 from proxy.identity.persons import CallerIdentity
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
+from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.operation_identity import operation_description
 from proxy.models import (
     LINEAR_PRIORITY,
     ApprovalPayload,
@@ -30,7 +30,7 @@ from proxy.models import (
     CreateLinearIssueRequest,
     ReconciliationDecision,
 )
-from proxy.storage import StoreTransaction
+from proxy.persistence import StoreTransaction
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
@@ -210,7 +210,7 @@ def test_process_failure_after_external_success_never_reexecutes(client):
     """
     challenge = create_issue(client)
     with patch(
-        "proxy.storage.StoreTransaction.complete_operation",
+        "proxy.persistence.StoreTransaction.complete_operation",
         side_effect=OSError("disk unavailable"),
     ):
         answer = decide(client, challenge["approval_request_id"])

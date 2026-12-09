@@ -20,7 +20,7 @@ import sys
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from proxy.storage import (
+from proxy.persistence import (
     AuditNotAppendOnly,
     ProxyStore,
     StateDatabaseNotReady,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from proxy.adapters.operation_identity import operation_description, same_description
+from proxy.integrations.linear.operation_identity import operation_description, same_description
 
 KEY = "operation-key"
 SENT = operation_description(

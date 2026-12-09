@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import hashlib
 
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.models import AdapterIssue
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.models import AdapterIssue
 
 
 class MockLinearAdapter(LinearAdapter):

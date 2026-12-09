@@ -11,8 +11,8 @@ import pytest
 from opentelemetry import trace
 from pydantic import SecretStr, ValidationError
 
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.errors import (
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.errors import (
     LinearGraphQLResponseError,
     LinearIssueIdMismatch,
     LinearIssueNotFound,
@@ -20,11 +20,11 @@ from proxy.adapters.errors import (
     LinearRefusedCredential,
     LinearUnavailable,
 )
-from proxy.adapters.linear import (
+from proxy.integrations.linear.linear import (
     LinearGraphQLAdapter,
 )
-from proxy.adapters.linear_config import LinearSettings
-from proxy.adapters.operation_identity import derived_issue_id, operation_description
+from proxy.integrations.linear.linear_config import LinearSettings
+from proxy.integrations.linear.operation_identity import derived_issue_id, operation_description
 from support.gateway_helpers import gateway_settings, linear_settings
 from support.simulated_linear import SimulatedLinear, refused_credential
 
@@ -698,10 +698,10 @@ def test_a_refused_connection_is_recognised_on_a_real_socket():
     )
     with (
         patch(
-            "proxy.adapters.linear_auth.LinearAppToken.authorization",
+            "proxy.integrations.linear.linear_auth.LinearAppToken.authorization",
             return_value="Bearer app-token",
         ),
-        patch("proxy.adapters.linear._GRAPHQL_URL", f"http://127.0.0.1:{port}/graphql"),
+        patch("proxy.integrations.linear.linear._GRAPHQL_URL", f"http://127.0.0.1:{port}/graphql"),
         pytest.raises(LinearUnavailable),
     ):
         _create(adapter)
@@ -734,11 +734,11 @@ def test_the_linear_adapter_runs_as_the_gateways_application(
 ) -> None:
     """Builds the real adapter from the gateway's settings and checks which credentials it sends to
     Linear."""
-    from proxy.adapters.factory import build_linear_adapter
+    from proxy.integrations.linear.factory import build_linear_adapter
 
     linear = _linear()
     monkeypatch.setattr(
-        "proxy.adapters.factory.LinearGraphQLAdapter",
+        "proxy.integrations.linear.factory.LinearGraphQLAdapter",
         partial(LinearGraphQLAdapter, transport=linear.transport()),
     )
     settings = gateway_settings(

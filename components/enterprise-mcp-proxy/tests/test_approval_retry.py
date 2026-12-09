@@ -18,14 +18,14 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.adapters.errors import LinearRateLimited, LinearUnavailable
 from proxy.errors import LinearCredentialRefused
 from proxy.governance import audit
 from proxy.governance.service import ProxyService
 from proxy.identity.persons import CallerIdentity
+from proxy.integrations.linear.errors import LinearRateLimited, LinearUnavailable
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
-from proxy.storage import ProxyStore
 from support.gateway_helpers import (
     ANOTHER_TEAM,
     OPERATOR_ID,

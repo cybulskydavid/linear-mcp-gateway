@@ -1,6 +1,6 @@
 """PostgreSQL-backed state and event storage for proxy governance."""
 
-from proxy.storage.records import (
+from proxy.persistence.records import (
     Attention,
     AttentionReason,
     LinearBackoff,
@@ -9,20 +9,20 @@ from proxy.storage.records import (
     StoredOperation,
     Unfinished,
 )
-from proxy.storage.schema import (
+from proxy.persistence.schema import (
     AuditNotAppendOnly,
     StateDatabaseNotReady,
     migrate,
     require_append_only_audit,
     require_current,
 )
-from proxy.storage.store import (
+from proxy.persistence.store import (
     NOTIFICATION_SWEEP_LOCK,
     AdvisoryLock,
     ProxyStore,
     database_engine,
 )
-from proxy.storage.transaction import StoreTransaction
+from proxy.persistence.transaction import StoreTransaction
 
 __all__ = [
     "NOTIFICATION_SWEEP_LOCK",

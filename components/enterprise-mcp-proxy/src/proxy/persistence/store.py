@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, create_engine, make_url, text
 
-from proxy.storage.records import (
+from proxy.persistence.records import (
     OPERATION_COLUMNS,
     PAST_EXPIRY,
     Attention,
@@ -19,8 +19,8 @@ from proxy.storage.records import (
     StoredOperation,
     Unfinished,
 )
-from proxy.storage.schema import require_append_only_audit, require_current
-from proxy.storage.transaction import StoreTransaction
+from proxy.persistence.schema import require_append_only_audit, require_current
+from proxy.persistence.transaction import StoreTransaction
 
 # Every write transaction takes this lock first, so writes run one at a time across every replica.
 # The gateway's guarantees rest on it: looking up a source case and binding it, or reading a

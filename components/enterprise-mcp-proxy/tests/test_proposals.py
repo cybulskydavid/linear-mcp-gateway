@@ -13,7 +13,7 @@ from proxy.governance import operation
 from proxy.governance.operation import identify
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
-from proxy.storage import ProxyStore, StoredOperation
+from proxy.persistence import ProxyStore, StoredOperation
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,

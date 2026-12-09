@@ -13,14 +13,14 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware, TransportS
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from proxy import __version__
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.factory import build_linear_adapter
 from proxy.background.notifications import AttentionMonitor, WebhookNotifier
 from proxy.background.resumption import ApprovalResumer
 from proxy.errors import ProxyError
 from proxy.governance.service import ProxyService
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.oidc import OidcClient
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.factory import build_linear_adapter
 from proxy.interfaces.bearer import BearerAuthMiddleware, build_auth_dependency
 from proxy.interfaces.http_errors import handle_proxy_error
 from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY, create_mcp_server
@@ -29,8 +29,8 @@ from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.rest_api import register_pending_page, register_runtime_routes
 from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
+from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings, load_settings
-from proxy.storage import ProxyStore
 
 # FastAPI reads a request body before it resolves the dependencies that check the credential, so
 # without a limit in front of the routes an unauthenticated caller decides how much the gateway

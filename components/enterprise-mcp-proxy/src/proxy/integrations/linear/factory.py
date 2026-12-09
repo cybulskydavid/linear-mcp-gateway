@@ -1,7 +1,7 @@
 """Build the Linear adapter the gateway's configuration describes."""
 
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.linear import LinearGraphQLAdapter
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.settings import ProxySettings
 
 
