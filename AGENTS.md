@@ -79,6 +79,9 @@ The skills hold general rules for Python in vertical slices. These are this repo
 - The gateway signs in as a role of its own that `migrate` grants. A table the gateway only adds to
   is named in `AUDIT_TABLES` (`storage/schema.py`), or the role can change it. The tests run the
   gateway as that role, and set up state as the owner.
+- A trigger refuses any change to the rows of an audit table, from the owner too. A revision that
+  fills a new column of one disables that trigger around the one statement, and says why in its
+  docstring.
 - A change that touches an AI Act obligation updates that table in `docs/architecture.md`. Pull
   requests fill in the template.
 

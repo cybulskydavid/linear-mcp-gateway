@@ -480,7 +480,9 @@ The gateway and the migration sign in as different roles. The migration's owns t
 upgrading, it grants the gateway's role `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the working
 tables, and only `SELECT` and `INSERT` on the audit trail, `run_events` and `past_proposals`. A
 replica refuses to start as a role that could change either, so the trail's integrity does not
-rest on the gateway's code alone.
+rest on the gateway's code alone. A trigger on each of the two also refuses every `UPDATE`, `DELETE`
+and `TRUNCATE`, so the owner cannot rewrite them by accident either. A replica and `check` refuse a
+database where either trigger is missing or disabled, which its revision alone would not show.
 
 Backups are PostgreSQL's own, `pg_dump` or point-in-time recovery. A restored database cannot know
 what was executed after the backup, and resuming an approval from it could create its issue a second
@@ -665,7 +667,7 @@ the consolidated text of 27 July 2026).
 | Obligation | What the gateway gives | What stays with the deployer |
 |---|---|---|
 | Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
-| Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and the database role it runs as can only add to it. | The retention period, backups, and where the spans are kept. |
+| Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and the database role it runs as can only add to it. Triggers also refuse a change by the schema's owner, who can still disable them on purpose. | The retention period, backups, where the spans are kept, and who owns the database or is a superuser. |
 | Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
 | Article 14(4)(e): intervene, or interrupt the system with a stop button or a similar procedure | No switch in the gateway: an agent can change nothing without a person's approval of that operation. | Withdrawing an agent's client in the identity provider, or stopping the gateway. |
 | Article 26(2): assign oversight to people with the competence, training and authority it needs | An operator role in the identity provider, which no agent's token may carry. Until 2.0.0 every operator may decide every operation. | Choosing those people and training them. |
@@ -684,9 +686,9 @@ consolidated version of 27 July 2026.
 State them rather than let them be discovered.
 
 - **The database's owner can still rewrite the audit trail.** The gateway's role can only add to
-  `run_events` and `past_proposals`, and a replica refuses to start as a role that could do more,
-  but the role that migrates the schema owns them, and so does a superuser. Who holds those is the
-  deployer's.
+  `run_events` and `past_proposals`, a replica refuses to start as a role that could do more, and
+  a trigger refuses changes from anyone else. The role that migrates the schema owns those triggers
+  and can disable them, and so can a superuser. Who holds those is the deployer's.
 - **Every operator may decide every operation.** One operator role covers all of them. Roles per
   kind of operation are planned for 2.0.0.
 - **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot

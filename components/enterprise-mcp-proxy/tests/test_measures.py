@@ -9,10 +9,14 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from proxy.governance import measures
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, DecisionSummary
+from proxy.settings import ProxySettings
+from proxy.storage import database_engine
+from support import postgres
 from support.gateway_helpers import (
     OPERATOR_ID,
     add_event,
@@ -33,6 +37,27 @@ from support.gateway_helpers import (
 MIDNIGHT = datetime(2026, 12, 1, tzinfo=UTC)
 
 
+def _backdate_last_event(settings: ProxySettings, at: datetime) -> None:
+    """Moves the last event to `at`, which nothing can do without lifting the audit trail's guard:
+    as the owner, with the trigger disabled for this one statement."""
+    engine = database_engine(postgres.owner_url(settings.database_url.get_secret_value()))
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE run_events DISABLE TRIGGER run_events_append_only")
+            )
+            connection.execute(
+                text(
+                    "UPDATE run_events SET created_at = :at "
+                    "WHERE id = (SELECT MAX(id) FROM run_events)"
+                ),
+                {"at": at},
+            )
+            connection.execute(text("ALTER TABLE run_events ENABLE TRIGGER run_events_append_only"))
+    finally:
+        engine.dispose()
+
+
 class Trail:
     """An audit trail with chosen times, written as the gateway has always written it."""
 
@@ -42,11 +67,7 @@ class Trail:
 
     def add(self, kind: str, approval_id: str, at: datetime) -> None:
         add_event(self._store, "run-report", kind, approval_request_id=approval_id)
-        change_state(
-            self._settings,
-            "UPDATE run_events SET created_at = :at WHERE id = (SELECT MAX(id) FROM run_events)",
-            at=at,
-        )
+        _backdate_last_event(self._settings, at)
 
     def summary(self, since: datetime) -> DecisionSummary:
         return gateway_service(self._settings, self._store).decisions.decision_summary(since=since)

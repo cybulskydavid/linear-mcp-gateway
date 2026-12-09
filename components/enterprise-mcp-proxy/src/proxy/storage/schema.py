@@ -7,6 +7,8 @@ the revision: several replicas starting at once must not race to change the sche
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
@@ -30,6 +32,14 @@ _CAN_REWRITE_AUDIT = text(
     "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
     "WHERE c.oid IN (SELECT to_regclass(name) FROM unnest(CAST(:tables AS text[])) AS name)"
 )
+# The audit tables whose guard (revision 0004) is missing or does not fire, as after a restore that
+# stopped before it created the triggers: the revision alone would not say so.
+_UNGUARDED_AUDIT = text(
+    "SELECT name FROM unnest(CAST(:tables AS text[])) AS name WHERE NOT EXISTS ("
+    "SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+    "WHERE t.tgrelid = to_regclass(name) AND t.tgname = name || '_append_only' "
+    "AND p.proname = 'refuse_audit_change' AND t.tgenabled IN ('O', 'A'))"
+)
 
 
 class StateDatabaseNotReady(RuntimeError):
@@ -44,13 +54,23 @@ class StateDatabaseNotReady(RuntimeError):
 
 
 class AuditNotAppendOnly(RuntimeError):
-    """The database role the gateway signed in as could change or delete the audit trail."""
+    """The audit trail could be changed or deleted: by the role the gateway signed in as, or by
+    anyone the database no longer refuses."""
 
-    def __init__(self, role: str) -> None:
-        super().__init__(
+    @classmethod
+    def by_role(cls, role: str) -> AuditNotAppendOnly:
+        return cls(
             f"The database role {role} can change or delete the audit trail. Give the gateway a "
             "role of its own that owns nothing: run `python -m proxy.admin migrate` with "
             "MCP_MIGRATION_DATABASE_URL naming the schema's owner and MCP_DATABASE_URL that role."
+        )
+
+    @classmethod
+    def unguarded(cls, tables: Sequence[str]) -> AuditNotAppendOnly:
+        return cls(
+            f"The trigger that keeps {' and '.join(tables)} append-only is missing or disabled. "
+            "If this database was restored, restore the backup again in full; otherwise enable "
+            "the trigger as the schema's owner."
         )
 
 
@@ -85,13 +105,16 @@ def require_current(engine: Engine) -> None:
 
 
 def require_append_only_audit(engine: Engine) -> None:
-    """Refuse a database role that could rewrite the audit trail."""
+    """Refuse a database role that could rewrite the audit trail, and a database that would no
+    longer refuse anyone else."""
+    tables = {"tables": list(AUDIT_TABLES)}
     with engine.connect() as connection:
-        role, can_rewrite = connection.execute(
-            _CAN_REWRITE_AUDIT, {"tables": list(AUDIT_TABLES)}
-        ).one()
+        role, can_rewrite = connection.execute(_CAN_REWRITE_AUDIT, tables).one()
+        unguarded = connection.execute(_UNGUARDED_AUDIT, tables).scalars().all()
     if can_rewrite:
-        raise AuditNotAppendOnly(role)
+        raise AuditNotAppendOnly.by_role(role)
+    if unguarded:
+        raise AuditNotAppendOnly.unguarded(unguarded)
 
 
 def _grant_gateway_privileges(connection: Connection, role: str) -> None:
