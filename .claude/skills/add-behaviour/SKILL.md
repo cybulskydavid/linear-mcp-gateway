@@ -73,4 +73,7 @@ Follow `search_linear_issues` and `create_linear_issue` in `interfaces/mcp_layer
   it claims changed. If the change bears on an obligation in the "AI Act" table, update that row.
 - Keep the pull request to about 500 changed lines of code, tests aside. Split it otherwise.
 - Fill in the pull request template, the alternatives you rejected included.
+- New code needs no `# noqa` for complexity, the number of arguments or a bare number: split the
+  function, group the arguments in a model, or name the value. Where a suppression cannot be
+  avoided, it names its rule or error code and gives the reason beside it.
 - Run `uv run --frozen python dev/check.py`.

@@ -35,9 +35,9 @@ A decision is a place where the author chose and could have chosen otherwise. Ty
 Leave out what a check already decides, such as formatting, types and import direction, unless
 the change loosens that check. Look for that on purpose, since nothing else does: a new entry in
 `[tool.ruff.lint.per-file-ignores]` or the mypy overrides, a rule taken out of `select`, a limit
-raised, a contract that refuses less or an `ignore_imports` added, a `# noqa` or `# type: ignore`
-with no reason, and any change to `.pre-commit-config.yaml` or `.github/workflows/`. Each one is a
-decision of its own.
+raised, a contract that refuses less or an `ignore_imports` added, any new `# noqa` or
+`# type: ignore` and whether its reason holds, a `# noqa` that moved off the line it exempts, and
+any change to `.pre-commit-config.yaml` or `.github/workflows/`. Each one is a decision of its own.
 
 ## Ask, for each decision
 
