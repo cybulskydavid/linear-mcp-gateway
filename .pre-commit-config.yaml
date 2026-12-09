@@ -1,5 +1,7 @@
 minimum_pre_commit_version: '4.0.0'
-default_install_hook_types: [pre-commit, pre-push]
+# The tests run in `dev/check.py` and in CI, which start the database they need; a push hook
+# could not, and on a machine whose application control blocks a compiled dependency it fails.
+default_install_hook_types: [pre-commit]
 default_stages: [pre-commit]
 
 repos:
@@ -55,10 +57,3 @@ repos:
         entry: uv run --frozen python -m pre_commit_hooks.detect_private_key
         language: system
         types: [text]
-      - id: pytest
-        name: Run tests before push
-        entry: uv run --frozen pytest
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]

@@ -43,9 +43,10 @@ The rules of the layout:
   compare `ast.dump(ast.parse(...))` of each file before and after, leaving out the imports for a
   move. Commit such a step on its own, so its review is a glance.
 - When splitting a function, keep its signature and its callers until the end: split, then move.
-- Move a file's entries in `[tool.ruff.lint.per-file-ignores]` and the mypy overrides with it.
-  Until `dev/ratchet.py` follows moved files (step 3), a moved entry reads as a new exemption, and
-  the pull request needs a person to add the `loosens-checks` label. Say so in it.
+- Move files with `git mv`, and move a file's entries in `[tool.ruff.lint.per-file-ignores]`, the
+  mypy overrides and `ignore_imports` with it. `dev/ratchet.py` reads an entry that followed a
+  file git sees renamed as the same exemption. If git does not pair the two, because the file
+  changed too much in the same commit, move it in one commit and change it in the next.
 
 ## After
 

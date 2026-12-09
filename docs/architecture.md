@@ -229,6 +229,26 @@ by the schema. Issues the tools return carry their priority by name too, `none` 
 Annotations and the rest of the catalog are descriptive. The proxy authorizes and validates every
 call regardless of what any of them advertised, so a client that ignores all of them gains nothing.
 
+**How a tool is designed.** A tool is read by a model that cannot ask what was meant, called on
+any replica, by a caller the gateway does not trust. Every tool, today's and the next
+integration's, follows these rules:
+
+- **One task, one governed operation.** The name says the action and its object. There is never
+  one tool per endpoint of an integration, because each tool carries its own risk, policy and
+  evidence.
+- **The description says what the tool does, what it does not do, and what happens next.** For a
+  tool that changes something, it says that a person decides, and that the answer may be a
+  proposal waiting on them.
+- **Arguments are few, typed and bounded.** Every string and list has a limit. Free text is
+  validated where it enters, once. A value a model easily gets backwards, such as Linear's priority
+  numbers, is taken by name.
+- **The response is a model,** so the output schema is advertised. Every list has a maximum page.
+- **Errors say what to do next and quote nothing that was submitted.**
+- **A retry of the same call is the same operation.** Its identity is derived from the request and
+  the caller, never supplied by the caller.
+- **Nothing that changes the world happens without an operator's approval, and nothing happens
+  without a run event.**
+
 There is one policy: the organization's rules on when to escalate, from `MCP_POLICY_FILE` or built
 in, followed by the gateway's own account of how a creation is approved. Variants per team would
 earn their place when a team brings rules of its own; until then the target team is configuration,
