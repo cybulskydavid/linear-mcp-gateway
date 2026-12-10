@@ -262,16 +262,15 @@ def test_tools_advertise_constrained_output_schemas(tmp_path: Path) -> None:
         assert schema.get("additionalProperties") is not True, tool.name
 
 
-def test_create_linear_issue_publishes_its_answers_by_name(tmp_path: Path) -> None:
-    """Reads the output schema `create_linear_issue` advertises.
+def test_create_linear_issue_publishes_its_answers_by_name(client: TestClient) -> None:
+    """Reads the output schema `create_linear_issue` advertises in `tools/list`.
 
     Checks its answers are the five models clients know, by their names and in their order, and
     that an existing case carries its issue as `LinearIssue`: a generic answer advertised as itself
     would be named after its parameter instead.
     """
-    tools = asyncio.run(catalog_server(tmp_path).list_tools())
-    schema = next(tool for tool in tools if tool.name == "create_linear_issue").output_schema
-    assert schema is not None
+    tools = {tool["name"]: tool for tool in rpc(client, "tools/list", {})["tools"]}
+    schema = tools["create_linear_issue"]["outputSchema"]
 
     answers = [variant["$ref"] for variant in schema["properties"]["result"]["anyOf"]]
     assert answers == [
