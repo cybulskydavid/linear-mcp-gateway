@@ -120,26 +120,26 @@ def test_durable_claim_prevents_concurrent_and_uncertain_reexecution(tmp_path, c
     store = service.store
     caller = CallerIdentity(user_id=AGENT_ID)
     request = CreateLinearIssueRequest(**proposal_payload())
-    challenge = service.proposals.create_linear_issue(request=request, caller=caller)
+    challenge = service.proposals.answer(request=request, caller=caller)
     approve_in_store(store, challenge.approval_request_id)
     request = request.model_copy(
         update={"approval": ApprovalPayload(approval_request_id=challenge.approval_request_id)}
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(service.proposals.create_linear_issue, request=request, caller=caller)
+        first = pool.submit(service.proposals.answer, request=request, caller=caller)
         try:
             assert entered.wait(5)
             with pytest.raises(OperationInFlight, match="executing"):
-                service.proposals.create_linear_issue(request=request, caller=caller)
+                service.proposals.answer(request=request, caller=caller)
         finally:
             release.set()
         assert first.result().status == "ok"
     assert adapter.create_issue.call_count == 1
-    assert service.proposals.create_linear_issue(request=request, caller=caller).idempotent_replay
+    assert service.proposals.answer(request=request, caller=caller).idempotent_replay
 
     # A different request, so the proxy derives a different key and this is a second operation.
     request = CreateLinearIssueRequest(**proposal_payload(title="Safety test issue that times out"))
-    challenge = service.proposals.create_linear_issue(request=request, caller=caller)
+    challenge = service.proposals.answer(request=request, caller=caller)
     approve_in_store(store, challenge.approval_request_id)
     request = request.model_copy(
         update={"approval": ApprovalPayload(approval_request_id=challenge.approval_request_id)}
@@ -149,14 +149,14 @@ def test_durable_claim_prevents_concurrent_and_uncertain_reexecution(tmp_path, c
         caplog.at_level(logging.ERROR, logger="proxy.core.execution"),
         pytest.raises(OperationConflict, match="unknown"),
     ):
-        service.proposals.create_linear_issue(request=request, caller=caller)
+        service.proposals.answer(request=request, caller=caller)
     # The audit event says the outcome is unknown; the log is the only place naming the kind of
     # failure. The adapter's own words stay out of it, the same rule the redaction test enforces.
     assert "TimeoutError" in caplog.text
     assert "lost response" not in caplog.text
     restarted = gateway_service(settings, adapter=adapter)
     with pytest.raises(OperationInFlight, match="unknown"):
-        restarted.proposals.create_linear_issue(request=request, caller=caller)
+        restarted.proposals.answer(request=request, caller=caller)
     assert adapter.create_issue.call_count == 2
     timed_out = identify(
         operation_payload(request, settings.linear.team_id), caller_id=caller.user_id
@@ -518,7 +518,7 @@ def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
 
     def approved(run_id: str, title: str) -> str:
         request = CreateLinearIssueRequest(**for_source(run_id, title))
-        proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+        proposed = service.proposals.answer(request=request, caller=caller)
         approve_in_store(service.store, proposed.approval_request_id)
         return proposed.approval_request_id
 
@@ -592,7 +592,7 @@ def test_a_call_that_fails_after_its_operation_was_settled_changes_nothing(
     service = gateway_service(gateway_settings(tmp_path))
     request = CreateLinearIssueRequest(**proposal_payload())
     caller = CallerIdentity(user_id=AGENT_ID)
-    proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+    proposed = service.proposals.answer(request=request, caller=caller)
     approval_id = proposed.approval_request_id
     approve_in_store(service.store, approval_id)
 
@@ -620,7 +620,7 @@ def test_a_call_that_fails_after_its_operation_was_settled_changes_nothing(
         patch.object(MockLinearAdapter, "create_issue", settled_meanwhile),
         pytest.raises(OperationConflict, match="changed during execution"),
     ):
-        service.proposals.create_linear_issue(request=retry, caller=caller)
+        service.proposals.answer(request=retry, caller=caller)
 
     assert service.decisions.approval_status(approval_id).status == "completed"
     events = [event["event_type"] for event in service.store.list_events_for_run("run-safety")]
@@ -705,7 +705,7 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
     service = gateway_service(gateway_settings(tmp_path))
     caller = CallerIdentity(user_id=AGENT_ID)
     request = CreateLinearIssueRequest(**proposal_payload())
-    proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+    proposed = service.proposals.answer(request=request, caller=caller)
     approval_id = proposed.approval_request_id
     approve_in_store(service.store, approval_id)
     with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
@@ -758,7 +758,7 @@ def _an_approved_creation(
     service = gateway_service(gateway_settings(tmp_path))
     try:
         request = CreateLinearIssueRequest(**proposal_payload())
-        approval_id = service.proposals.create_linear_issue(
+        approval_id = service.proposals.answer(
             request=request, caller=CallerIdentity(user_id=AGENT_ID)
         ).approval_request_id
         approve_in_store(service.store, approval_id)
@@ -784,7 +784,7 @@ def test_a_completion_that_finds_its_operation_changed_says_so(tmp_path: Path) -
             patch.object(StoreTransaction, "complete_operation", return_value=False),
             pytest.raises(OperationConflict, match="changed during completion"),
         ):
-            service.proposals.create_linear_issue(request=retry, caller=caller)
+            service.proposals.answer(request=retry, caller=caller)
 
         events = service.store.list_events_for_run("run-safety")
     assert "tool.create_linear_issue.executed" not in [event["event_type"] for event in events]
@@ -804,7 +804,7 @@ def test_a_reconciliation_that_finds_its_operation_changed_says_so(tmp_path: Pat
             patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()),
             pytest.raises(OperationConflict, match="unknown"),
         ):
-            service.proposals.create_linear_issue(request=retry, caller=caller)
+            service.proposals.answer(request=retry, caller=caller)
         issue = _an_issue_for(service, approval_id, issue_id=_target_of(service, approval_id))
 
         with (

@@ -135,7 +135,7 @@ def test_a_decision_during_the_report_does_not_make_a_proposal_expired(tmp_path:
     service = gateway_service(gateway_settings(tmp_path))
     request = CreateLinearIssueRequest(**proposal_payload())
     caller = CallerIdentity(user_id="agent")
-    proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+    proposed = service.proposals.answer(request=request, caller=caller)
     approval_id = proposed.approval_request_id
     elsewhere = gateway_service(gateway_settings(tmp_path))
     read = service.store.list_events_of_types

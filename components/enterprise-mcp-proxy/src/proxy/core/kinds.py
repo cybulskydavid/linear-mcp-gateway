@@ -14,9 +14,27 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
+from proxy.models import ApprovalPayload, SourceCase
 from proxy.persistence import SourceCaseKey, StoredOperation
 
-RequestT_contra = TypeVar("RequestT_contra", bound=BaseModel, contravariant=True)
+
+class GovernedRequest(Protocol):
+    """What the core reads of an agent's request, whatever its kind."""
+
+    @property
+    def run_id(self) -> str:
+        """The run the request is made in."""
+
+    @property
+    def source(self) -> SourceCase:
+        """The case in another system it answers."""
+
+    @property
+    def approval(self) -> ApprovalPayload | None:
+        """The approval a retry names, if it is one."""
+
+
+RequestT_contra = TypeVar("RequestT_contra", bound=GovernedRequest, contravariant=True)
 ResultT_co = TypeVar("ResultT_co", bound=BaseModel, covariant=True)
 MadeT_co = TypeVar("MadeT_co", bound=BaseModel, covariant=True)
 FoundT = TypeVar("FoundT")
@@ -104,6 +122,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     def made(self, response: Mapping[str, Any]) -> MadeT_co:
         """What a completed operation made, read back from the result it stored: what the agent
         and operators are shown of it."""
+
+    def replayed(self, response: Mapping[str, Any]) -> ResultT_co:
+        """The result a completed operation stored, as a retry of its request gets it again:
+        marked as a replay."""
 
     # -- Settling an operation whose outcome nobody observed ------------------------------------
 

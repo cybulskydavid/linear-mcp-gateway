@@ -28,7 +28,7 @@ from proxy.core.integration_errors import (
     IntegrationCredentialRefused,
     IntegrationUnavailable,
 )
-from proxy.core.kinds import OperationKind, Outcome
+from proxy.core.kinds import GovernedRequest, OperationKind, Outcome
 from proxy.core.operation import (
     OperationIdentity,
     is_served,
@@ -51,7 +51,7 @@ _logger = logging.getLogger(__name__)
 # What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
 # disagree is refused where it is put together, not after its call has changed something.
 FoundT = TypeVar("FoundT")
-RequestT = TypeVar("RequestT", bound=BaseModel)
+RequestT = TypeVar("RequestT", bound=GovernedRequest)
 ResultT = TypeVar("ResultT", bound=BaseModel)
 # What an operation made, which its kind reads back from the result it stored.
 MadeT = TypeVar("MadeT", bound=BaseModel)
