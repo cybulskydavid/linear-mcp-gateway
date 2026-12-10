@@ -139,7 +139,8 @@ proxy/
 ```
 
 **`OperationKind`** is what a slice that changes something gives the core:
-- its tool name and the model of its request;
+- its tool name, and its request, of which the core reads only the run, the source case and, on a
+  retry, the approval (`GovernedRequest`);
 - the id of its target, derived from the source case;
 - `execute(operation)`, which returns the outcome or raises one of three errors:
   - `IntegrationUnavailable`, when the integration certainly acted on nothing;
@@ -149,7 +150,8 @@ proxy/
   any other failure leaves the operation `unknown`, as today;
 - `find(operation)` and the differences between what was approved and what was found, for
   reconciliation;
-- `made(response)`, what a completed operation made, read back from the result it stored.
+- `made(response)` and `replayed(response)`, read back from the result a completed operation
+  stored: what it made, and the result a retry of its request gets again.
 
 The core's answers are generic Pydantic models in what an operation made (`ApprovalOutcome[MadeT]`,
 `ExistingCaseAnswer[MadeT]`). A parametrized model is advertised under a name that carries its

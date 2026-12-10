@@ -167,6 +167,9 @@ class CreateLinearIssue:
     def made(self, response: Mapping[str, Any]) -> LinearIssue:
         return LinearIssue.model_validate(response["issue"])
 
+    def replayed(self, response: Mapping[str, Any]) -> CreateLinearIssueSuccess:
+        return CreateLinearIssueSuccess.model_validate({**response, "idempotent_replay": True})
+
     def find(self, target_id: str) -> AdapterIssue | None:
         try:
             return self._adapter.get_issue(target_id)

@@ -33,7 +33,7 @@ from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import AnyUrl, ValidationError
 
 from proxy import __version__
-from proxy.core.proposals import CreationResult, ReadyToExecute
+from proxy.core.proposals import ProposalAnswer, ReadyToExecute
 from proxy.core.rate_limit import ToolCallLimiter
 from proxy.core.service import ProxyService
 from proxy.errors import (
@@ -124,7 +124,9 @@ PublishedCreation = (
 )
 
 
-def _published(result: CreationResult[LinearIssue]) -> PublishedCreation:
+def _published(
+    result: ProposalAnswer[CreateLinearIssueSuccess, LinearIssue],
+) -> PublishedCreation:
     """The core's answer under the names the tool publishes: an existing case as
     `ExistingSourceCaseResponse`, which a client knows the schema of."""
     if isinstance(result, ExistingCaseAnswer):

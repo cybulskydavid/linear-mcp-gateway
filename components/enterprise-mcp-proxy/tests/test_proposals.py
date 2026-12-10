@@ -111,6 +111,27 @@ def test_unknown_approval_request_id_is_rejected(client: TestClient) -> None:
 
 
 @pytest.mark.named_runs
+def test_an_approval_filed_under_another_tool_is_refused(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Has an operator approve a proposal without carrying it out, then files the proposal under
+    another tool, as an approval of another kind of operation is filed.
+
+    Checks a retry of `create_linear_issue` naming that approval is refused, and nothing executes
+    it.
+    """
+    approval_id = propose(client)
+    approve_without_executing(tmp_path, approval_id)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    create_issue(client, approval_id, error="approval tool mismatch")
+    assert stored(client, approval_id).used_at is None
+
+
+@pytest.mark.named_runs
 def test_agent_cannot_approve_and_repeated_proposals_are_stable(client: TestClient) -> None:
     """Proposes the same creation twice and checks both calls return the same approval id.
 
@@ -361,7 +382,7 @@ def test_the_answer_follows_from_the_state_the_reservation_found(
     service = gateway_service(gateway_settings(tmp_path))
     caller = CallerIdentity(user_id="agent")
     request = CreateLinearIssueRequest(**proposal_payload())
-    proposed = service.proposals.create_linear_issue(request=request, caller=caller)
+    proposed = service.proposals.answer(request=request, caller=caller)
     approval_id = proposed.approval_request_id
     look_up, done = ProxyStore.get_operation, []
 
@@ -384,7 +405,7 @@ def test_the_answer_follows_from_the_state_the_reservation_found(
         return found
 
     with patch.object(ProxyStore, "get_operation", decided_right_after):
-        answer = service.proposals.create_linear_issue(request=request, caller=caller)
+        answer = service.proposals.answer(request=request, caller=caller)
     expected = {"completed": "ok", "approved": "approved", "rejected": "rejected"}
     assert answer.status == expected[decided]
     events = [event["event_type"] for event in service.store.list_events_for_run("run-safety")]

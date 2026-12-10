@@ -94,7 +94,7 @@ class Gateway:
                 }
             )
         )
-        proposed = self.service.proposals.create_linear_issue(request=request, caller=AGENT)
+        proposed = self.service.proposals.answer(request=request, caller=AGENT)
         return proposed.approval_request_id
 
     def approve(self, approval_id: str) -> str:

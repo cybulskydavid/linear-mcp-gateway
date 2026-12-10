@@ -134,7 +134,7 @@ def test_a_source_case_keeps_the_issue_id_it_was_first_given(tmp_path: Path) -> 
         run_id: str, *, caller: CallerIdentity = agent, source: dict[str, str] = SOURCE_CASE
     ) -> StoredOperation:
         arguments = for_source(run_id, f"Checkout failing in {run_id}", source)
-        result = service.proposals.create_linear_issue(
+        result = service.proposals.answer(
             request=CreateLinearIssueRequest(**arguments), caller=caller
         )
         assert result.status == "input_required"
@@ -187,12 +187,12 @@ def test_an_approval_whose_case_went_to_a_newer_proposal_never_executes(tmp_path
     service = gateway_service(settings, adapter=linear.adapter(TEAM_ID))
     caller = CallerIdentity(user_id="agent")
     request = CreateLinearIssueRequest(**for_source("run-a", "Checkout failing"))
-    earlier = service.proposals.create_linear_issue(request=request, caller=caller)
+    earlier = service.proposals.answer(request=request, caller=caller)
     approve_in_store(service.store, earlier.approval_request_id)
     expires = "UPDATE operations SET expires_at = {} WHERE approval_request_id = :approval_id"
     change_state(settings, expires.format("now()"), approval_id=earlier.approval_request_id)
 
-    later = service.proposals.create_linear_issue(
+    later = service.proposals.answer(
         request=CreateLinearIssueRequest(**for_source("run-b", "Payments broken")), caller=caller
     )
     assert later.status == "input_required"
@@ -207,7 +207,7 @@ def test_an_approval_whose_case_went_to_a_newer_proposal_never_executes(tmp_path
         update={"approval": ApprovalPayload(approval_request_id=earlier.approval_request_id)}
     )
     with pytest.raises(ApprovalError, match="expired"):
-        service.proposals.create_linear_issue(request=retry, caller=caller)
+        service.proposals.answer(request=retry, caller=caller)
     assert linear.creations == 0
 
     approve_in_store(service.store, later.approval_request_id)
@@ -234,9 +234,7 @@ def test_two_runs_racing_on_one_source_case_bind_it_once(tmp_path: Path) -> None
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(
             pool.map(
-                lambda request: service.proposals.create_linear_issue(
-                    request=request, caller=caller
-                ),
+                lambda request: service.proposals.answer(request=request, caller=caller),
                 requests,
             )
         )

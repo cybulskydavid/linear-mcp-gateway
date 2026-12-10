@@ -2,7 +2,7 @@
 
 Every answer a creation can get is decided here: a replay of the stored result, a refusal, a pause
 for an operator, a pointer to the operation that already answers its source case, or one execution.
-What operators decide is `decisions`; the call to Linear is `execution`.
+What operators decide is `decisions`; the call to the integration is `execution`.
 """
 
 from __future__ import annotations
@@ -10,12 +10,14 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Generic
+from typing import Any, Generic, TypeAlias, TypeVar
 
 from opentelemetry import trace
+from pydantic import BaseModel
 
 from proxy.core.audit import record_event, trace_id
 from proxy.core.execution import OperationExecution
+from proxy.core.kinds import GovernedRequest
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OperationIdentity,
@@ -34,8 +36,6 @@ from proxy.errors import (
 from proxy.identity.persons import CallerIdentity
 from proxy.models import (
     ApprovedResponse,
-    CreateLinearIssueRequest,
-    CreateLinearIssueSuccess,
     ExistingCaseAnswer,
     InputRequiredResponse,
     MadeT,
@@ -53,7 +53,6 @@ from proxy.settings import ProxySettings
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
-_MUTATING_TOOL = "create_linear_issue"
 _PROPOSABLE_STATES = frozenset({OperationState.pending_approval, OperationState.approved})
 _EXISTING_CASE = (
     "This source case already has an operation, so nothing new was proposed. Follow that "
@@ -81,10 +80,16 @@ _CLOSED = (
     "proposal for an operator to decide."
 )
 
-CreationResult = (
+RequestT = TypeVar("RequestT", bound=GovernedRequest)
+ResultT = TypeVar("ResultT", bound=BaseModel)
+
+# Every answer an agent's request can get: a pause for an operator, an approval the gateway carries
+# out by itself, the operation's result, the operation that already answers its source case, or a
+# refusal.
+ProposalAnswer: TypeAlias = (
     InputRequiredResponse
     | ApprovedResponse
-    | CreateLinearIssueSuccess
+    | ResultT
     | ExistingCaseAnswer[MadeT]
     | RejectedResponse
 )
@@ -98,9 +103,9 @@ _OUTCOMES: dict[type, str] = {
 
 @dataclass(frozen=True)
 class ReadyToExecute:
-    """An approved creation with everything checked that can be without calling Linear."""
+    """An approved request with everything checked that can be without calling the integration."""
 
-    request: CreateLinearIssueRequest
+    request: GovernedRequest
     caller: CallerIdentity
     proposal: StoredOperation
     identity: OperationIdentity
@@ -121,22 +126,20 @@ def _still_answers(operation: StoredOperation) -> bool:
     return operation.state not in _PROPOSABLE_STATES or not operation.expired
 
 
-def _source_details(request: CreateLinearIssueRequest) -> dict[str, str]:
+def _source_details(request: GovernedRequest) -> dict[str, str]:
     """The source case as audit details."""
     return {"source_system": request.source.system, "source_case_id": request.source.case_id}
 
 
-class ProposalIntake(Generic[MadeT]):
-    """Governed creation: what an agent's `create_linear_issue` gets, and when it reaches Linear."""
+class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
+    """What an agent's request of the kind gets, and when it reaches the integration."""
 
     def __init__(
         self,
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[
-            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
-        ],
+        execution: OperationExecution[RequestT, Any, MadeT, ResultT],
         runs: Runs,
     ) -> None:
         self.settings = settings
@@ -144,18 +147,19 @@ class ProposalIntake(Generic[MadeT]):
         self.execution = execution
         self.runs = runs
 
-    def create_linear_issue(
+    def answer(
         self,
         *,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
-    ) -> CreationResult[MadeT]:
-        """Both halves of a creation, for a caller that may wait for Linear."""
+    ) -> ProposalAnswer[ResultT, MadeT]:
+        """Both halves of an answer, for a caller that may wait for the integration."""
         answer = self.answer_or_prepare(request=request, caller=caller)
         return self.execute(answer) if isinstance(answer, ReadyToExecute) else answer
 
-    def execute(self, ready: ReadyToExecute) -> CreateLinearIssueSuccess:
-        """The half that calls Linear. The claim checks again that the approval still holds."""
+    def execute(self, ready: ReadyToExecute) -> ResultT:
+        """The half that calls the integration. The claim checks again that the approval still
+        holds."""
         with _tracer.start_as_current_span("governance.execute") as span:
             span.set_attribute("mcp.run_id", ready.request.run_id)
             span.set_attribute("approval.idempotency_key", ready.identity.key)
@@ -169,16 +173,16 @@ class ProposalIntake(Generic[MadeT]):
     def answer_or_prepare(
         self,
         *,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
-    ) -> CreationResult[MadeT] | ReadyToExecute:
-        """The half that only reads and writes the gateway's own state, so a slow Linear cannot keep
-        a proposal from being made."""
+    ) -> ProposalAnswer[ResultT, MadeT] | ReadyToExecute:
+        """The half that only reads and writes the gateway's own state, so a slow integration
+        cannot keep a proposal from being made."""
         self.runs.require(request.run_id, caller)
         # Hashed and stored as one value, so what an approval binds is what the operation holds.
         payload = self.execution.kind.payload(request)
         identity = identify(payload, caller_id=caller.user_id)
-        with _tracer.start_as_current_span("governance.create_linear_issue") as span:
+        with _tracer.start_as_current_span(f"governance.{self.execution.kind.tool_name}") as span:
             span.set_attribute("mcp.run_id", request.run_id)
             span.set_attribute("linear.team_id", self.execution.kind.target_scope)
             span.set_attribute("approval.idempotency_key", identity.key)
@@ -193,11 +197,11 @@ class ProposalIntake(Generic[MadeT]):
     def _answer_or_prepare(
         self,
         *,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
         identity: OperationIdentity,
         payload: dict[str, object],
-    ) -> CreationResult[MadeT] | ReadyToExecute:
+    ) -> ProposalAnswer[ResultT, MadeT] | ReadyToExecute:
         """The outcomes of a creation: replay, refusal, a pause, a pointer to the operation that
         already answers its source case, or one execution."""
         existing = self.store.get_operation(identity.key)
@@ -223,10 +227,10 @@ class ProposalIntake(Generic[MadeT]):
         self,
         *,
         existing: StoredOperation | None,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
         identity: OperationIdentity,
-    ) -> CreationResult[MadeT] | None:
+    ) -> ProposalAnswer[ResultT, MadeT] | None:
         """What the state of this very operation already answers; None if it leaves the request to
         be proposed, decided or carried out."""
         if existing is None:
@@ -254,11 +258,11 @@ class ProposalIntake(Generic[MadeT]):
     def _require_approval(
         self,
         *,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
         identity: OperationIdentity,
         payload: dict[str, object],
-    ) -> CreationResult[MadeT]:
+    ) -> ProposalAnswer[ResultT, MadeT]:
         """Store the proposal and pause before any side effect.
 
         A request whose source case another operation still answers is not proposed: the caller
@@ -290,10 +294,10 @@ class ProposalIntake(Generic[MadeT]):
                 request_hash=identity.request_hash,
                 request_payload=payload,
                 lifetime=timedelta(seconds=self.settings.approval_ttl_seconds),
-                # A case keeps the issue id it was first given. Its earlier operation may have been
-                # closed while its request could still reach Linear, which then refuses one of the
-                # two, whichever comes second.
-                tool_name=_MUTATING_TOOL,
+                # A case keeps the target id it was first given. Its earlier operation may have been
+                # closed while its request could still reach the integration, which then refuses one
+                # of the two, whichever comes second.
+                tool_name=self.execution.kind.tool_name,
                 target_id=(
                     bound.target_id if bound is not None else self.execution.kind.target_id(case)
                 ),
@@ -344,7 +348,7 @@ class ProposalIntake(Generic[MadeT]):
     def _existing_case(
         self,
         *,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         caller: CallerIdentity,
         case: SourceCaseKey,
         bound: StoredOperation,
@@ -375,9 +379,7 @@ class ProposalIntake(Generic[MadeT]):
             adapter_called=False,
         )
 
-    def _rejection(
-        self, *, existing: StoredOperation, request: CreateLinearIssueRequest
-    ) -> RejectedResponse:
+    def _rejection(self, *, existing: StoredOperation, request: RequestT) -> RejectedResponse:
         """The operator's refusal of this exact request, with who refused it and why. Closing it
         without an issue is one too: nothing will create it."""
         return RejectedResponse(
@@ -390,9 +392,7 @@ class ProposalIntake(Generic[MadeT]):
             adapter_called=False,
         )
 
-    def _source_case_key(
-        self, *, request: CreateLinearIssueRequest, caller: CallerIdentity
-    ) -> SourceCaseKey:
+    def _source_case_key(self, *, request: RequestT, caller: CallerIdentity) -> SourceCaseKey:
         """The case the request names, as this caller's in the served team."""
         source = request.source
         return SourceCaseKey(
@@ -411,8 +411,8 @@ class ProposalIntake(Generic[MadeT]):
     ) -> StoredOperation:
         """The proposal this retry may execute, or the reason it may not.
 
-        Every condition that stands between a retry and the adapter is checked here, so no path
-        reaches Linear on anything but an operator decision about this exact request.
+        Every condition that stands between a retry and the integration is checked here, so no path
+        reaches it on anything but an operator decision about this exact request.
         """
         proposal = self.store.get_proposal(approval_request_id)
         if proposal is None:
@@ -420,7 +420,7 @@ class ProposalIntake(Generic[MadeT]):
 
         if proposal.caller_id != caller.user_id:
             raise ApprovalError("approval caller mismatch")
-        if proposal.tool_name != _MUTATING_TOOL:
+        if proposal.tool_name != self.execution.kind.tool_name:
             raise ApprovalError("approval tool mismatch")
         if proposal.request_hash != request_hash:
             raise ApprovalError("approved arguments mismatch")
@@ -439,11 +439,11 @@ class ProposalIntake(Generic[MadeT]):
         self,
         *,
         existing: StoredOperation,
-        request: CreateLinearIssueRequest,
+        request: RequestT,
         identity: OperationIdentity,
         caller: CallerIdentity,
-    ) -> CreateLinearIssueSuccess:
-        """Return the stored result of a finished operation instead of creating a second issue.
+    ) -> ResultT:
+        """Return the stored result of a finished operation instead of carrying it out again.
 
         Both guards below are unreachable while the key is derived from the caller and the
         request; they fail closed should a stored operation ever disagree with its key.
@@ -463,6 +463,4 @@ class ProposalIntake(Generic[MadeT]):
                 protocol_version=caller.protocol_version,
             )
 
-        return CreateLinearIssueSuccess.model_validate(
-            {**(existing.response or {}), "idempotent_replay": True}
-        )
+        return self.execution.kind.replayed(existing.response or {})
