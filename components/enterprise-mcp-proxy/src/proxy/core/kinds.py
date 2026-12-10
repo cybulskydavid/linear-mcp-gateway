@@ -18,6 +18,7 @@ from proxy.persistence import SourceCaseKey, StoredOperation
 
 RequestT_contra = TypeVar("RequestT_contra", bound=BaseModel, contravariant=True)
 ResultT_co = TypeVar("ResultT_co", bound=BaseModel, covariant=True)
+MadeT_co = TypeVar("MadeT_co", bound=BaseModel, covariant=True)
 FoundT = TypeVar("FoundT")
 
 
@@ -31,7 +32,7 @@ class Outcome(Generic[ResultT_co]):
     response: ResultT_co
 
 
-class OperationKind(Protocol[RequestT_contra, FoundT, ResultT_co]):
+class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     """One kind of operation that changes something outside the gateway."""
 
     @property
@@ -95,6 +96,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, ResultT_co]):
 
     def outcome(self, found: FoundT, *, run_id: str) -> Outcome[ResultT_co]:
         """What `execute` or `find` returned, as the operation's result."""
+
+    def made(self, response: Mapping[str, Any]) -> MadeT_co:
+        """What a completed operation made, read back from the result it stored: what the agent
+        and operators are shown of it."""
 
     # -- Settling an operation whose outcome nobody observed ------------------------------------
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Generic, Literal
 
 from opentelemetry import trace
 from pydantic import ValidationError
@@ -17,7 +17,7 @@ from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
-    created_issue,
+    created,
     is_served,
     stored_request,
 )
@@ -38,6 +38,7 @@ from proxy.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
     DecisionSummary,
+    MadeT,
     PendingProposal,
     PendingProposalsResponse,
 )
@@ -104,7 +105,7 @@ def _as_utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-class OperatorDecisions:
+class OperatorDecisions(Generic[MadeT]):
     """The operator's queue, report and decisions."""
 
     def __init__(
@@ -112,7 +113,9 @@ class OperatorDecisions:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[CreateLinearIssueRequest, Any, CreateLinearIssueSuccess],
+        execution: OperationExecution[
+            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
+        ],
     ) -> None:
         self.settings = settings
         self.store = store
@@ -229,7 +232,7 @@ class OperatorDecisions:
             return NotServed(kind.describe_target(kind.served_target))
         return None
 
-    def carry_out(self, approval_request_id: str) -> ApprovalOutcome:
+    def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """Carry a recorded approval out at once, and report where that left it.
 
         Execution does not wait for the agent to come back: the operator learns the issue, or why
@@ -326,7 +329,7 @@ class OperatorDecisions:
                 )
             span.set_attribute("mcp.run_id", run_id)
 
-    def approval_status(self, approval_request_id: str) -> ApprovalOutcome:
+    def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """Where the proposal stands, as an approval would report it, without acting on it."""
         proposal = self.inspect_approval(approval_request_id)
         message = _OUTCOME_MESSAGES[proposal.status]
@@ -334,9 +337,9 @@ class OperatorDecisions:
             message = _SET_ASIDE
         elif proposal.status == "expired" and proposal.state is OperationState.approved:
             message = _EXPIRED_APPROVAL
-        return ApprovalOutcome(
+        return ApprovalOutcome[MadeT](
             status=proposal.status,
             approval_request_id=approval_request_id,
-            issue=created_issue(proposal),
+            issue=created(proposal, self.execution.kind),
             message=message,
         )

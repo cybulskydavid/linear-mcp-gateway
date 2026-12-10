@@ -53,6 +53,8 @@ _logger = logging.getLogger(__name__)
 FoundT = TypeVar("FoundT")
 RequestT = TypeVar("RequestT", bound=BaseModel)
 ResultT = TypeVar("ResultT", bound=BaseModel)
+# What an operation made, which its kind reads back from the result it stored.
+MadeT = TypeVar("MadeT", bound=BaseModel)
 
 # After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
 # it on whichever replica, and twice as long each time. The credential is read at startup, so most
@@ -107,7 +109,7 @@ def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argu
     return response
 
 
-class OperationExecution(Generic[RequestT, FoundT, ResultT]):
+class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
     """The only code that carries out an operation of its kind."""
 
     def __init__(
@@ -115,7 +117,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[RequestT, FoundT, ResultT],
+        kind: OperationKind[RequestT, FoundT, MadeT, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
@@ -125,7 +127,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         self.clock = clock
 
     @property
-    def kind(self) -> OperationKind[RequestT, FoundT, ResultT]:
+    def kind(self) -> OperationKind[RequestT, FoundT, MadeT, ResultT]:
         """The kind of operation this carries out."""
         return self._kind
 

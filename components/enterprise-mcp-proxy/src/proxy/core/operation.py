@@ -7,10 +7,9 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from proxy.errors import OperationConflict
-from proxy.models import LinearIssue
 from proxy.persistence import OperationState, StoredOperation
 
 # A call to Linear gives up after well under a minute. One that claimed its operation this long ago
@@ -56,11 +55,21 @@ def is_served(request: Mapping[str, Any], served_target: Mapping[str, str]) -> b
     return all(request.get(field) == value for field, value in served_target.items())
 
 
-def created_issue(operation: StoredOperation) -> LinearIssue | None:
-    """The issue a completed operation created, or None."""
+MadeT_co = TypeVar("MadeT_co", covariant=True)
+MadeT = TypeVar("MadeT")
+
+
+class ReadsResults(Protocol[MadeT_co]):
+    """What `created` needs of an operation's kind."""
+
+    def made(self, response: Mapping[str, Any]) -> MadeT_co: ...
+
+
+def created(operation: StoredOperation, kind: ReadsResults[MadeT]) -> MadeT | None:
+    """What a completed operation made, or None."""
     if operation.state is not OperationState.completed or operation.response is None:
         return None
-    return LinearIssue.model_validate(operation.response["issue"])
+    return kind.made(operation.response)
 
 
 def readable_request(operation: StoredOperation) -> dict[str, Any] | None:

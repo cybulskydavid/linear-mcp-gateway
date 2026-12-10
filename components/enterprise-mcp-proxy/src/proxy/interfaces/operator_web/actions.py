@@ -15,30 +15,38 @@ from typing import Any
 import anyio
 
 from proxy.core.service import ProxyService
-from proxy.models import ApprovalOutcome, ReconciliationOutcome
+from proxy.models import ApprovalOutcome, LinearIssue, ReconciliationOutcome
 
 
 class OperatorActions:
     """What the operator's pages do, kept apart from how a page asks for it."""
 
-    def __init__(self, service: ProxyService, adapter_limiter: anyio.CapacityLimiter) -> None:
+    def __init__(
+        self, service: ProxyService[LinearIssue], adapter_limiter: anyio.CapacityLimiter
+    ) -> None:
         self._decisions = service.decisions
         self._settlement = service.settlement
         self._adapter_limiter = adapter_limiter
 
-    async def approve(self, approval_request_id: str, **decision: Any) -> ApprovalOutcome:
+    async def approve(
+        self, approval_request_id: str, **decision: Any
+    ) -> ApprovalOutcome[LinearIssue]:
         await self._record(
             self._decisions.approve, approval_request_id=approval_request_id, **decision
         )
         return await self._call_linear(self._decisions.carry_out, approval_request_id)
 
-    async def reject(self, approval_request_id: str, **decision: Any) -> ApprovalOutcome:
+    async def reject(
+        self, approval_request_id: str, **decision: Any
+    ) -> ApprovalOutcome[LinearIssue]:
         await self._record(
             self._decisions.reject, approval_request_id=approval_request_id, **decision
         )
         return await self._status(approval_request_id)
 
-    async def close(self, approval_request_id: str, **decision: Any) -> ApprovalOutcome:
+    async def close(
+        self, approval_request_id: str, **decision: Any
+    ) -> ApprovalOutcome[LinearIssue]:
         """Looks for the issue in Linear first, so it waits for a place too."""
         await self._call_linear(
             self._settlement.close, approval_request_id=approval_request_id, **decision
@@ -51,7 +59,7 @@ class OperatorActions:
             self._settlement.reconcile, approval_request_id=approval_request_id, **decision
         )
 
-    async def _status(self, approval_request_id: str) -> ApprovalOutcome:
+    async def _status(self, approval_request_id: str) -> ApprovalOutcome[LinearIssue]:
         return await self._record(self._decisions.approval_status, approval_request_id)
 
     async def _record(self, call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

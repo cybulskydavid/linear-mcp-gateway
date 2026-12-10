@@ -57,7 +57,7 @@ class OperationSettlement(Generic[FoundT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[Any, FoundT, BaseModel],
+        kind: OperationKind[Any, FoundT, Any, BaseModel],
     ) -> None:
         self._settings = settings
         self._store = store

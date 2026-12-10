@@ -27,6 +27,7 @@ from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY, create_mcp_server
 from proxy.interfaces.operator_web import register_operator_pages
 from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.rest_api import register_pending_page, register_runtime_routes
+from proxy.models import LinearIssue
 from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
 from proxy.operations.create_linear_issue import CreateLinearIssue
@@ -95,7 +96,7 @@ def _register_resource_metadata(app: FastAPI, settings: ProxySettings) -> None:
 
 def build_service(
     settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
-) -> ProxyService:
+) -> ProxyService[LinearIssue]:
     """The gateway's rules over `store` and `adapter`, with the kinds of operation it carries out.
 
     The one place that knows every kind: the core carries them out without importing any.

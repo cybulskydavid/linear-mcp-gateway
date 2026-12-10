@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Generic
 
 from opentelemetry import trace
 
@@ -19,7 +19,7 @@ from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OperationIdentity,
-    created_issue,
+    created,
     identify,
 )
 from proxy.core.runs import Runs
@@ -36,8 +36,9 @@ from proxy.models import (
     ApprovedResponse,
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
-    ExistingSourceCaseResponse,
+    ExistingCaseAnswer,
     InputRequiredResponse,
+    MadeT,
     RejectedResponse,
     SourceCase,
 )
@@ -84,13 +85,13 @@ CreationResult = (
     InputRequiredResponse
     | ApprovedResponse
     | CreateLinearIssueSuccess
-    | ExistingSourceCaseResponse
+    | ExistingCaseAnswer[MadeT]
     | RejectedResponse
 )
 _OUTCOMES: dict[type, str] = {
     InputRequiredResponse: "input_required",
     ApprovedResponse: "approved",
-    ExistingSourceCaseResponse: "existing_case",
+    ExistingCaseAnswer: "existing_case",
     RejectedResponse: "rejected",
 }
 
@@ -125,7 +126,7 @@ def _source_details(request: CreateLinearIssueRequest) -> dict[str, str]:
     return {"source_system": request.source.system, "source_case_id": request.source.case_id}
 
 
-class ProposalIntake:
+class ProposalIntake(Generic[MadeT]):
     """Governed creation: what an agent's `create_linear_issue` gets, and when it reaches Linear."""
 
     def __init__(
@@ -133,7 +134,9 @@ class ProposalIntake:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[CreateLinearIssueRequest, Any, CreateLinearIssueSuccess],
+        execution: OperationExecution[
+            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
+        ],
         runs: Runs,
     ) -> None:
         self.settings = settings
@@ -146,7 +149,7 @@ class ProposalIntake:
         *,
         request: CreateLinearIssueRequest,
         caller: CallerIdentity,
-    ) -> CreationResult:
+    ) -> CreationResult[MadeT]:
         """Both halves of a creation, for a caller that may wait for Linear."""
         answer = self.answer_or_prepare(request=request, caller=caller)
         return self.execute(answer) if isinstance(answer, ReadyToExecute) else answer
@@ -168,7 +171,7 @@ class ProposalIntake:
         *,
         request: CreateLinearIssueRequest,
         caller: CallerIdentity,
-    ) -> CreationResult | ReadyToExecute:
+    ) -> CreationResult[MadeT] | ReadyToExecute:
         """The half that only reads and writes the gateway's own state, so a slow Linear cannot keep
         a proposal from being made."""
         self.runs.require(request.run_id, caller)
@@ -194,7 +197,7 @@ class ProposalIntake:
         caller: CallerIdentity,
         identity: OperationIdentity,
         payload: dict[str, object],
-    ) -> CreationResult | ReadyToExecute:
+    ) -> CreationResult[MadeT] | ReadyToExecute:
         """The outcomes of a creation: replay, refusal, a pause, a pointer to the operation that
         already answers its source case, or one execution."""
         existing = self.store.get_operation(identity.key)
@@ -223,7 +226,7 @@ class ProposalIntake:
         request: CreateLinearIssueRequest,
         caller: CallerIdentity,
         identity: OperationIdentity,
-    ) -> CreationResult | None:
+    ) -> CreationResult[MadeT] | None:
         """What the state of this very operation already answers; None if it leaves the request to
         be proposed, decided or carried out."""
         if existing is None:
@@ -255,7 +258,7 @@ class ProposalIntake:
         caller: CallerIdentity,
         identity: OperationIdentity,
         payload: dict[str, object],
-    ) -> CreationResult:
+    ) -> CreationResult[MadeT]:
         """Store the proposal and pause before any side effect.
 
         A request whose source case another operation still answers is not proposed: the caller
@@ -346,7 +349,7 @@ class ProposalIntake:
         case: SourceCaseKey,
         bound: StoredOperation,
         into: StoreTransaction,
-    ) -> ExistingSourceCaseResponse:
+    ) -> ExistingCaseAnswer[MadeT]:
         """Point the caller at the operation that answers its source case, and record that."""
         record_event(
             into,
@@ -360,13 +363,13 @@ class ProposalIntake:
             },
             protocol_version=caller.protocol_version,
         )
-        return ExistingSourceCaseResponse(
+        return ExistingCaseAnswer[MadeT](
             status="existing_case",
             trace_id=trace_id(request.run_id),
             source=SourceCase(system=case.system, case_id=case.case_id),
             approval_request_id=bound.approval_request_id,
             state=bound.state.value,
-            issue=created_issue(bound),
+            issue=created(bound, self.execution.kind),
             justification=(bound.justification if bound.state is OperationState.rejected else None),
             message=(_REJECTED_CASE if bound.state is OperationState.rejected else _EXISTING_CASE),
             adapter_called=False,

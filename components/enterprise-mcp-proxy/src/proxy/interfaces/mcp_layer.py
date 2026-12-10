@@ -50,13 +50,19 @@ from proxy.models import (
     POLICY_URI,
     RUN_ID_META_KEY,
     ApprovalPayload,
+    ApprovedResponse,
     CreateLinearIssueRequest,
+    CreateLinearIssueSuccess,
+    ExistingCaseAnswer,
+    ExistingSourceCaseResponse,
     InputRequiredResponse,
     IssueDescription,
     IssuePriority,
     IssueTitle,
+    LinearIssue,
     PolicyResourceResponse,
     ReadPolicyRequest,
+    RejectedResponse,
     RunId,
     SearchLimit,
     SearchLinearIssuesRequest,
@@ -105,6 +111,25 @@ def _delivers_url_elicitation(ctx: Context) -> bool:
         return False
     elicitation = getattr(ctx.client_capabilities, "elicitation", None)
     return getattr(elicitation, "url", None) is not None
+
+
+# What `create_linear_issue` returns, under the names it publishes, in the order of its schema's
+# variants.
+PublishedCreation = (
+    InputRequiredResponse
+    | ApprovedResponse
+    | CreateLinearIssueSuccess
+    | ExistingSourceCaseResponse
+    | RejectedResponse
+)
+
+
+def _published(result: CreationResult[LinearIssue]) -> PublishedCreation:
+    """The core's answer under the names the tool publishes: an existing case as
+    `ExistingSourceCaseResponse`, which a client knows the schema of."""
+    if isinstance(result, ExistingCaseAnswer):
+        return ExistingSourceCaseResponse.model_validate(result, from_attributes=True)
+    return result
 
 
 def _operator_approval_required(
@@ -247,7 +272,7 @@ class ProxyMCPServer(MCPServer):
 
     def __init__(
         self,
-        service: ProxyService,
+        service: ProxyService[LinearIssue],
         settings: ProxySettings,
         authenticator: AgentAuthenticator,
     ) -> None:
@@ -321,7 +346,7 @@ ADAPTER_CONCURRENCY = 8
 
 
 def create_mcp_server(
-    service: ProxyService,
+    service: ProxyService[LinearIssue],
     settings: ProxySettings,
     adapter_limiter: anyio.CapacityLimiter | None = None,
     authenticator: AgentAuthenticator | None = None,
@@ -342,7 +367,7 @@ def create_mcp_server(
 
 
 def _register_policy(
-    mcp: MCPServer, service: ProxyService, authenticator: AgentAuthenticator
+    mcp: MCPServer, service: ProxyService[LinearIssue], authenticator: AgentAuthenticator
 ) -> None:
     """The policy a run follows: readable as a resource, and framed by an approved prompt.
 
@@ -395,7 +420,7 @@ def _register_policy(
 
 def _register_read_only_tools(
     mcp: MCPServer,
-    service: ProxyService,
+    service: ProxyService[LinearIssue],
     authenticator: AgentAuthenticator,
     adapter_limiter: anyio.CapacityLimiter,
 ) -> None:
@@ -444,7 +469,7 @@ def _register_read_only_tools(
 
 def _register_governed_creation(
     mcp: MCPServer,
-    service: ProxyService,
+    service: ProxyService[LinearIssue],
     settings: ProxySettings,
     authenticator: AgentAuthenticator,
     adapter_limiter: anyio.CapacityLimiter,
@@ -486,7 +511,7 @@ def _register_governed_creation(
         source: SourceCase,
         ctx: Context,
         approval: ApprovalPayload | None = None,
-    ) -> CreationResult | InputRequiredResult:
+    ) -> PublishedCreation | InputRequiredResult:
         native = _delivers_url_elicitation(ctx)
         # What an earlier round paused on, when this call is the native retry of it.
         paused_on = ctx.request_state if native and approval is None else None
@@ -521,4 +546,4 @@ def _register_governed_creation(
                 raise
             if native and isinstance(result, InputRequiredResponse):
                 return _operator_approval_required(result, settings)
-            return result
+            return _published(result)

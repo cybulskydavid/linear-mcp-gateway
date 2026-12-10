@@ -15,6 +15,7 @@ from proxy.models import (
     AUDIT_TRAIL_CURSOR_MAX,
     AUDIT_TRAIL_PAGE_DEFAULT,
     AUDIT_TRAIL_PAGE_MAX,
+    LinearIssue,
     ProxyMetaResponse,
     TraceResponse,
 )
@@ -47,7 +48,7 @@ def register_pending_page(app: FastAPI, settings: ProxySettings) -> None:
 def register_runtime_routes(
     app: FastAPI,
     *,
-    service: ProxyService,
+    service: ProxyService[LinearIssue],
     settings: ProxySettings,
     authenticate: Callable[..., Any],
 ) -> None:

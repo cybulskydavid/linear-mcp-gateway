@@ -33,6 +33,7 @@ from proxy.models import (
     PENDING_QUEUE_DEFAULT,
     ApprovalDecision,
     ClosingDecision,
+    LinearIssue,
     ReconciliationDecision,
 )
 from proxy.persistence import Unfinished
@@ -70,7 +71,7 @@ def _unjustified(who: str) -> Response:
 def register_operator_pages(
     app: FastAPI,
     *,
-    service: ProxyService,
+    service: ProxyService[LinearIssue],
     settings: ProxySettings,
     oidc: OidcClient,
     actions: OperatorActions,
@@ -137,7 +138,9 @@ def _register_sign_in(app: FastAPI, sessions: OperatorSessions, oidc: OidcClient
         return response
 
 
-def _register_review(app: FastAPI, sessions: OperatorSessions, service: ProxyService) -> None:  # noqa: C901 - one branch per review page; to split in step 9
+def _register_review(  # noqa: C901 - one branch per review page; to split in step 9
+    app: FastAPI, sessions: OperatorSessions, service: ProxyService[LinearIssue]
+) -> None:
     """The pages that only show: the queue, the unfinished operations, and one proposal."""
 
     def unfinished(which: Unfinished, after: str | None = None) -> str:
