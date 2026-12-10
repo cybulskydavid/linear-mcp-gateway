@@ -63,11 +63,18 @@ def _backdate_last_event(settings: ProxySettings, at: datetime) -> None:
 
 
 class Trail:
-    """An audit trail with chosen times, written as the gateway has always written it."""
+    """An audit trail with chosen times, written as the gateway has always written it. Used as a
+    context manager, it closes its store on the way out."""
 
     def __init__(self, tmp_path: Path) -> None:
         self._settings = gateway_settings(tmp_path)
         self._store = gateway_store(self._settings)
+
+    def __enter__(self) -> Trail:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._store.close()
 
     def add(self, kind: str, approval_id: str, at: datetime) -> None:
         add_event(self._store, "run-report", kind, approval_request_id=approval_id)
@@ -104,13 +111,17 @@ def test_an_issue_created_through_reconciliation_counts_as_created(tmp_path: Pat
 
     Checks the report read from the audit trail counts both issues as created.
     """
-    trail = Trail(tmp_path)
-    for approval_id, created in (("executed", CREATION.executed), ("found", CREATION.reconciled)):
-        trail.add(CREATION.proposed, approval_id, MIDNIGHT + timedelta(minutes=1))
-        trail.add(CREATION.approved, approval_id, MIDNIGHT + timedelta(minutes=2))
-        trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
+    with Trail(tmp_path) as trail:
+        for approval_id, created in (
+            ("executed", CREATION.executed),
+            ("found", CREATION.reconciled),
+        ):
+            trail.add(CREATION.proposed, approval_id, MIDNIGHT + timedelta(minutes=1))
+            trail.add(CREATION.approved, approval_id, MIDNIGHT + timedelta(minutes=2))
+            trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
+        summary = trail.summary(MIDNIGHT)
 
-    assert trail.summary(MIDNIGHT).issues_created == 2
+    assert summary.issues_created == 2
 
 
 @pytest.mark.named_runs
