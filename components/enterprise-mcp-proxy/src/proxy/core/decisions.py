@@ -220,7 +220,7 @@ class OperatorDecisions:
         if self.is_own_proposal(proposal, approver_id):
             return OwnProposal()
         kind = self.execution.kind
-        if not is_served(stored_request(proposal), kind.served_target):
+        if not is_served(stored_request(proposal, kind), kind.served_target):
             return NotServed(kind.describe_target(kind.served_target))
         return None
 
@@ -292,7 +292,7 @@ class OperatorDecisions:
             span.set_attribute("approval.request_id", approval_request_id)
             span.set_attribute("approval.approver_id", approver_id)
             proposal = self.inspect_approval(approval_request_id)
-            run_id = stored_request(proposal)["run_id"]
+            run_id = stored_request(proposal, self.execution.kind)["run_id"]
             with self.store.transaction() as transaction:
                 if outcome == "approved":
                     recorded = transaction.approve_proposal(**statement)

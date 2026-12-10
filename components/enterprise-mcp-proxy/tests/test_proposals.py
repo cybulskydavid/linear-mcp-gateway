@@ -473,6 +473,36 @@ def test_text_the_database_cannot_hold_is_not_proposed(client: TestClient, field
     assert service_of(client).decisions.pending_proposals(limit=10, after=None).proposals == []
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("run_id", "5"), ("title", "5"), ("description", "5"), ("priority", '"high"')],
+)
+@pytest.mark.named_runs
+def test_a_stored_request_with_one_field_of_the_wrong_type_cannot_be_decided(
+    client: TestClient, tmp_path: Path, field: str, value: str
+) -> None:
+    """Proposes a creation, then stores one field of its request with the wrong type: a number
+    for a text, or a name for Linear's priority level.
+
+    Checks an operator's decision is refused because the request cannot be read, and the proposal
+    stays waiting: each field the execution reads is checked on its own.
+    """
+    approval_id = propose(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET request = jsonb_set(request, CAST(:path AS text[]), "
+        "CAST(:value AS jsonb)) WHERE approval_request_id = :approval_id",
+        path=f"{{{field}}}",
+        value=value,
+        approval_id=approval_id,
+    )
+
+    refused = decide(client, approval_id, reject=True)
+
+    assert refused.status_code == 409 and "no stored request" in refused.text
+    assert stored(client, approval_id).state.value == "pending_approval"
+
+
 @pytest.mark.named_runs
 def test_one_unreadable_proposal_leaves_the_queue_whole(client: TestClient, tmp_path: Path) -> None:
     """Leaves five proposals waiting, the second and third with a stored request that lacks what
