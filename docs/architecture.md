@@ -165,7 +165,9 @@ creating an issue are the names stored today, so no stored event changes.
 Every operation is stored under its kind's tool name, and only that kind acts on it: another kind's
 request and result can mean something else. A decision, a resumption, a reconciliation, a closing
 or an answer from a source case refuses an operation of another kind (`of_kind` in
-`core/operation.py`), and its page offers nothing.
+`core/operation.py`), and its page offers nothing. A source case another kind's operation is bound
+to, whether it still answers the case or has let it go, is not taken over, and a resumption lists
+only its own kind's approvals, so another kind's never ask anything of this kind's integration.
 
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |

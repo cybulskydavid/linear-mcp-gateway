@@ -427,9 +427,10 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         return None
 
     def resumable(self, *, approved_before: datetime | None = None) -> list[str]:
-        """Approvals nothing has executed, if Linear can be called now; otherwise none.
+        """Approvals of this kind nothing has executed, if Linear can be called now; otherwise none.
 
-        A stop cut them off, or Linear could not be called when they were given. None holds a
+        Another kind's approvals are not listed: they ask nothing of this kind's integration. A stop
+        cut them off, or Linear could not be called when they were given. None holds a
         claim, so Linear acted on nothing for any of them and carrying them out cannot repeat a
         creation. Asking for a credential once, here, keeps an outage of that to one attempt per
         pass however many approvals wait on it. After Linear refused one, or its rate limit was
@@ -437,7 +438,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         """
         if self._waits_for() is not None:
             return []
-        waiting = self._store.list_unexecuted_approvals(approved_before=approved_before)
+        waiting = self._store.list_unexecuted_approvals(
+            tool_name=self._kind.tool_name, approved_before=approved_before
+        )
         if not waiting:
             return []
         try:

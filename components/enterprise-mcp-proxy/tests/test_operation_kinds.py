@@ -150,18 +150,36 @@ def test_what_an_operation_of_another_kind_made_is_not_reported(
     assert str(refused.value) == OTHER_KIND
 
 
+# How another kind's operation can stand on a source case: still answering it, or having let it
+# go, which for this kind's own operation lets a new proposal take the case over.
+BOUND = {
+    "waiting": {},
+    "expired": {"expires_at": "2000-01-01T00:00:00+00:00"},
+    "closed": {"state": "closed"},
+}
+
+
+@pytest.mark.parametrize("standing", BOUND)
 @pytest.mark.named_runs
 def test_a_source_case_answered_by_another_kind_answers_no_creation(
-    client: TestClient, tmp_path: Path
+    client: TestClient, tmp_path: Path, standing: str
 ) -> None:
-    """Proposes a creation for a source case, files it under another kind of operation, then
-    proposes another creation for the same case from a second run.
+    """Proposes a creation for a source case, files it under another kind of operation, still
+    waiting, expired or closed, then proposes another creation for the same case from a second run.
 
-    Checks the agent is refused with the reason instead of being pointed at the other kind's
-    operation as if it were a creation, and nothing is recorded for the second run.
+    Checks the agent is refused with the reason, neither pointed at the other kind's operation as
+    if it were a creation nor taking the case over from it: nothing is recorded or proposed for the
+    second run, and the other kind's operation stays where it was, bound to the case.
     """
     first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout failing"))
-    _of_another_kind(tmp_path, first["approval_request_id"])
+    approval_id = first["approval_request_id"]
+    _of_another_kind(tmp_path, approval_id, **BOUND[standing])
+    settings = gateway_settings(tmp_path)
+    before = read_state(
+        settings,
+        "SELECT tool_name, state, target_id FROM operations WHERE approval_request_id = :id",
+        id=approval_id,
+    )
 
     call_tool(
         client,
@@ -170,7 +188,41 @@ def test_a_source_case_answered_by_another_kind_answers_no_creation(
         error=OTHER_KIND,
     )
 
-    recorded = read_state(
-        gateway_settings(tmp_path), "SELECT event_type FROM run_events WHERE run_id = 'run-b'"
+    assert read_state(settings, "SELECT event_type FROM run_events WHERE run_id = 'run-b'") == []
+    assert read_state(settings, "SELECT 1 FROM operations WHERE request->>'run_id' = 'run-b'") == []
+    assert (
+        read_state(
+            settings,
+            "SELECT tool_name, state, target_id FROM operations WHERE approval_request_id = :id",
+            id=approval_id,
+        )
+        == before
     )
-    assert recorded == []
+    assert read_state(settings, "SELECT 1 FROM past_proposals") == []
+    bound = read_state(
+        settings,
+        "SELECT o.approval_request_id FROM source_cases s "
+        "JOIN operations o ON o.idempotency_key = s.idempotency_key",
+    )
+    assert bound == [(approval_id,)]
+
+
+@pytest.mark.named_runs
+def test_only_another_kinds_approval_waiting_asks_nothing_of_the_integration(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Approves a creation without carrying it out, as a stop leaves it, files it under another
+    kind of operation, and has the gateway look for approvals to resume.
+
+    Checks none is found and Linear is not asked whether it can be called, so a refused credential
+    cannot hold this kind's approvals back because of another kind's.
+    """
+    approval_id = propose(client)
+    approve_without_executing(tmp_path, approval_id)
+    _of_another_kind(tmp_path, approval_id)
+
+    with patch.object(MockLinearAdapter, "ensure_ready") as ready:
+        waiting = service_of(client).execution.resumable()
+
+    assert waiting == []
+    ready.assert_not_called()

@@ -216,9 +216,12 @@ class ProxyStore:
         )
         return [StoredOperation.from_row(row) for row in rows]
 
-    def list_unexecuted_approvals(self, *, approved_before: datetime | None = None) -> list[str]:
-        """The ids of approvals nothing has claimed yet and that may still be carried out, oldest
-        first. Only those given by `approved_before` when it is set.
+    def list_unexecuted_approvals(
+        self, *, tool_name: str, approved_before: datetime | None = None
+    ) -> list[str]:
+        """The ids of approvals of the operations stored under `tool_name` that nothing has claimed
+        yet and that may still be carried out, oldest first. Only those given by `approved_before`
+        when it is set.
 
         Ids alone: each operation is read when its turn comes, so one that cannot be read stops only
         itself.
@@ -226,9 +229,10 @@ class ProxyStore:
         rows = self._fetch(
             "SELECT approval_request_id FROM operations "
             "WHERE state = 'approved' AND used_at IS NULL AND expires_at > now() "
+            "AND tool_name = :tool "
             "AND (CAST(:before AS timestamptz) IS NULL OR approved_at <= :before) "
             "ORDER BY approved_at",
-            {"before": approved_before},
+            {"tool": tool_name, "before": approved_before},
         )
         return [row["approval_request_id"] for row in rows]
 

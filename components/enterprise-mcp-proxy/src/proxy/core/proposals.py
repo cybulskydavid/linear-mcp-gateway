@@ -20,9 +20,11 @@ from proxy.core.execution import OperationExecution
 from proxy.core.kinds import GovernedRequest
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
+    OTHER_KIND,
     OperationIdentity,
     created,
     identify,
+    of_kind,
 )
 from proxy.core.runs import Runs
 from proxy.errors import (
@@ -278,6 +280,11 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
 
         with self.store.transaction() as transaction:
             bound = transaction.operation_for_source_case(case)
+            if bound is not None and not of_kind(bound, self.execution.kind):
+                # Another kind's operation answers the case, or did. What its state and its target
+                # id mean is that kind's to say, so this one neither points at it nor takes the case
+                # over from it.
+                raise OperationConflict(OTHER_KIND)
             if (
                 bound is not None
                 and bound.idempotency_key != identity.key
