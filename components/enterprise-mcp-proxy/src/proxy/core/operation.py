@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from proxy.errors import OperationConflict
 from proxy.models import LinearIssue
@@ -63,16 +63,22 @@ def created_issue(operation: StoredOperation) -> LinearIssue | None:
     return LinearIssue.model_validate(operation.response["issue"])
 
 
-def readable_request(operation: StoredOperation) -> dict[str, Any] | None:
-    """The stored request, or None if it does not hold what every request does."""
+class ReadsRequests(Protocol):
+    """What knows the fields a stored request of its kind holds: the operation's kind."""
+
+    def readable(self, request: Mapping[str, Any]) -> bool: ...
+
+
+def readable_request(operation: StoredOperation, kind: ReadsRequests) -> dict[str, Any] | None:
+    """The stored request, or None if it does not hold what every request of its kind does: the
+    run it was made in, and what the kind reads."""
     request = operation.request or {}
-    texts = all(isinstance(request.get(field), str) for field in ("run_id", "title", "description"))
-    return request if texts and isinstance(request.get("priority"), int) else None
+    return request if isinstance(request.get("run_id"), str) and kind.readable(request) else None
 
 
-def stored_request(operation: StoredOperation) -> dict[str, Any]:
+def stored_request(operation: StoredOperation, kind: ReadsRequests) -> dict[str, Any]:
     """The request as it was stored when the proposal was made, and as an operator decided it."""
-    request = readable_request(operation)
+    request = readable_request(operation, kind)
     if request is None:
         raise OperationConflict(
             "Proposal has no stored request that can be read; inspect the operation"
