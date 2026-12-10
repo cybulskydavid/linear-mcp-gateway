@@ -206,7 +206,7 @@ def _register_review(app: FastAPI, sessions: OperatorSessions, service: ProxySer
             proposal = service.decisions.inspect_approval(approval_request_id)
         except ProposalNotFound:
             return views.page("Proposal not found", "", status_code=404, who=principal.name)
-        stored = readable_request(proposal)
+        stored = readable_request(proposal, service.execution.kind)
         if stored is None:
             return views.page(
                 "Proposal",

@@ -93,7 +93,10 @@ _LINEAR_BUSY = (
     "Approved, but not carried out yet: Linear's rate limit is reached, and nothing was created. "
     "The gateway tries again when Linear allows it, until the proposal expires."
 )
-_NOT_CARRIED_OUT = {LinearCredentialRefused: _CREDENTIAL_REFUSED, LinearBusy: _LINEAR_BUSY}
+_NOT_CARRIED_OUT: dict[type, str] = {
+    LinearCredentialRefused: _CREDENTIAL_REFUSED,
+    LinearBusy: _LINEAR_BUSY,
+}
 
 
 def _as_utc(moment: datetime) -> datetime:
@@ -222,7 +225,7 @@ class OperatorDecisions:
         if self.is_own_proposal(proposal, approver_id):
             return OwnProposal()
         kind = self.execution.kind
-        if not is_served(stored_request(proposal), kind.served_target):
+        if not is_served(stored_request(proposal, kind), kind.served_target):
             return NotServed(kind.describe_target(kind.served_target))
         return None
 
@@ -294,7 +297,7 @@ class OperatorDecisions:
             span.set_attribute("approval.request_id", approval_request_id)
             span.set_attribute("approval.approver_id", approver_id)
             proposal = self.inspect_approval(approval_request_id)
-            run_id = stored_request(proposal)["run_id"]
+            run_id = stored_request(proposal, self.execution.kind)["run_id"]
             names = self.execution.events
             with self.store.transaction() as transaction:
                 if outcome == "approved":
