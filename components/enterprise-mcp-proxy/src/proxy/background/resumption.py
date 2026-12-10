@@ -22,7 +22,7 @@ class ApprovalResumer:
     def __init__(
         self,
         *,
-        execution: OperationExecution[Any, Any, Any],
+        execution: OperationExecution[Any, Any, Any, Any],
         limiter: anyio.CapacityLimiter,
         monitor: AttentionMonitor | None,
         interval_seconds: float,

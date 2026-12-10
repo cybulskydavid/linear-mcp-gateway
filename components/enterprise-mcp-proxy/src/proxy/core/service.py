@@ -7,7 +7,7 @@ is `settlement`. All four are in this package.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar
 
 from proxy.core.audit import record_event
 from proxy.core.decisions import OperatorDecisions
@@ -23,6 +23,7 @@ from proxy.models import (
     POLICY_URI,
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
+    MadeT,
     PolicyResourceResponse,
     SearchLinearIssuesRequest,
     SearchLinearIssuesResponse,
@@ -45,7 +46,7 @@ class IssueSearch(Protocol):
     ) -> SearchLinearIssuesResponse: ...
 
 
-class ProxyService:
+class ProxyService(Generic[MadeT]):
     """Answers the agents' read-only operations, and puts the gateway's parts together.
 
     `proposals`, `decisions`, `execution` and `settlement` share its state. `creation` is the kind
@@ -59,13 +60,13 @@ class ProxyService:
         settings: ProxySettings,
         store: ProxyStore,
         search: IssueSearch,
-        creation: OperationKind[CreateLinearIssueRequest, FoundT, CreateLinearIssueSuccess],
+        creation: OperationKind[CreateLinearIssueRequest, FoundT, MadeT, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store
         self._search = search
         self.execution: OperationExecution[
-            CreateLinearIssueRequest, Any, CreateLinearIssueSuccess
+            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
         ] = OperationExecution(settings=settings, store=store, kind=creation)
         self.settlement: OperationSettlement[Any] = OperationSettlement(
             settings=settings, store=store, kind=creation

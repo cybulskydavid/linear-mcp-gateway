@@ -25,6 +25,7 @@ from support.gateway_helpers import (
     gateway_service,
     gateway_settings,
     operator_approve,
+    service_of,
 )
 from support.simulated_linear import SimulatedLinear
 
@@ -308,3 +309,28 @@ def test_a_case_s_issue_id_stays_what_earlier_releases_derived() -> None:
     )
 
     assert case_issue_id(case) == "37f6fde3-e959-4a31-9c56-f91a4a28ddbf"
+
+
+@pytest.mark.named_runs
+def test_an_existing_case_shows_the_issue_exactly_as_it_was_created(client: TestClient) -> None:
+    """Creates an issue for a source case, then has another run propose for the same case.
+
+    Checks the agent is shown the created issue whole, every field as the creation returned it, and
+    the operator's view of the approval shows the same issue.
+    """
+    first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout fails"))
+    approval_id = first["approval_request_id"]
+    operator_approve(client, approval_id)
+    approved = {
+        **for_source("run-a", "Checkout fails"),
+        "approval": {"approval_request_id": approval_id},
+    }
+    created = call_tool(client, "create_linear_issue", approved)
+    assert created["status"] == "ok"
+
+    again = call_tool(client, "create_linear_issue", for_source("run-b", "Checkout fails again"))
+
+    assert again["status"] == "existing_case"
+    assert again["issue"] == created["issue"]
+    shown = service_of(client).decisions.approval_status(approval_id).issue
+    assert shown is not None and shown.model_dump(mode="json") == created["issue"]

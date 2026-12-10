@@ -16,6 +16,7 @@ from proxy.identity.oidc import OperatorPrincipal
 from proxy.models import (
     ApprovalOutcome,
     DecisionSummary,
+    LinearIssue,
     PendingProposalsResponse,
     ReconciliationOutcome,
     priority_name,
@@ -185,7 +186,7 @@ SUMMARY_WINDOWS = (7, 30, 90)
 SUMMARY_LINK = '<p><a href="/operator/summary">How decisions went</a></p>'
 
 
-def outcome(result: ApprovalOutcome) -> str:
+def outcome(result: ApprovalOutcome[LinearIssue]) -> str:
     issue = result.issue
     if issue is None:
         link = ""
@@ -228,7 +229,7 @@ def decision_forms(  # noqa: PLR0913 - each part of the forms is a keyword argum
     *,
     approval_request_id: str,
     status: str,
-    standing: ApprovalOutcome | None,
+    standing: ApprovalOutcome[LinearIssue] | None,
     objection: Exception | None,
 ) -> str:
     """What the operator can still do with the proposal, which depends on where it stands.

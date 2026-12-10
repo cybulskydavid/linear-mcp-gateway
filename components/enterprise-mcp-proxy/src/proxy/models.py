@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal, TypeGuard
+from typing import Annotated, Generic, Literal, TypeGuard, TypeVar
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -240,7 +240,11 @@ class CreateLinearIssueSuccess(BaseModel):
     idempotent_replay: bool = False
 
 
-class ApprovalOutcome(BaseModel):
+# What an operation made, as the agent and operators are shown it: for a created issue, the issue.
+MadeT = TypeVar("MadeT", bound=BaseModel)
+
+
+class ApprovalOutcome(BaseModel, Generic[MadeT]):
     """Where an approved proposal stands once the gateway has tried to carry it out.
 
     `completed` carries the issue. Every other status says what an operator still has to do.
@@ -257,15 +261,16 @@ class ApprovalOutcome(BaseModel):
         "expired",
     ]
     approval_request_id: str
-    issue: LinearIssue | None = None
+    issue: MadeT | None = None
     message: str
 
 
-class ExistingSourceCaseResponse(BaseModel):
-    """No proposal was made, because the source case already has an operation of its own.
+class ExistingCaseAnswer(BaseModel, Generic[MadeT]):
+    """No proposal was made, because the source case already has an operation of its own, which
+    made `MadeT` once it completed.
 
-    Points at that operation instead: its approval reference, where it stands, and the issue once
-    one exists. This run stops.
+    A tool publishes it as a subclass of its own: a parametrized model would be advertised under a
+    name that carries its parameter.
     """
 
     status: Literal["existing_case"]
@@ -273,11 +278,19 @@ class ExistingSourceCaseResponse(BaseModel):
     source: SourceCase
     approval_request_id: str | None
     state: Literal["pending_approval", "approved", "executing", "unknown", "completed", "rejected"]
-    issue: LinearIssue | None = None
+    issue: MadeT | None = None
     # Set once an operator refused the case, so the caller learns why without asking.
     justification: str | None = None
     message: str
     adapter_called: Literal[False]
+
+
+class ExistingSourceCaseResponse(ExistingCaseAnswer[LinearIssue]):
+    """No proposal was made, because the source case already has an operation of its own.
+
+    Points at that operation instead: its approval reference, where it stands, and the issue once
+    one exists. This run stops.
+    """
 
 
 class RejectedResponse(BaseModel):

@@ -164,6 +164,9 @@ class CreateLinearIssue:
         )
         return Outcome(reference=found.issue_id, response=response)
 
+    def made(self, response: Mapping[str, Any]) -> LinearIssue:
+        return LinearIssue.model_validate(response["issue"])
+
     def find(self, target_id: str) -> AdapterIssue | None:
         try:
             return self._adapter.get_issue(target_id)
