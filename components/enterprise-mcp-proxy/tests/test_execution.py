@@ -6,7 +6,9 @@ What the gateway tries again by itself is in `test_approval_retry.py`.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -18,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core.operation import identify
+from proxy.core.service import ProxyService
 from proxy.errors import IN_FLIGHT_DETAIL, OperationConflict, OperationInFlight
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
@@ -746,6 +749,27 @@ def _an_issue_for(service: Any, approval_id: str, *, issue_id: str) -> AdapterIs
     )
 
 
+@contextmanager
+def _an_approved_creation(
+    tmp_path: Path,
+) -> Iterator[tuple[ProxyService, CreateLinearIssueRequest, str]]:
+    """A gateway holding one approved creation nothing has carried out, with the agent's retry of
+    it and its approval id; its store is closed afterwards, whatever the test did."""
+    service = gateway_service(gateway_settings(tmp_path))
+    try:
+        request = CreateLinearIssueRequest(**proposal_payload())
+        approval_id = service.proposals.create_linear_issue(
+            request=request, caller=CallerIdentity(user_id=AGENT_ID)
+        ).approval_request_id
+        approve_in_store(service.store, approval_id)
+        retry = request.model_copy(
+            update={"approval": ApprovalPayload(approval_request_id=approval_id)}
+        )
+        yield service, retry, approval_id
+    finally:
+        service.store.close()
+
+
 @pytest.mark.named_runs
 def test_a_completion_that_finds_its_operation_changed_says_so(tmp_path: Path) -> None:
     """Approves a creation and lets Linear create the issue, but has the operation no longer
@@ -754,25 +778,16 @@ def test_a_completion_that_finds_its_operation_changed_says_so(tmp_path: Path) -
     Checks the caller is told the operation changed during completion, and no execution is
     recorded.
     """
-    service = gateway_service(gateway_settings(tmp_path))
-    request = CreateLinearIssueRequest(**proposal_payload())
     caller = CallerIdentity(user_id=AGENT_ID)
-    approval_id = service.proposals.create_linear_issue(
-        request=request, caller=caller
-    ).approval_request_id
-    approve_in_store(service.store, approval_id)
-    retry = request.model_copy(
-        update={"approval": ApprovalPayload(approval_request_id=approval_id)}
-    )
+    with _an_approved_creation(tmp_path) as (service, retry, _):
+        with (
+            patch.object(StoreTransaction, "complete_operation", return_value=False),
+            pytest.raises(OperationConflict, match="changed during completion"),
+        ):
+            service.proposals.create_linear_issue(request=retry, caller=caller)
 
-    with (
-        patch.object(StoreTransaction, "complete_operation", return_value=False),
-        pytest.raises(OperationConflict, match="changed during completion"),
-    ):
-        service.proposals.create_linear_issue(request=retry, caller=caller)
-
-    events = [event["event_type"] for event in service.store.list_events_for_run("run-safety")]
-    assert "tool.create_linear_issue.executed" not in events
+        events = service.store.list_events_for_run("run-safety")
+    assert "tool.create_linear_issue.executed" not in [event["event_type"] for event in events]
 
 
 @pytest.mark.named_runs
@@ -783,33 +798,25 @@ def test_a_reconciliation_that_finds_its_operation_changed_says_so(tmp_path: Pat
     Checks the operator is told the operation changed during reconciliation, and no reconciliation
     is recorded.
     """
-    service = gateway_service(gateway_settings(tmp_path))
-    request = CreateLinearIssueRequest(**proposal_payload())
     caller = CallerIdentity(user_id=AGENT_ID)
-    approval_id = service.proposals.create_linear_issue(
-        request=request, caller=caller
-    ).approval_request_id
-    approve_in_store(service.store, approval_id)
-    retry = request.model_copy(
-        update={"approval": ApprovalPayload(approval_request_id=approval_id)}
-    )
-    with (
-        patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()),
-        pytest.raises(OperationConflict, match="unknown"),
-    ):
-        service.proposals.create_linear_issue(request=retry, caller=caller)
-    issue = _an_issue_for(service, approval_id, issue_id=_target_of(service, approval_id))
+    with _an_approved_creation(tmp_path) as (service, retry, approval_id):
+        with (
+            patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()),
+            pytest.raises(OperationConflict, match="unknown"),
+        ):
+            service.proposals.create_linear_issue(request=retry, caller=caller)
+        issue = _an_issue_for(service, approval_id, issue_id=_target_of(service, approval_id))
 
-    with (
-        patch.object(MockLinearAdapter, "get_issue", return_value=issue),
-        patch.object(StoreTransaction, "complete_operation", return_value=False),
-        pytest.raises(OperationConflict, match="changed during reconciliation"),
-    ):
-        service.settlement.reconcile(
-            approval_request_id=approval_id,
-            decision=ReconciliationDecision(),
-            approver_id=OPERATOR_ID,
-        )
+        with (
+            patch.object(MockLinearAdapter, "get_issue", return_value=issue),
+            patch.object(StoreTransaction, "complete_operation", return_value=False),
+            pytest.raises(OperationConflict, match="changed during reconciliation"),
+        ):
+            service.settlement.reconcile(
+                approval_request_id=approval_id,
+                decision=ReconciliationDecision(),
+                approver_id=OPERATOR_ID,
+            )
 
-    events = [event["event_type"] for event in service.store.list_events_for_run("run-safety")]
-    assert "tool.create_linear_issue.reconciled" not in events
+        events = service.store.list_events_for_run("run-safety")
+    assert "tool.create_linear_issue.reconciled" not in [event["event_type"] for event in events]
