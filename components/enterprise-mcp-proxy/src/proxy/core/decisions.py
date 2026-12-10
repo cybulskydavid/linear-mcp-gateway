@@ -35,8 +35,6 @@ from proxy.identity.persons import same_person
 from proxy.models import (
     ApprovalDecision,
     ApprovalOutcome,
-    CreateLinearIssueRequest,
-    CreateLinearIssueSuccess,
     DecisionSummary,
     MadeT,
     PendingProposal,
@@ -114,9 +112,8 @@ class OperatorDecisions(Generic[MadeT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[
-            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
-        ],
+        # What it decides is the same whatever a request holds or its operation returns.
+        execution: OperationExecution[Any, Any, MadeT, Any],
     ) -> None:
         self.settings = settings
         self.store = store

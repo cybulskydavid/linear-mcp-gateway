@@ -112,7 +112,7 @@ def quick_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
 def _proposals(service: ProxyService, *run_ids: str) -> list[str]:
     caller = CallerIdentity(user_id="agent")
     return [
-        service.proposals.create_linear_issue(
+        service.proposals.answer(
             request=CreateLinearIssueRequest(**proposal_payload(run_id=run_id)), caller=caller
         ).approval_request_id
         for run_id in run_ids
@@ -459,7 +459,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
         for waiting in service.execution.resumable():
             service.execution.resume(waiting)
         with pytest.raises(NotSentCredentialRefused):
-            service.proposals.create_linear_issue(request=request, caller=caller)
+            service.proposals.answer(request=request, caller=caller)
         now[0] += timedelta(seconds=30)
     assert 4 <= linear.requests // 2 <= 8
     assert linear.requests % 2 == 0
@@ -831,9 +831,7 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
         with unreachable:
             answer = service.decisions.carry_out(approval_id)
             with pytest.raises(NotSent) as refused:
-                service.proposals.create_linear_issue(
-                    request=request, caller=CallerIdentity(user_id="agent")
-                )
+                service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
 
     assert answer.status == "approved"
     assert answer.message == naming(_OPERATOR_TOLD[refusal], integration)
