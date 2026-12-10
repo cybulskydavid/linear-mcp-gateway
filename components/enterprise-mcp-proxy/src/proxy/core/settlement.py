@@ -22,7 +22,14 @@ from proxy.core.audit import record_event
 from proxy.core.execution import CHANGED_MEANWHILE, record_outcome
 from proxy.core.integration_errors import LookupUnsupported
 from proxy.core.kinds import OperationKind
-from proxy.core.operation import IN_FLIGHT_STATES, LONGEST_CALL, is_served, stored_request
+from proxy.core.operation import (
+    IN_FLIGHT_STATES,
+    LONGEST_CALL,
+    OTHER_KIND,
+    is_served,
+    of_kind,
+    stored_request,
+)
 from proxy.errors import OperationConflict
 from proxy.models import (
     ClosingDecision,
@@ -168,10 +175,12 @@ class OperationSettlement(Generic[FoundT]):
             )
 
     def _in_flight(self, approval_request_id: str, to_be: str) -> StoredOperation:
-        """The operation whose outcome is still open, which alone can be settled."""
+        """The operation of this kind whose outcome is still open, which alone can be settled."""
         proposal = self._store.get_proposal(approval_request_id)
         if proposal is None or proposal.state not in IN_FLIGHT_STATES:
             raise OperationConflict(f"Only executing or unknown operations can be {to_be}")
+        if not of_kind(proposal, self._kind):
+            raise OperationConflict(OTHER_KIND)
         return proposal
 
     def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT:

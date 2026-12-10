@@ -376,9 +376,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         It runs under the key and hash the proposal was stored with: the stored operation is what
         the operator approved. Deriving them again from the request would tie every approval to
         the request's shape at the time, and one approved before a field was added would never be
-        found. A proposal approved for a target this gateway no longer serves, or whose stored
-        request cannot be read, is not carried out. The stored state says what happened, so nothing
-        else is reported.
+        found. A proposal of another kind, one approved for a target this gateway no longer serves,
+        or one whose stored request cannot be read, is not carried out. The stored state says what
+        happened, so nothing else is reported.
         """
         proposal = self._store.get_proposal(approval_request_id)
         if (
@@ -391,8 +391,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         request = readable_request(proposal, self._kind)
         if request is None or not is_served(request, self._kind.served_target):
             _logger.warning(
-                "An approval is for a target this gateway does not serve, or its request cannot "
-                "be read; it is not carried out approval_request_id=%s",
+                "An approval is of another kind of operation, for a target this gateway does not "
+                "serve, or its request cannot be read; it is not carried out "
+                "approval_request_id=%s",
                 approval_request_id,
             )
             return None

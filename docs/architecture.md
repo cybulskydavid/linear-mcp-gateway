@@ -162,6 +162,11 @@ its name.
 `server.py` registers the kinds. Audit events are named `tool.<tool name>.<event>`, which for
 creating an issue are the names stored today, so no stored event changes.
 
+Every operation is stored under its kind's tool name, and only that kind acts on it: another kind's
+request and result can mean something else. A decision, a resumption, a reconciliation, a closing
+or an answer from a source case refuses an operation of another kind (`of_kind` in
+`core/operation.py`), and its page offers nothing.
+
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |
   integrations → persistence | observability → shared`.

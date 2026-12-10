@@ -58,35 +58,61 @@ def is_served(request: Mapping[str, Any], served_target: Mapping[str, str]) -> b
 MadeT_co = TypeVar("MadeT_co", covariant=True)
 MadeT = TypeVar("MadeT")
 
+# Said when a kind of operation is asked to act on another kind's operation.
+OTHER_KIND = (
+    "The operation was stored for another kind of operation and cannot be acted on here; "
+    "inspect the operation"
+)
 
-class ReadsResults(Protocol[MadeT_co]):
+
+class NamesItsOperations(Protocol):
+    """What tells an operation's kind from the others: the name its operations are stored under."""
+
+    @property
+    def tool_name(self) -> str: ...
+
+
+def of_kind(operation: StoredOperation, kind: NamesItsOperations) -> bool:
+    """Whether the operation is of this kind. Only its own kind reads its request and its result,
+    carries it out or settles it: another's fields can mean something else."""
+    return operation.tool_name == kind.tool_name
+
+
+class ReadsResults(NamesItsOperations, Protocol[MadeT_co]):
     """What `created` needs of an operation's kind."""
 
     def made(self, response: Mapping[str, Any]) -> MadeT_co: ...
 
 
 def created(operation: StoredOperation, kind: ReadsResults[MadeT]) -> MadeT | None:
-    """What a completed operation made, or None."""
+    """What a completed operation of this kind made, or None; refuses another kind's."""
+    if not of_kind(operation, kind):
+        raise OperationConflict(OTHER_KIND)
     if operation.state is not OperationState.completed or operation.response is None:
         return None
     return kind.made(operation.response)
 
 
-class ReadsRequests(Protocol):
+class ReadsRequests(NamesItsOperations, Protocol):
     """What knows the fields a stored request of its kind holds: the operation's kind."""
 
     def readable(self, request: Mapping[str, Any]) -> bool: ...
 
 
 def readable_request(operation: StoredOperation, kind: ReadsRequests) -> dict[str, Any] | None:
-    """The stored request, or None if it does not hold what every request of its kind does: the
-    run it was made in, and what the kind reads."""
+    """The stored request, or None if the operation is of another kind, or its request does not
+    hold what every request of its kind does: the run it was made in, and what the kind reads."""
+    if not of_kind(operation, kind):
+        return None
     request = operation.request or {}
     return request if isinstance(request.get("run_id"), str) and kind.readable(request) else None
 
 
 def stored_request(operation: StoredOperation, kind: ReadsRequests) -> dict[str, Any]:
-    """The request as it was stored when the proposal was made, and as an operator decided it."""
+    """The request as it was stored when the proposal was made, and as an operator decided it;
+    refuses another kind's operation, and one whose request cannot be read."""
+    if not of_kind(operation, kind):
+        raise OperationConflict(OTHER_KIND)
     request = readable_request(operation, kind)
     if request is None:
         raise OperationConflict(
