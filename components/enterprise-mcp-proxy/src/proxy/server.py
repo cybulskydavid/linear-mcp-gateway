@@ -104,7 +104,9 @@ def build_service(
     """
     creation = CreateLinearIssue(adapter=adapter, team_id=settings.linear.team_id)
     search = SearchLinearIssues(adapter=adapter, store=store)
-    return ProxyService(settings=settings, store=store, search=search, creation=creation)
+    return ProxyService(
+        settings=settings, store=store, search=search, creation=creation, queue=creation
+    )
 
 
 def create_app(

@@ -38,6 +38,7 @@ RequestT_contra = TypeVar("RequestT_contra", bound=GovernedRequest, contravarian
 ResultT_co = TypeVar("ResultT_co", bound=BaseModel, covariant=True)
 MadeT_co = TypeVar("MadeT_co", bound=BaseModel, covariant=True)
 FoundT = TypeVar("FoundT")
+QueuedT_co = TypeVar("QueuedT_co", bound=BaseModel, covariant=True)
 
 
 @dataclass(frozen=True)
@@ -145,3 +146,11 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
 
     def describe(self, found: FoundT) -> str:
         """`found` named for a person, with where to see it if there is a place."""
+
+
+class ListsProposals(Protocol[QueuedT_co]):
+    """What the operator's queue needs of a kind of operation."""
+
+    def queued(self, operation: StoredOperation) -> QueuedT_co | None:
+        """A proposal waiting for a decision, as the operator's queue lists it; None if its stored
+        request cannot be read."""

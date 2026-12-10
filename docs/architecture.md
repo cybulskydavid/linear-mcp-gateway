@@ -152,6 +152,9 @@ proxy/
   reconciliation;
 - `made(response)` and `replayed(response)`, read back from the result a completed operation
   stored: what it made, and the result a retry of its request gets again.
+- `queued(operation)`, a proposal as the operator's queue lists it, or none if its request cannot
+  be read. It is a protocol of its own, `ListsProposals`, since only the queue reads it, and the
+  queue is generic in what it lists (`ProposalQueue[QueuedT]`).
 
 The core's answers are generic Pydantic models in what an operation made (`ApprovalOutcome[MadeT]`,
 `ExistingCaseAnswer[MadeT]`). A parametrized model is advertised under a name that carries its
