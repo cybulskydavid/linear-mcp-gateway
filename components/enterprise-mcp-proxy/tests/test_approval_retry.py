@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
-from proxy.errors import NotSentCredentialRefused
+from proxy.errors import NotSent, NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
@@ -748,3 +749,73 @@ def test_an_approval_waits_while_linear_cannot_be_called(client: TestClient) -> 
     assert state == "approved"
     created = call_tool(client, "create_linear_issue", retry)
     assert created["status"] == "ok" and created["idempotent_replay"] is False
+
+
+# What the agent and the operator are told, word for word, when Linear could not be reached.
+_AGENT_TOLD = {
+    "unreachable": (
+        "Linear cannot be called right now, so nothing was sent and the operation was not "
+        "started. The approval still stands, and the gateway keeps trying until it expires; "
+        "repeat this call later for the result."
+    ),
+    "credential": (
+        "Linear refused the gateway's credential, so nothing was created. The approval still "
+        "stands until it expires. Somebody has to fix the credential; repeating this call sooner "
+        "does not help."
+    ),
+    "rate_limit": (
+        "Linear's rate limit is reached, so nothing was created. The approval still stands until "
+        "it expires, and the gateway tries again when Linear allows it; repeat this call later for "
+        "the result."
+    ),
+}
+_OPERATOR_TOLD = {
+    "credential": (
+        "Approved, but not carried out: Linear refused the gateway's credential and created "
+        "nothing. Fix the credential and deploy the gateway again; it carries the approval out "
+        "when it starts, if the proposal has not expired by then."
+    ),
+    "rate_limit": (
+        "Approved, but not carried out yet: Linear's rate limit is reached, and nothing was "
+        "created. The gateway tries again when Linear allows it, until the proposal expires."
+    ),
+}
+
+
+@pytest.mark.parametrize("refusal", ["unreachable", "credential", "rate_limit"])
+@pytest.mark.named_runs
+def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
+    tmp_path: Path, refusal: str
+) -> None:
+    """Approves a proposal while Linear cannot be called, refuses the gateway's credential, or has
+    its rate limit reached, then has the agent repeat its call.
+
+    Checks the operator's answer to the approval and the agent's refusal say so word for word,
+    naming Linear, both when Linear refuses and when the gateway refuses on its behalf.
+    """
+    simulated = {"credential": _refusing, "rate_limit": lambda: _limiting("60")}
+    unreachable: AbstractContextManager[object] = nullcontext()
+    if refusal in simulated:
+        service = _linear_service(tmp_path, simulated[refusal]())
+    else:
+        service = gateway_service(gateway_settings(tmp_path))
+        unreachable = patch.object(
+            MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()
+        )
+    (approval_id,) = _proposals(service, "run-a")
+    _approve(service, approval_id)
+    request = CreateLinearIssueRequest(
+        **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+    )
+
+    with unreachable:
+        answer = service.decisions.carry_out(approval_id)
+        with pytest.raises(NotSent) as refused:
+            service.proposals.create_linear_issue(
+                request=request, caller=CallerIdentity(user_id="agent")
+            )
+
+    assert answer.status == "approved"
+    if refusal in _OPERATOR_TOLD:
+        assert answer.message == _OPERATOR_TOLD[refusal]
+    assert str(refused.value) == _AGENT_TOLD[refusal]
