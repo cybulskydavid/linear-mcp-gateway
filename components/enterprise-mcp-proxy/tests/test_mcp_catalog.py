@@ -262,6 +262,32 @@ def test_tools_advertise_constrained_output_schemas(tmp_path: Path) -> None:
         assert schema.get("additionalProperties") is not True, tool.name
 
 
+def test_create_linear_issue_publishes_its_answers_by_name(tmp_path: Path) -> None:
+    """Reads the output schema `create_linear_issue` advertises.
+
+    Checks its answers are the five models clients know, by their names and in their order, and
+    that an existing case carries its issue as `LinearIssue`: a generic answer advertised as itself
+    would be named after its parameter instead.
+    """
+    tools = asyncio.run(catalog_server(tmp_path).list_tools())
+    schema = next(tool for tool in tools if tool.name == "create_linear_issue").output_schema
+    assert schema is not None
+
+    answers = [variant["$ref"] for variant in schema["properties"]["result"]["anyOf"]]
+    assert answers == [
+        f"#/$defs/{name}"
+        for name in (
+            "InputRequiredResponse",
+            "ApprovedResponse",
+            "CreateLinearIssueSuccess",
+            "ExistingSourceCaseResponse",
+            "RejectedResponse",
+        )
+    ]
+    issue = schema["$defs"]["ExistingSourceCaseResponse"]["properties"]["issue"]
+    assert {"$ref": "#/$defs/LinearIssue"} in issue["anyOf"]
+
+
 def test_the_policy_is_one_resource_with_no_variants(tmp_path: Path) -> None:
     """Lists resources and templates and checks the routing policy is the only resource and that
     no template offers variants of it: there is one policy until a team brings rules of its own.
