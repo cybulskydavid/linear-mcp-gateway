@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import PlainTextResponse
 
-from proxy.governance.service import ProxyService
+from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
 from proxy.models import (
     AUDIT_TRAIL_CURSOR_MAX,

@@ -17,8 +17,8 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.operation import identify
 from proxy.errors import IN_FLIGHT_DETAIL, OperationConflict, OperationInFlight
-from proxy.governance.operation import identify
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.integrations.linear.models import AdapterIssue
@@ -142,7 +142,7 @@ def test_durable_claim_prevents_concurrent_and_uncertain_reexecution(tmp_path, c
     )
     adapter.create_issue.side_effect = TimeoutError("lost response")
     with (
-        caplog.at_level(logging.ERROR, logger="proxy.governance.execution"),
+        caplog.at_level(logging.ERROR, logger="proxy.core.execution"),
         pytest.raises(OperationConflict, match="unknown"),
     ):
         service.proposals.create_linear_issue(request=request, caller=caller)

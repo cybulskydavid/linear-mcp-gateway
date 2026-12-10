@@ -13,6 +13,18 @@ from datetime import timedelta
 
 from opentelemetry import trace
 
+from proxy.core import audit
+from proxy.core.audit import record_event, trace_id
+from proxy.core.execution import OperationExecution
+from proxy.core.operation import (
+    IN_FLIGHT_STATES,
+    OperationIdentity,
+    case_issue_id,
+    created_issue,
+    identify,
+    operation_payload,
+)
+from proxy.core.runs import Runs
 from proxy.errors import (
     ApprovalError,
     ApprovalPending,
@@ -21,18 +33,6 @@ from proxy.errors import (
     OperationConflict,
     OperationInFlight,
 )
-from proxy.governance import audit
-from proxy.governance.audit import record_event, trace_id
-from proxy.governance.execution import OperationExecution
-from proxy.governance.operation import (
-    IN_FLIGHT_STATES,
-    OperationIdentity,
-    case_issue_id,
-    created_issue,
-    identify,
-    operation_payload,
-)
-from proxy.governance.runs import Runs
 from proxy.identity.persons import CallerIdentity
 from proxy.models import (
     ApprovedResponse,

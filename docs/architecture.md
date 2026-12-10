@@ -49,20 +49,20 @@ All of it is in `components/enterprise-mcp-proxy`, the code under `src/proxy` an
 
 | Operation | Code | Tests |
 |---|---|---|
-| An agent proposes a creation | `governance/proposals.py`: `create_linear_issue`, `_require_approval` | `test_proposals.py`, `test_source_cases.py` |
-| An operator decides | `interfaces/operator_web/actions.py`, then `governance/decisions.py`: `approve` and `reject`, both through `_decide` | `test_decisions.py`, `test_operator_sign_in.py` |
-| The issue is created, tried again or reconciled | `governance/execution.py`: `run`, `resume`; `governance/settlement.py`: `reconcile`, `close` | `test_execution.py`, `test_approval_retry.py` |
+| An agent proposes a creation | `core/proposals.py`: `create_linear_issue`, `_require_approval` | `test_proposals.py`, `test_source_cases.py` |
+| An operator decides | `interfaces/operator_web/actions.py`, then `core/decisions.py`: `approve` and `reject`, both through `_decide` | `test_decisions.py`, `test_operator_sign_in.py` |
+| The issue is created, tried again or reconciled | `core/execution.py`: `run`, `resume`; `core/settlement.py`: `reconcile`, `close` | `test_execution.py`, `test_approval_retry.py` |
 | All three, with a lost answer | | `test_operation_lifecycle.py` |
 
 **An operator approved, and the call to Linear failed. May it be tried again?** That is decided in
-`governance/execution.py`, in `_create_issue_once`, and nowhere else. It asks one question: is the failure a
+`core/execution.py`, in `_create_issue_once`, and nowhere else. It asks one question: is the failure a
 `LinearUnavailable`? An adapter raises that only when Linear certainly acted on nothing; which
 failures those are is `_NOT_SENT` in `integrations/linear/linear.py`, plus a credential that could not be
 obtained. If so, the claim is released and the approval is tried again. Anything else leaves the
 operation `unknown` for an operator.
 
-`governance/operation.py` derives what identifies an operation, `integrations/linear/operation_identity.py` how
-Linear knows it, `persistence/transaction.py` holds every change of its state, and `governance/audit.py`
+`core/operation.py` derives what identifies an operation, `integrations/linear/operation_identity.py` how
+Linear knows it, `persistence/transaction.py` holds every change of its state, and `core/audit.py`
 names and writes the events.
 
 The code is in packages, by what they are responsible for:
@@ -70,7 +70,7 @@ The code is in packages, by what they are responsible for:
 | Package | Responsibility |
 |---|---|
 | `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `actions.py` what they do) |
-| `governance/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
+| `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
 | `integrations/linear/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
@@ -82,15 +82,15 @@ At the top are what composes and configures the gateway (`server.py`, `settings.
 (`models.py`) and the failures they share (`errors.py`), and the two commands: `admin.py`, the
 operator's commands on the database, and `linear_check.py`.
 
-The packages depend one way: `interfaces` on everything below it, `governance` on `identity`,
-`integrations`, `persistence` and `observability`, and none of those on `governance`. The import contracts
+The packages depend one way: `interfaces` on everything below it, `core` on `identity`,
+`integrations`, `persistence` and `observability`, and none of those on `core`. The import contracts
 in `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
 ### Target layout, before 1.0.0
 
 The packages above grew around one operation, creating a Linear issue, and Linear runs through
-the core. `governance/execution.py` calls the Linear adapter, the audit events are named after the
+the core. `core/execution.py` calls the Linear adapter, the audit events are named after the
 tool. The schema's names no longer say Linear: an operation's `target_id`, a source case's
 `target_scope`, and `integration_backoff`, one hold per integration. Before 1.0.0 the code
 moves to the layout below. Until a step has landed, the tables above describe the code.
@@ -612,7 +612,7 @@ PostgreSQL's largest `bigint`, 2^63 - 1, and anything else is refused as invalid
 tool returns the trail: the model has no use for it, and the people who do read it from the spans
 or from this endpoint.
 
-The events, by type (`governance/audit.py` and `governance/service.py`):
+The events, by type (`core/audit.py` and `core/service.py`):
 
 | Event | Written when |
 |---|---|

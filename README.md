@@ -85,7 +85,7 @@ The code is in
 
 | Question | Answer |
 |---|---|
-| What keeps one approval from creating two issues? | [`governance/execution.py`](components/enterprise-mcp-proxy/src/proxy/governance/execution.py), `run`: the claim is committed before Linear is called, whoever starts the execution, on whichever replica |
+| What keeps one approval from creating two issues? | [`core/execution.py`](components/enterprise-mcp-proxy/src/proxy/core/execution.py), `run`: the claim is committed before Linear is called, whoever starts the execution, on whichever replica |
 | Linear failed. May it be tried again? | the same file, `_create_issue_once`: only if Linear certainly acted on nothing |
 | Why does a restored backup authorize nothing? | [`admin.py`](components/enterprise-mcp-proxy/src/proxy/admin.py), `retire-open-proposals`: it cannot know what was executed after it was taken |
 | Can slow calls to Linear make an approval expire? | [`operator_web/actions.py`](components/enterprise-mcp-proxy/src/proxy/interfaces/operator_web/actions.py): the decision is recorded before anything waits for Linear |

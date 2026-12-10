@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.operation import case_issue_id
 from proxy.errors import ApprovalError
-from proxy.governance.operation import case_issue_id
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalPayload, CreateLinearIssueRequest
 from proxy.persistence import SourceCaseKey, StoredOperation

@@ -23,8 +23,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from proxy.governance.audit import record_event
-from proxy.governance.service import ProxyService
+from proxy.core.audit import record_event
+from proxy.core.service import ProxyService
 from proxy.integrations.linear.errors import LinearIssueNotFound
 from proxy.integrations.linear.linear_config import LinearSettings
 from proxy.integrations.linear.models import AdapterIssue

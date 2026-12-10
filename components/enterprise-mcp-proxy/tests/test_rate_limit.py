@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from proxy.core.rate_limit import ToolCallLimiter
 from proxy.errors import RateLimited
-from proxy.governance.rate_limit import ToolCallLimiter
 from support.gateway_helpers import agent_client, call_tool, gateway_settings, gateway_store
 
 

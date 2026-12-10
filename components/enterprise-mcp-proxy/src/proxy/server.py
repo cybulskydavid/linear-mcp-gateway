@@ -15,8 +15,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from proxy import __version__
 from proxy.background.notifications import AttentionMonitor, WebhookNotifier
 from proxy.background.resumption import ApprovalResumer
+from proxy.core.service import ProxyService
 from proxy.errors import ProxyError
-from proxy.governance.service import ProxyService
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.oidc import OidcClient
 from proxy.integrations.linear.base import LinearAdapter

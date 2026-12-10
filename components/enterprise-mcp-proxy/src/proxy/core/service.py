@@ -7,13 +7,13 @@ is `settlement`. All four are in this package.
 
 from __future__ import annotations
 
-from proxy.governance.audit import record_event, trace_id
-from proxy.governance.decisions import OperatorDecisions
-from proxy.governance.execution import OperationExecution
-from proxy.governance.policy import load_policy
-from proxy.governance.proposals import ProposalIntake
-from proxy.governance.runs import Runs
-from proxy.governance.settlement import OperationSettlement
+from proxy.core.audit import record_event, trace_id
+from proxy.core.decisions import OperatorDecisions
+from proxy.core.execution import OperationExecution
+from proxy.core.policy import load_policy
+from proxy.core.proposals import ProposalIntake
+from proxy.core.runs import Runs
+from proxy.core.settlement import OperationSettlement
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.base import LinearAdapter
 from proxy.models import (

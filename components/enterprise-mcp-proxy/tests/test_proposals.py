@@ -9,8 +9,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.governance import operation
-from proxy.governance.operation import identify
+from proxy.core import operation
+from proxy.core.operation import identify
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
 from proxy.persistence import ProxyStore, StoredOperation

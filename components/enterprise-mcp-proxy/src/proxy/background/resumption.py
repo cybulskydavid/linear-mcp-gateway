@@ -10,7 +10,7 @@ import anyio
 from anyio.abc import TaskGroup
 
 from proxy.background.notifications import AttentionMonitor
-from proxy.governance.execution import OperationExecution
+from proxy.core.execution import OperationExecution
 
 _logger = logging.getLogger(__name__)
 

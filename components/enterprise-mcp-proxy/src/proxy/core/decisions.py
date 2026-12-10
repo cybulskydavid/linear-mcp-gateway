@@ -1,7 +1,7 @@
 """What operators see of the gateway's operations, and what they decide about them.
 
 A decision is only recorded here. Carrying an approved operation out in Linear is
-`proxy.governance.execution`, and settling an outcome nobody saw is `proxy.governance.settlement`.
+`proxy.core.execution`, and settling an outcome nobody saw is `proxy.core.settlement`.
 """
 
 from __future__ import annotations
@@ -13,6 +13,17 @@ from typing import Literal
 from opentelemetry import trace
 from pydantic import ValidationError
 
+from proxy.core import audit, measures
+from proxy.core.audit import record_event
+from proxy.core.execution import OperationExecution
+from proxy.core.operation import (
+    created_issue,
+    describe_target,
+    is_served,
+    served_target,
+    stored_request,
+)
+from proxy.core.paging import parse_queue_cursor, queue_cursor
 from proxy.errors import (
     LinearBusy,
     LinearCredentialRefused,
@@ -22,17 +33,6 @@ from proxy.errors import (
     ProposalNotFound,
     ProxyError,
 )
-from proxy.governance import audit, measures
-from proxy.governance.audit import record_event
-from proxy.governance.execution import OperationExecution
-from proxy.governance.operation import (
-    created_issue,
-    describe_target,
-    is_served,
-    served_target,
-    stored_request,
-)
-from proxy.governance.paging import parse_queue_cursor, queue_cursor
 from proxy.identity.persons import same_person
 from proxy.models import (
     ApprovalDecision,

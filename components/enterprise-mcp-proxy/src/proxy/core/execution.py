@@ -9,7 +9,7 @@ Whether a failed call may be tried again is decided in one place, `_create_issue
 - the adapter raises `LinearUnavailable` only when Linear certainly acted on nothing. The claim is
   released and the approval stands, so the next pass or retry tries again;
 - any other failure may follow a request Linear received. The operation becomes `unknown`, which
-  nothing retries, until an operator settles it in `proxy.governance.settlement`.
+  nothing retries, until an operator settles it in `proxy.core.settlement`.
 """
 
 from __future__ import annotations
@@ -21,20 +21,20 @@ from typing import Any, Literal
 
 from opentelemetry import trace
 
+from proxy.core import audit
+from proxy.core.audit import record_event, trace_id
+from proxy.core.operation import (
+    OperationIdentity,
+    is_served,
+    readable_request,
+    stored_request,
+)
 from proxy.errors import (
     LinearBusy,
     LinearCredentialRefused,
     LinearUnreachable,
     OperationConflict,
     OperationInFlight,
-)
-from proxy.governance import audit
-from proxy.governance.audit import record_event, trace_id
-from proxy.governance.operation import (
-    OperationIdentity,
-    is_served,
-    readable_request,
-    stored_request,
 )
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.base import LinearAdapter
