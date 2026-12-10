@@ -705,8 +705,8 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
     """Loses Linear's answer to a creation, then reconciles it through a gateway that has since been
     configured for another team.
 
-    Checks it is refused before any issue is read: what that gateway's Linear holds says nothing
-    about an approval given for another target.
+    Checks it is refused, in full, before any issue is read: what that gateway's Linear holds says
+    nothing about an approval given for another target.
     """
     service = gateway_service(gateway_settings(tmp_path))
     caller = CallerIdentity(user_id=AGENT_ID)
@@ -722,7 +722,7 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
     elsewhere = gateway_service(moved)
     with (
         patch.object(MockLinearAdapter, "get_issue") as read,
-        pytest.raises(OperationConflict, match="Could not verify"),
+        pytest.raises(OperationConflict, match="Could not verify") as refused,
     ):
         elsewhere.settlement.reconcile(
             approval_request_id=approval_id,
@@ -730,6 +730,9 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
             approver_id=OPERATOR_ID,
         )
     read.assert_not_called()
+    assert str(refused.value) == (
+        "Could not verify the existing Linear issue; operation remains blocked"
+    )
 
 
 def _target_of(service: Any, approval_id: str) -> str:
