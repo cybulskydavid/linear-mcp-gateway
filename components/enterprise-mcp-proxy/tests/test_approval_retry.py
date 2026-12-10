@@ -771,6 +771,11 @@ _AGENT_TOLD = {
     ),
 }
 _OPERATOR_TOLD = {
+    "unreachable": (
+        "Approved, but not carried out: Linear could not be called or refused the gateway's "
+        "credential, or the proposal no longer matches this gateway's Linear target. The gateway "
+        "keeps trying until the proposal expires."
+    ),
     "credential": (
         "Approved, but not carried out: Linear refused the gateway's credential and created "
         "nothing. Fix the credential and deploy the gateway again; it carries the approval out "
@@ -825,6 +830,5 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
                 )
 
     assert answer.status == "approved"
-    if refusal in _OPERATOR_TOLD:
-        assert answer.message == _OPERATOR_TOLD[refusal]
+    assert answer.message == _OPERATOR_TOLD[refusal]
     assert str(refused.value) == _AGENT_TOLD[refusal]
