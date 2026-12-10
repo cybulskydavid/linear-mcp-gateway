@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine, make_url, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
@@ -548,6 +549,37 @@ def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> 
     ) == [("credential_refused", until, 4)]
 
 
+def _stored_before_target_names(engine: Engine, until: datetime) -> None:
+    """Migrates to the revision before the renames and stores, the way it did, an operation
+    without naming its tool, a set-aside proposal, a source case and a hold on Linear."""
+    migrate(engine, "0005")
+    with engine.begin() as connection:
+        for statement in (
+            "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, "
+            "request_hash, state, created_at, linear_issue_id) VALUES ('operation-a', "
+            "'approval-a', 'agent', 'hash', 'unknown', now(), 'issue-a')",
+            "INSERT INTO past_proposals (idempotency_key, approval_request_id, caller_id, "
+            "request_hash, state, created_at, replaced_at, linear_issue_id) VALUES "
+            "('operation-a', 'approval-before', 'agent', 'hash', 'pending_approval', now(), "
+            "now(), 'issue-a')",
+            "INSERT INTO source_cases (caller_id, linear_team_id, source_system, "
+            "source_case_id, idempotency_key, bound_at) VALUES ('agent', 'team-a', "
+            "'pagerduty', 'case-a', 'operation-a', now())",
+            "UPDATE linear_backoff SET refusal = 'rate_limited', retry_at = :until, "
+            "credential_refusals = 3",
+        ):
+            connection.execute(text(statement), {"until": until})
+
+
+def _downgrade(engine: Engine, revision: str) -> None:
+    """Takes the schema down to `revision`, which the gateway itself never does."""
+    config = Config()
+    config.set_main_option("script_location", "proxy:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, revision)
+
+
 def test_names_that_say_nothing_of_linear_keep_every_stored_value() -> None:
     """Migrates a database to the revision before the renames and stores, the way that revision
     did, an operation without naming its tool, a set-aside proposal, a source case and a hold on
@@ -560,23 +592,7 @@ def test_names_that_say_nothing_of_linear_keep_every_stored_value() -> None:
     engine = database_engine(postgres.empty_database(), pool_size=1)
     until = datetime(2030, 1, 1, tzinfo=UTC)
     try:
-        migrate(engine, "0005")
-        with engine.begin() as connection:
-            for statement in (
-                "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, "
-                "request_hash, state, created_at, linear_issue_id) VALUES ('operation-a', "
-                "'approval-a', 'agent', 'hash', 'unknown', now(), 'issue-a')",
-                "INSERT INTO past_proposals (idempotency_key, approval_request_id, caller_id, "
-                "request_hash, state, created_at, replaced_at, linear_issue_id) VALUES "
-                "('operation-a', 'approval-before', 'agent', 'hash', 'pending_approval', now(), "
-                "now(), 'issue-a')",
-                "INSERT INTO source_cases (caller_id, linear_team_id, source_system, "
-                "source_case_id, idempotency_key, bound_at) VALUES ('agent', 'team-a', "
-                "'pagerduty', 'case-a', 'operation-a', now())",
-                "UPDATE linear_backoff SET refusal = 'rate_limited', retry_at = :until, "
-                "credential_refusals = 3",
-            ):
-                connection.execute(text(statement), {"until": until})
+        _stored_before_target_names(engine, until)
         set_aside = _rows(engine, "past_proposals")
         migrate(engine)
 
@@ -603,6 +619,63 @@ def test_names_that_say_nothing_of_linear_keep_every_stored_value() -> None:
                     "now(), 'issue-b')"
                 )
             )
+    finally:
+        engine.dispose()
+
+
+def test_going_back_below_the_target_names_keeps_linear_s_values() -> None:
+    """Stores rows before the renames, migrates to the head, adds a hold for another integration,
+    then takes the schema back to the revision before and up again.
+
+    Checks that below, every value is under its old name, the tool has its default again and
+    Linear's hold is the one row; and that up again, the values are as they were at the head.
+    The other integration's hold is lost going down, as the revision says.
+    """
+    engine = database_engine(postgres.empty_database(), pool_size=1)
+    until = datetime(2030, 1, 1, tzinfo=UTC)
+    try:
+        _stored_before_target_names(engine, until)
+        migrate(engine)
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO integration_backoff (integration, refusal) "
+                    "VALUES ('another', 'rate_limited')"
+                )
+            )
+        set_aside = _rows(engine, "past_proposals")
+
+        _downgrade(engine, "0005")
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT tool_name, linear_issue_id FROM operations")
+            ).all() == [("create_linear_issue", "issue-a")]
+            assert connection.execute(text("SELECT linear_team_id FROM source_cases")).all() == [
+                ("team-a",)
+            ]
+            assert connection.execute(
+                text("SELECT id, refusal, retry_at, credential_refusals FROM linear_backoff")
+            ).all() == [(1, "rate_limited", until, 3)]
+            assert connection.execute(
+                text(
+                    "SELECT table_name, column_default FROM information_schema.columns "
+                    "WHERE column_name = 'tool_name' ORDER BY table_name"
+                )
+            ).all() == [
+                ("operations", "'create_linear_issue'::text"),
+                ("past_proposals", "'create_linear_issue'::text"),
+            ]
+        assert _rows(engine, "past_proposals") == set_aside
+
+        migrate(engine)
+        with engine.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT integration, refusal, retry_at, credential_refusals "
+                    "FROM integration_backoff"
+                )
+            ).all() == [("linear", "rate_limited", until, 3)]
+        assert _rows(engine, "past_proposals") == set_aside
     finally:
         engine.dispose()
 
