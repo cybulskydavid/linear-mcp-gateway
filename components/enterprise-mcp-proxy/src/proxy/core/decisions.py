@@ -23,8 +23,8 @@ from proxy.core.operation import (
 )
 from proxy.core.paging import parse_queue_cursor, queue_cursor
 from proxy.errors import (
-    LinearBusy,
-    LinearCredentialRefused,
+    NotSentCredentialRefused,
+    NotSentRateLimited,
     NotServed,
     OperationConflict,
     OwnProposal,
@@ -84,18 +84,18 @@ _SET_ASIDE = (
 )
 
 _CREDENTIAL_REFUSED = (
-    "Approved, but not carried out: Linear refused the gateway's credential and created nothing. "
-    "Fix the credential and deploy the gateway again; it carries the approval out when it starts, "
-    "if the proposal has not expired by then."
+    "Approved, but not carried out: {integration} refused the gateway's credential and created "
+    "nothing. Fix the credential and deploy the gateway again; it carries the approval out when it "
+    "starts, if the proposal has not expired by then."
 )
 
-_LINEAR_BUSY = (
-    "Approved, but not carried out yet: Linear's rate limit is reached, and nothing was created. "
-    "The gateway tries again when Linear allows it, until the proposal expires."
+_RATE_LIMITED = (
+    "Approved, but not carried out yet: {integration}'s rate limit is reached, and nothing was "
+    "created. The gateway tries again when {integration} allows it, until the proposal expires."
 )
 _NOT_CARRIED_OUT: dict[type, str] = {
-    LinearCredentialRefused: _CREDENTIAL_REFUSED,
-    LinearBusy: _LINEAR_BUSY,
+    NotSentCredentialRefused: _CREDENTIAL_REFUSED,
+    NotSentRateLimited: _RATE_LIMITED,
 }
 
 
@@ -238,8 +238,9 @@ class OperatorDecisions:
         blocked = self.execution.run_stored(approval_request_id)
         outcome = self.approval_status(approval_request_id)
         message = _NOT_CARRIED_OUT.get(type(blocked))
-        if outcome.status == "approved" and message is not None:
-            return outcome.model_copy(update={"message": message})
+        if outcome.status == "approved" and blocked is not None and message is not None:
+            text = message.format(integration=blocked.integration)
+            return outcome.model_copy(update={"message": text})
         return outcome
 
     def is_own_proposal(self, proposal: StoredOperation, approver_id: str) -> bool:

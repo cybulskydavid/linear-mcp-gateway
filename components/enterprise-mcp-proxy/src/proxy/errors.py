@@ -130,36 +130,38 @@ class NotServed(OperationConflict):
         )
 
 
-class LinearUnreachable(OperationConflict):
-    """Linear could not be called, so nothing was sent and the operation was not started."""
+class NotSent(OperationConflict):
+    """The integration could not be called, so nothing was sent and the operation was not
+    started. The message names the integration as people know it."""
 
-    detail = (
-        "Linear cannot be called right now, so nothing was sent and the operation was not "
+    template = (
+        "{integration} cannot be called right now, so nothing was sent and the operation was not "
         "started. The approval still stands, and the gateway keeps trying until it expires; "
         "repeat this call later for the result."
     )
 
-    def __init__(self) -> None:
-        super().__init__(self.detail)
+    def __init__(self, integration: str) -> None:
+        super().__init__(self.template.format(integration=integration))
+        self.integration = integration
 
 
-class LinearCredentialRefused(LinearUnreachable):
-    """Linear refused the gateway's credential, so nothing was created."""
+class NotSentCredentialRefused(NotSent):
+    """The integration refused the gateway's credential, so nothing was created."""
 
-    detail = (
-        "Linear refused the gateway's credential, so nothing was created. The approval still "
-        "stands until it expires. Somebody has to fix the credential; repeating this call sooner "
-        "does not help."
+    template = (
+        "{integration} refused the gateway's credential, so nothing was created. The approval "
+        "still stands until it expires. Somebody has to fix the credential; repeating this call "
+        "sooner does not help."
     )
 
 
-class LinearBusy(LinearUnreachable):
-    """Linear's rate limiter refused the request, so nothing was created."""
+class NotSentRateLimited(NotSent):
+    """The integration's rate limiter refused the request, so nothing was created."""
 
-    detail = (
-        "Linear's rate limit is reached, so nothing was created. The approval still stands until "
-        "it expires, and the gateway tries again when Linear allows it; repeat this call later for "
-        "the result."
+    template = (
+        "{integration}'s rate limit is reached, so nothing was created. The approval still stands "
+        "until it expires, and the gateway tries again when {integration} allows it; repeat this "
+        "call later for the result."
     )
 
 

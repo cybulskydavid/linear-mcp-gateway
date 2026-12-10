@@ -98,6 +98,7 @@ class CreateLinearIssue:
 
     tool_name = "create_linear_issue"
     integration = "linear"
+    integration_name = "Linear"
 
     def __init__(self, *, adapter: LinearAdapter, team_id: str) -> None:
         self._adapter = adapter
