@@ -71,6 +71,28 @@ def test_trace_endpoint_includes_key_governance_events(client: TestClient) -> No
 
 
 @pytest.mark.named_runs
+def test_a_search_is_recorded_with_its_query_and_how_many_issues_it_found(
+    client: TestClient,
+) -> None:
+    """Searches with a limit below what Linear holds, then reads the run back.
+
+    Checks the search's event records the query and the number of issues returned, which is what
+    the trail says the agent saw.
+    """
+    run_id = "run-search-trail"
+    call_tool(client, "read_policy", {"run_id": run_id})
+    found = call_tool(
+        client, "search_linear_issues", {"run_id": run_id, "query": "checkout", "limit": 2}
+    )
+
+    events = client.get(f"/trace/{run_id}", headers=as_agent()).json()["events"]
+    (search,) = [e for e in events if e["event_type"] == "tool.search_linear_issues"]
+    assert len(found["issues"]) == 2
+    assert search["details"]["query"] == "checkout"
+    assert search["details"]["count"] == "2"
+
+
+@pytest.mark.named_runs
 def test_the_trail_records_the_protocol_version_of_each_mcp_call(client: TestClient) -> None:
     """Proposes and approves a creation, then reads the run through `GET /trace/{run_id}`.
 

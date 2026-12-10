@@ -91,6 +91,35 @@ def test_a_database_without_the_schema_is_refused_until_it_is_migrated() -> None
     assert _revision(url) == head
 
 
+def test_a_database_at_a_revision_this_image_does_not_hold_is_refused() -> None:
+    """Migrates a database, then marks it as at a revision this image does not hold, as a later
+    version leaves it, and so do another branch and a hand-written one, and opens a store on it
+    and migrates it.
+
+    Checks both refuse it, say only that the image does not hold the revision, and give the way
+    back for the case a later version migrated it, rather than advise a migration that cannot go
+    back; and that the migration leaves the database as it was.
+    """
+    url = postgres.empty_database()
+    _migrate(url)
+    engine = database_engine(url, pool_size=1)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE alembic_version SET version_num = 'f00dfeedbeef'"))
+        unknown = (
+            r"revision f00dfeedbeef, which this gateway's image does not hold.*"
+            r"If a later version of the gateway migrated it.*restore the backup.*"
+            r"Otherwise find out where the revision came from"
+        )
+        with pytest.raises(StateDatabaseNotReady, match=unknown):
+            ProxyStore(postgres.gateway_url(url))
+        with pytest.raises(StateDatabaseNotReady, match=unknown):
+            migrate(engine, gateway_role=postgres.GATEWAY_ROLE)
+    finally:
+        engine.dispose()
+    assert _revision(url) == "f00dfeedbeef"
+
+
 @pytest.mark.named_runs
 def test_a_postgres_url_the_settings_accept_is_one_the_gateway_runs_on(tmp_path: Path) -> None:
     """Configures the database as `postgres://`, the spelling the settings accept beside
