@@ -737,7 +737,8 @@ def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, d
     unchanged.
 
     Checks the gateway does not start and `check` fails, both naming the table, and that after the
-    statements the operations document gives for it the gateway starts again.
+    statements the operations document gives for it the gateway starts again and the table refuses
+    a delete.
     """
     url = gateway_settings(tmp_path).database_url.get_secret_value()
     engine = database_engine(postgres.owner_url(url), pool_size=1)
@@ -752,10 +753,14 @@ def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, d
     assert checked.returncode == 1 and "does not fire always" in checked.stderr
 
     engine = database_engine(postgres.owner_url(url), pool_size=1)
-    with engine.begin() as connection:
-        # No parameters, so the `%` of the function's message is not read as a placeholder.
-        connection.execution_options(no_parameters=True).exec_driver_sql(
-            _documented_trigger_repair()
-        )
-    engine.dispose()
-    ProxyStore(url).close()
+    try:
+        with engine.begin() as connection:
+            # No parameters, so the `%` of the function's message is not read as a placeholder.
+            connection.execution_options(no_parameters=True).exec_driver_sql(
+                _documented_trigger_repair()
+            )
+        ProxyStore(url).close()
+        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+            connection.execute(text(f"DELETE FROM {table}"))
+    finally:
+        engine.dispose()

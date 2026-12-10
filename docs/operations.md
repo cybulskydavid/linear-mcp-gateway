@@ -469,8 +469,10 @@ in every session, the owner's and a replication session included. They stop an a
 database's administrators: the owner and a superuser can disable or drop them, and `ALTER TABLE` and
 `DROP TABLE`, which no such trigger sees, can rewrite or remove the trail. Restrict who holds those.
 
-A replica refuses a database where a trigger is missing or does not fire always. Unless the database
-was just restored, find out who changed it, and then set the triggers up again as the schema's owner:
+A replica refuses a database where a trigger is missing or does not fire always. A restore of data
+only with `pg_restore --disable-triggers` leaves both so: it enables them again the ordinary way.
+Unless the database was just restored, find out who changed it, and then set the triggers up again
+as the schema's owner:
 
 ```sql
 CREATE OR REPLACE FUNCTION refuse_audit_change() RETURNS trigger LANGUAGE plpgsql AS
