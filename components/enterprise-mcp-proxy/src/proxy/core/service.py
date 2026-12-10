@@ -7,7 +7,7 @@ is `settlement`. All four are in this package.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeVar
 
 from proxy.core.audit import record_event, trace_id
 from proxy.core.decisions import OperatorDecisions
@@ -33,6 +33,10 @@ from proxy.models import (
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 
+# What the creation's call made. Bound when the service is put together, so `proxy.server` cannot
+# give it a kind whose `execute` returns what its `outcome` does not take.
+FoundT = TypeVar("FoundT")
+
 
 class ProxyService:
     """Answers the agents' read-only operations, and puts the gateway's parts together.
@@ -47,13 +51,17 @@ class ProxyService:
         settings: ProxySettings,
         store: ProxyStore,
         adapter: LinearAdapter,
-        creation: OperationKind[Any, CreateLinearIssueSuccess],
+        creation: OperationKind[FoundT, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store
         self.adapter = adapter
-        self.execution = OperationExecution(settings=settings, store=store, kind=creation)
-        self.settlement = OperationSettlement(settings=settings, store=store, kind=creation)
+        self.execution: OperationExecution[Any, CreateLinearIssueSuccess] = OperationExecution(
+            settings=settings, store=store, kind=creation
+        )
+        self.settlement: OperationSettlement[Any] = OperationSettlement(
+            settings=settings, store=store, kind=creation
+        )
         self.decisions = OperatorDecisions(settings=settings, store=store, execution=self.execution)
         self.runs = Runs(store)
         self.proposals = ProposalIntake(
