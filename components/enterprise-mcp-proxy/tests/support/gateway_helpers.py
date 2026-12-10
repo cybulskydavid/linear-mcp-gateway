@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import httpx2
 from fastapi import FastAPI
@@ -30,6 +31,7 @@ from proxy.integrations.linear.linear_config import LinearSettings
 from proxy.integrations.linear.models import AdapterIssue
 from proxy.interfaces.mcp_layer import create_mcp_server
 from proxy.models import RUN_ID_META_KEY
+from proxy.operations.create_linear_issue.kind import CreateLinearIssue
 from proxy.persistence import ProxyStore, StoredOperation, database_engine
 from proxy.server import build_service, create_app
 from proxy.settings import ProxySettings
@@ -180,6 +182,23 @@ def approve_in_store(store: ProxyStore, approval_id: str) -> None:
         approver_id=OPERATOR_ID,
         justification="Reviewed it",
     )
+
+
+# The creation's integration as it is, and under another name: a text that names Linear by itself,
+# rather than through the operation's kind, says the wrong service under the second.
+INTEGRATIONS = ("Linear", "Tracker")
+
+
+@contextmanager
+def integration_named(name: str) -> Iterator[None]:
+    """Has the creation's kind call its integration `name`."""
+    with patch.object(CreateLinearIssue, "integration_name", name):
+        yield
+
+
+def naming(text: str, integration: str) -> str:
+    """`text`, which names Linear, as it reads when the operation's integration is `integration`."""
+    return text.replace("Linear", integration)
 
 
 def linear_holding(*issues: AdapterIssue) -> Callable[[Any, str], AdapterIssue]:

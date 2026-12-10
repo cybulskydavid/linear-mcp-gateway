@@ -38,10 +38,11 @@ _logger = logging.getLogger(__name__)
 # read what it found cannot disagree.
 FoundT = TypeVar("FoundT")
 
-_UNVERIFIABLE_ISSUE = "Could not verify the existing Linear issue; operation remains blocked"
+# Each names the operation's integration where it says `{integration}`.
+_UNVERIFIABLE_ISSUE = "Could not verify the existing {integration} issue; operation remains blocked"
 _NO_SUCH_ISSUE = (
-    "Linear has no issue under that id that the gateway can see; operation remains blocked. If you "
-    "have made sure there is none, close the operation without an issue."
+    "{integration} has no issue under that id that the gateway can see; operation remains blocked. "
+    "If you have made sure there is none, close the operation without an issue."
 )
 _NOT_OURS = (
     "Issue does not match the approved operation: it does not have the id the gateway gave its "
@@ -129,8 +130,8 @@ class OperationSettlement(Generic[FoundT]):
         proposal = self._in_flight(approval_request_id, "closed")
         claimed_before = datetime.now(UTC) - LONGEST_CALL
         too_soon = OperationConflict(
-            "The operation was sent to Linear less than five minutes ago, and an answer may still "
-            "come. Try again later."
+            f"The operation was sent to {self._kind.integration_name} less than five minutes ago, "
+            "and an answer may still come. Try again later."
         )
         if proposal.used_at is None or proposal.used_at > claimed_before:
             raise too_soon
@@ -140,8 +141,9 @@ class OperationSettlement(Generic[FoundT]):
             raise OperationConflict(f"{unverifiable}. It is closed only after looking") from None
         if issue is not None:
             raise OperationConflict(
-                f"Linear has the issue this operation created: {self._kind.describe(issue)}. "
-                "Reconcile the operation with it instead of closing it."
+                f"{self._kind.integration_name} has the issue this operation created: "
+                f"{self._kind.describe(issue)}. Reconcile the operation with it instead of closing "
+                "it."
             )
         with self._store.transaction() as transaction:
             if not transaction.close_operation(
@@ -176,7 +178,7 @@ class OperationSettlement(Generic[FoundT]):
         """Read an issue back from Linear, or refuse, which leaves the operation blocked."""
         issue = self._find_issue(proposal=proposal, issue_id=issue_id)
         if issue is None:
-            raise OperationConflict(_NO_SUCH_ISSUE)
+            raise OperationConflict(_NO_SUCH_ISSUE.format(integration=self._kind.integration_name))
         return issue
 
     def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT | None:
@@ -187,7 +189,9 @@ class OperationSettlement(Generic[FoundT]):
         """
         request = stored_request(proposal, self._kind)
         if not is_served(request, self._kind.served_target):
-            raise OperationConflict(_UNVERIFIABLE_ISSUE)
+            raise OperationConflict(
+                _UNVERIFIABLE_ISSUE.format(integration=self._kind.integration_name)
+            )
 
         try:
             return self._kind.find(issue_id)
@@ -203,4 +207,6 @@ class OperationSettlement(Generic[FoundT]):
                 type(exc).__name__,
                 proposal.idempotency_key,
             )
-            raise OperationConflict(_UNVERIFIABLE_ISSUE) from None
+            raise OperationConflict(
+                _UNVERIFIABLE_ISSUE.format(integration=self._kind.integration_name)
+            ) from None

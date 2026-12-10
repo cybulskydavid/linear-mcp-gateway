@@ -30,6 +30,7 @@ from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 from support.gateway_helpers import (
     ANOTHER_TEAM,
+    INTEGRATIONS,
     OPERATOR_ID,
     MockLinearAdapter,
     agent_client,
@@ -44,7 +45,9 @@ from support.gateway_helpers import (
     gateway_service,
     gateway_settings,
     gateway_store,
+    integration_named,
     linear_settings,
+    naming,
     outcome,
     proposal_payload,
     propose,
@@ -771,6 +774,11 @@ _AGENT_TOLD = {
     ),
 }
 _OPERATOR_TOLD = {
+    "unreachable": (
+        "Approved, but not carried out: Linear could not be called or refused the gateway's "
+        "credential, or the proposal no longer matches this gateway's Linear target. The gateway "
+        "keeps trying until the proposal expires."
+    ),
     "credential": (
         "Approved, but not carried out: Linear refused the gateway's credential and created "
         "nothing. Fix the credential and deploy the gateway again; it carries the approval out "
@@ -783,16 +791,18 @@ _OPERATOR_TOLD = {
 }
 
 
+@pytest.mark.parametrize("integration", INTEGRATIONS)
 @pytest.mark.parametrize("refusal", ["unreachable", "credential", "rate_limit"])
 @pytest.mark.named_runs
 def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
-    tmp_path: Path, refusal: str
+    tmp_path: Path, refusal: str, integration: str
 ) -> None:
     """Approves a proposal while Linear cannot be called, refuses the gateway's credential, or has
     its rate limit reached, then has the agent repeat its call.
 
     Checks the operator's answer to the approval and the agent's refusal say so word for word,
-    naming Linear, both when Linear refuses and when the gateway refuses on its behalf.
+    naming the operation's integration, both when it refuses and when the gateway refuses on its
+    behalf.
     """
     simulated = {"credential": _refusing, "rate_limit": lambda: _limiting("60")}
     unreachable: AbstractContextManager[object] = nullcontext()
@@ -810,6 +820,7 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
         )
     with ExitStack() as opened:
         opened.callback(adapter.close)
+        opened.enter_context(integration_named(integration))
         service = gateway_service(settings, adapter=adapter)
         opened.callback(service.store.close)
         (approval_id,) = _proposals(service, "run-a")
@@ -823,6 +834,5 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
                 service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
 
     assert answer.status == "approved"
-    if refusal in _OPERATOR_TOLD:
-        assert answer.message == _OPERATOR_TOLD[refusal]
-    assert str(refused.value) == _AGENT_TOLD[refusal]
+    assert answer.message == naming(_OPERATOR_TOLD[refusal], integration)
+    assert str(refused.value) == naming(_AGENT_TOLD[refusal], integration)

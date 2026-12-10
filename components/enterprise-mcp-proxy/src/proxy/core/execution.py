@@ -285,8 +285,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
                 # what the operator needs to know. The exception's own text is withheld, because an
                 # adapter error quotes the request back.
                 _logger.error(
-                    "Linear adapter failed; operation left unknown "
+                    "%s adapter failed; operation left unknown "
                     "adapter=%s exception_type=%s run_id=%s key=%s",
+                    self._kind.integration_name,
                     self._kind.client_name,
                     type(exc).__name__,
                     approved["run_id"],
@@ -324,7 +325,8 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         if unreachable is not None:
             raise unreachable
         raise OperationConflict(
-            "Execution outcome is unknown. Do not retry creation; reconcile with Linear."
+            "Execution outcome is unknown. Do not retry creation; reconcile with "
+            f"{self._kind.integration_name}."
         )
 
     def _sent_after_closing(
@@ -358,8 +360,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
                 details=details,
             )
         _logger.error(
-            "A request reached Linear after an operator closed its operation "
+            "A request reached %s after an operator closed its operation "
             "approval_request_id=%s issue_id=%s",
+            self._kind.integration_name,
             proposal.approval_request_id,
             reference if reference is not None else "unknown",
         )
