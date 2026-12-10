@@ -18,6 +18,7 @@ from support.gateway_helpers import (
     call_tool,
     correlation,
     create_issue,
+    for_source,
     gateway_settings,
     gateway_store,
     operator_approve,
@@ -305,3 +306,23 @@ def test_governance_decision_span_records_outcome(client: TestClient, recorded_s
     ]
     assert [span.attributes["governance.outcome"] for span in decisions] == ["input_required"]
     assert decisions[0].attributes["linear.team_id"] == TEAM_ID
+
+
+@pytest.mark.named_runs
+def test_the_decision_span_names_an_existing_case(client: TestClient, recorded_spans) -> None:
+    """Proposes a creation for a source case, then has another run propose for the same case.
+
+    Checks the second `governance.create_linear_issue` span records the `existing_case` outcome.
+    """
+    call_tool(client, "create_linear_issue", for_source("run-a", "Checkout fails"))
+    call_tool(client, "create_linear_issue", for_source("run-b", "Checkout fails again"))
+
+    decisions = [
+        span
+        for span in recorded_spans.get_finished_spans()
+        if span.name == "governance.create_linear_issue"
+    ]
+    assert [span.attributes["governance.outcome"] for span in decisions] == [
+        "input_required",
+        "existing_case",
+    ]
