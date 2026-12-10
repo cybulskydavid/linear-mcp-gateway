@@ -91,12 +91,14 @@ def test_a_database_without_the_schema_is_refused_until_it_is_migrated() -> None
     assert _revision(url) == head
 
 
-def test_a_database_a_later_version_migrated_is_refused_with_the_way_back() -> None:
+def test_a_database_at_a_revision_this_image_does_not_hold_is_refused() -> None:
     """Migrates a database, then marks it as at a revision this image does not hold, as a later
-    version leaves it, and opens a store on it and migrates it.
+    version leaves it, and so do another branch and a hand-written one, and opens a store on it
+    and migrates it.
 
-    Checks both refuse it and say to run the later version or restore the backup, rather than
-    advise a migration that cannot go back, and the migration leaves the database as it was.
+    Checks both refuse it, say only that the image does not hold the revision, and give the way
+    back for the case a later version migrated it, rather than advise a migration that cannot go
+    back; and that the migration leaves the database as it was.
     """
     url = postgres.empty_database()
     _migrate(url)
@@ -104,10 +106,14 @@ def test_a_database_a_later_version_migrated_is_refused_with_the_way_back() -> N
     try:
         with engine.begin() as connection:
             connection.execute(text("UPDATE alembic_version SET version_num = 'f00dfeedbeef'"))
-        later = r"revision f00dfeedbeef, which a later version.*restore the backup"
-        with pytest.raises(StateDatabaseNotReady, match=later):
+        unknown = (
+            r"revision f00dfeedbeef, which this gateway's image does not hold.*"
+            r"If a later version of the gateway migrated it.*restore the backup.*"
+            r"Otherwise find out where the revision came from"
+        )
+        with pytest.raises(StateDatabaseNotReady, match=unknown):
             ProxyStore(postgres.gateway_url(url))
-        with pytest.raises(StateDatabaseNotReady, match=later):
+        with pytest.raises(StateDatabaseNotReady, match=unknown):
             migrate(engine, gateway_role=postgres.GATEWAY_ROLE)
     finally:
         engine.dispose()

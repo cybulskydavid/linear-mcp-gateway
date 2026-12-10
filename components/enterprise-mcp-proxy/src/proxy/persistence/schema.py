@@ -46,15 +46,18 @@ _UNGUARDED_AUDIT = text(
 class StateDatabaseNotReady(RuntimeError):
     """The database is not at the schema this gateway knows."""
 
-    def __init__(self, current: str | None, expected: str, *, later: bool = False) -> None:
-        if later:
-            # A revision this image does not hold was made by a later version, and `migrate` here
-            # cannot take the database back: the schema is never migrated down.
+    def __init__(self, current: str | None, expected: str, *, unknown: bool = False) -> None:
+        if unknown:
+            # All the gateway can establish is that this image does not hold the revision: a later
+            # version's migration leaves one, and so do another branch and a hand-written one. It
+            # cannot migrate from it either way, and the schema is never migrated down.
             message = (
-                f"The state database is at revision {current}, which a later version of the "
-                f"gateway made; this gateway needs revision {expected} and cannot take the "
-                "database back. Run the later version's image, or restore the backup taken "
-                'before the upgrade ("Upgrades" in docs/operations.md).'
+                f"The state database is at revision {current}, which this gateway's image does "
+                f"not hold; it needs revision {expected} and cannot migrate the database from "
+                "there. If a later version of the gateway migrated it, run that version's image, "
+                'or restore the backup taken before the upgrade ("Upgrades" in '
+                "docs/operations.md). Otherwise find out where the revision came from before "
+                "changing anything."
             )
         else:
             state = "has no schema" if current is None else f"is at revision {current}"
@@ -105,9 +108,8 @@ def head_revision() -> str:
     return head
 
 
-def _made_later(revision: str | None) -> bool:
-    """Whether `revision` is one this image does not hold, which only a later version can have
-    made."""
+def _unknown(revision: str | None) -> bool:
+    """Whether the database names a revision this image does not hold."""
     if revision is None:
         return False
     known = ScriptDirectory.from_config(_config()).walk_revisions()
@@ -123,7 +125,7 @@ def require_current(engine: Engine) -> None:
     """Refuse a database that is not at this gateway's revision, older or newer."""
     current, expected = current_revision(engine), head_revision()
     if current != expected:
-        raise StateDatabaseNotReady(current, expected, later=_made_later(current))
+        raise StateDatabaseNotReady(current, expected, unknown=_unknown(current))
 
 
 def require_append_only_audit(engine: Engine) -> None:
@@ -192,8 +194,8 @@ def migrate(engine: Engine, revision: str = "head", *, gateway_role: str | None 
         # Two migrations started together, by two deploy jobs for instance, run one after the other.
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK})
         current = MigrationContext.configure(connection).get_current_revision()
-        if _made_later(current):
-            raise StateDatabaseNotReady(current, head_revision(), later=True)
+        if _unknown(current):
+            raise StateDatabaseNotReady(current, head_revision(), unknown=True)
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
         if gateway_role is not None:
