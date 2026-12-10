@@ -98,6 +98,21 @@ def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_pa
     assert whole.decision_seconds_median == 240
 
 
+def test_an_issue_created_through_reconciliation_counts_as_created(tmp_path: Path) -> None:
+    """Proposes and approves one creation whose issue an operator reconciled, and another the
+    gateway executed.
+
+    Checks the report read from the audit trail counts both issues as created.
+    """
+    trail = Trail(tmp_path)
+    for approval_id, created in (("executed", CREATION.executed), ("found", CREATION.reconciled)):
+        trail.add(CREATION.proposed, approval_id, MIDNIGHT + timedelta(minutes=1))
+        trail.add(CREATION.approved, approval_id, MIDNIGHT + timedelta(minutes=2))
+        trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
+
+    assert trail.summary(MIDNIGHT).issues_created == 2
+
+
 @pytest.mark.named_runs
 def test_a_decision_during_the_report_does_not_make_a_proposal_expired(tmp_path: Path) -> None:
     """Has an operator approve the only proposal, through another connection, between the report's
