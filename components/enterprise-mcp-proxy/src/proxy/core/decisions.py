@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from opentelemetry import trace
 from pydantic import ValidationError
@@ -108,7 +108,7 @@ class OperatorDecisions:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[CreateLinearIssueSuccess],
+        execution: OperationExecution[Any, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store

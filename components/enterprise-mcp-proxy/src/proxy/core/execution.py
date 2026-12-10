@@ -48,6 +48,9 @@ from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
 
+# What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
+# disagree is refused where it is put together, not after its call has changed something.
+FoundT = TypeVar("FoundT")
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
 # After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
@@ -99,7 +102,7 @@ def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argu
     return response
 
 
-class OperationExecution(Generic[ResultT]):
+class OperationExecution(Generic[FoundT, ResultT]):
     """The only code that carries out an operation of its kind."""
 
     def __init__(
@@ -107,7 +110,7 @@ class OperationExecution(Generic[ResultT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[Any, Any, ResultT],
+        kind: OperationKind[Any, FoundT, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
@@ -116,7 +119,7 @@ class OperationExecution(Generic[ResultT]):
         self.clock = clock
 
     @property
-    def kind(self) -> OperationKind[Any, Any, ResultT]:
+    def kind(self) -> OperationKind[Any, FoundT, ResultT]:
         """The kind of operation this carries out."""
         return self._kind
 
@@ -250,7 +253,7 @@ class OperationExecution(Generic[ResultT]):
         approved: Mapping[str, Any],
         caller: CallerIdentity,
         operation_key: str,
-    ) -> Any:
+    ) -> FoundT:
         """Call the kind exactly once, and decide whether a failure may be tried again.
 
         Only a failure the kind is certain came before its integration acted on anything releases

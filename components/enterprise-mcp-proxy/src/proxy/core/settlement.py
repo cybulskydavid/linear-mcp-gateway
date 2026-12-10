@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -34,6 +34,10 @@ from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
 
+# What the kind finds, passed back to the same kind: one type, so `find` and the methods that
+# read what it found cannot disagree.
+FoundT = TypeVar("FoundT")
+
 _UNVERIFIABLE_ISSUE = "Could not verify the existing Linear issue; operation remains blocked"
 _NO_SUCH_ISSUE = (
     "Linear has no issue under that id that the gateway can see; operation remains blocked. If you "
@@ -45,7 +49,7 @@ _NOT_OURS = (
 )
 
 
-class OperationSettlement:
+class OperationSettlement(Generic[FoundT]):
     """The operator's ways to end an operation whose outcome is unknown."""
 
     def __init__(
@@ -53,7 +57,7 @@ class OperationSettlement:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[Any, Any, BaseModel],
+        kind: OperationKind[Any, FoundT, BaseModel],
     ) -> None:
         self._settings = settings
         self._store = store
@@ -167,14 +171,14 @@ class OperationSettlement:
             raise OperationConflict(f"Only executing or unknown operations can be {to_be}")
         return proposal
 
-    def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> Any:
+    def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT:
         """Read an issue back from Linear, or refuse, which leaves the operation blocked."""
         issue = self._find_issue(proposal=proposal, issue_id=issue_id)
         if issue is None:
             raise OperationConflict(_NO_SUCH_ISSUE)
         return issue
 
-    def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> Any | None:
+    def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT | None:
         """Look an issue up in Linear, or refuse when Linear cannot say.
 
         The gateway's target must be the one the approval was given for: what another team holds
