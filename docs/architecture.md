@@ -148,7 +148,14 @@ proxy/
 
   any other failure leaves the operation `unknown`, as today;
 - `find(operation)` and the differences between what was approved and what was found, for
-  reconciliation.
+  reconciliation;
+- `made(response)`, what a completed operation made, read back from the result it stored.
+
+The core's answers are generic Pydantic models in what an operation made (`ApprovalOutcome[MadeT]`,
+`ExistingCaseAnswer[MadeT]`). A parametrized model is advertised under a name that carries its
+parameter, so a tool publishes such an answer as a subclass of its own:
+`ExistingSourceCaseResponse` is `ExistingCaseAnswer[LinearIssue]`, and the schema clients see keeps
+its name.
 
 `server.py` registers the kinds. Audit events are named `tool.<tool name>.<event>`, which for
 creating an issue are the names stored today, so no stored event changes.
