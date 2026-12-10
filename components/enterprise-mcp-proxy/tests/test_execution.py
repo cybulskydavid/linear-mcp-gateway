@@ -380,6 +380,21 @@ def _operation_with_a_lost_answer(client: TestClient) -> tuple[str, AdapterIssue
     return approval_id, original, replace(original, issue_id="MOCK-124", uuid=ANOTHER_ISSUE)
 
 
+@pytest.mark.named_runs
+def test_an_issue_moved_to_another_team_does_not_settle_an_operation(client: TestClient) -> None:
+    """Shows Linear the operation's issue, with the id the gateway gave it, after it was moved to
+    another team.
+
+    Checks it is refused and the operation stays `unknown`: the gateway serves its own team only.
+    """
+    approval_id, original, _copy = _operation_with_a_lost_answer(client)
+    moved = replace(original, team_id=ANOTHER_TEAM)
+    with patch.object(MockLinearAdapter, "get_issue", linear_holding(moved)):
+        refused = reconcile(client, approval_id)
+    assert refused.status_code == 409 and "can have been copied" in refused.text
+    assert stored(client, approval_id).state.value == "unknown"
+
+
 @pytest.mark.parametrize("original_exists", [True, False])
 @pytest.mark.named_runs
 def test_a_copy_never_settles_an_operation(client: TestClient, original_exists: bool) -> None:

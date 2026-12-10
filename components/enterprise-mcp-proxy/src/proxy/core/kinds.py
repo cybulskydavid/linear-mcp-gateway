@@ -60,4 +60,23 @@ class OperationKind(Protocol[FoundT, ResultT_co]):
         """
 
     def outcome(self, found: FoundT, *, run_id: str) -> Outcome[ResultT_co]:
-        """What `execute` returned, as the operation's result."""
+        """What `execute` or `find` returned, as the operation's result."""
+
+    # -- Settling an operation whose outcome nobody observed ------------------------------------
+
+    def find(self, target_id: str) -> FoundT | None:
+        """Look up what `target_id` names in the integration.
+
+        None only when the integration answered that it has none the gateway may see. Raise
+        `LookupUnsupported` if the client cannot look anything up, and anything else when the
+        integration cannot say.
+        """
+
+    def made_by(self, found: FoundT, operation: StoredOperation) -> bool:
+        """Whether `found` is what `operation` made: only the id the gateway gave it shows that."""
+
+    def differences(self, found: FoundT, operation: StoredOperation) -> list[str]:
+        """What `found` says now that the operator did not approve, in words for a person."""
+
+    def describe(self, found: FoundT) -> str:
+        """`found` named for a person, with where to see it if there is a place."""

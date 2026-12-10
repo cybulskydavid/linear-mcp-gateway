@@ -22,7 +22,7 @@ from typing import Any, Generic, Literal, TypeVar
 from pydantic import BaseModel
 
 from proxy.core import audit
-from proxy.core.audit import record_event, trace_id
+from proxy.core.audit import record_event
 from proxy.core.integration_errors import (
     IntegrationBusy,
     IntegrationCredentialRefused,
@@ -43,11 +43,6 @@ from proxy.errors import (
     OperationInFlight,
 )
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.models import AdapterIssue
-from proxy.models import (
-    CreateLinearIssueSuccess,
-    LinearIssue,
-)
 from proxy.persistence import OperationState, ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 
@@ -68,19 +63,6 @@ RATE_LIMIT_RETRY_MAX_SECONDS = 3600.0
 _NOT_SENT_REASONS = {LinearCredentialRefused: "credential_refused", LinearBusy: "rate_limited"}
 _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
-
-
-def issue_outcome(
-    issue: AdapterIssue, *, run_id: str, client_name: str
-) -> Outcome[CreateLinearIssueSuccess]:
-    """A Linear issue as the result of the operation that created it or was settled against it."""
-    response = CreateLinearIssueSuccess(
-        status="ok",
-        trace_id=trace_id(run_id),
-        adapter=client_name,
-        issue=LinearIssue.model_validate(issue, from_attributes=True),
-    )
-    return Outcome(reference=issue.issue_id, response=response)
 
 
 def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argument
