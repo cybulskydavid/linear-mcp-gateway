@@ -39,6 +39,7 @@ from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
     ANOTHER_TEAM,
+    INTEGRATIONS,
     OPERATOR_ID,
     PUBLIC_BASE_URL,
     TEAM_ID,
@@ -55,8 +56,10 @@ from support.gateway_helpers import (
     gateway_service,
     gateway_settings,
     gateway_store,
+    integration_named,
     linear_holding,
     linear_settings,
+    naming,
     operator_approve,
     outcome,
     proposal_payload,
@@ -500,10 +503,11 @@ def test_an_operation_is_not_closed_while_it_may_still_be_settled(
     assert _close(client, undecided).status_code == 409
 
 
+@pytest.mark.parametrize("integration", INTEGRATIONS)
 @pytest.mark.parametrize("reaches_linear_first", ["next_operation", "paused_request"])
 @pytest.mark.named_runs
 def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
-    tmp_path: Path, reaches_linear_first: str, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, reaches_linear_first: str, integration: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Pauses a replica after it claimed an operation and before its request left, for longer than
     five minutes. Meanwhile the operator closes the operation, since Linear has no issue, and the
@@ -512,7 +516,7 @@ def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
 
     Checks Linear was sent both creations and holds one issue, the case's next operation ends with
     it, the closed operation stays closed, and its trail and log record the request sent after
-    closing.
+    closing, the log naming the operation's integration.
     """
     linear = SimulatedLinear(prefix="OPS")
     service = gateway_service(gateway_settings(tmp_path), adapter=linear.adapter(TEAM_ID))
@@ -543,6 +547,7 @@ def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
 
     with (
         caplog.at_level(logging.ERROR, logger="proxy.core.execution"),
+        integration_named(integration),
         patch.object(LinearGraphQLAdapter, "create_issue", paused_first),
     ):
         service.execution.resume(paused_id)
@@ -566,7 +571,11 @@ def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
         assert late["details"]["issue_id"] == linear.issues[0]["identifier"]
     else:
         assert late["details"]["outcome"] == "unknown"
-    assert "A request reached Linear after an operator closed its operation" in caplog.text
+    reached = late["details"].get("issue_id", "unknown")
+    assert (
+        f"A request reached {integration} after an operator closed its operation "
+        f"approval_request_id={paused_id} issue_id={reached}"
+    ) in caplog.messages
 
 
 @pytest.mark.named_runs
@@ -701,7 +710,10 @@ def test_the_operator_reconciles_by_the_id_the_operation_gave_its_issue(
 
 
 @pytest.mark.named_runs
-def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: Path) -> None:
+@pytest.mark.parametrize("integration", INTEGRATIONS)
+def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(
+    tmp_path: Path, integration: str
+) -> None:
     """Loses Linear's answer to a creation, then reconciles it through a gateway that has since been
     configured for another team.
 
@@ -721,6 +733,7 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
     moved = gateway_settings(tmp_path, linear=linear_settings(team_id=ANOTHER_TEAM))
     elsewhere = gateway_service(moved)
     with (
+        integration_named(integration),
         patch.object(MockLinearAdapter, "get_issue") as read,
         pytest.raises(OperationConflict, match="Could not verify") as refused,
     ):
@@ -730,8 +743,8 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(tmp_path: 
             approver_id=OPERATOR_ID,
         )
     read.assert_not_called()
-    assert str(refused.value) == (
-        "Could not verify the existing Linear issue; operation remains blocked"
+    assert str(refused.value) == naming(
+        "Could not verify the existing Linear issue; operation remains blocked", integration
     )
 
 
@@ -872,56 +885,71 @@ _AGENT_TOLD = {
 }
 
 
+@pytest.mark.parametrize("integration", INTEGRATIONS)
 @pytest.mark.named_runs
 def test_the_operator_and_the_agent_are_told_in_full_what_became_of_an_operation(
-    client: TestClient, tmp_path: Path
+    client: TestClient, tmp_path: Path, integration: str
 ) -> None:
     """Carries one proposal out, and loses Linear's answer to another. The operator then tries to
     close that one too soon, while the lookup fails and while Linear has its issue, reconciles it
     against no issue, and closes it; the agent repeats its call.
 
-    Checks each answer says what became of the operation word for word, naming Linear.
+    Checks each answer says what became of the operation word for word, naming the operation's
+    integration.
     """
-    completed = propose(client, run_id="run-completed", title="Checkout fails for every card")
-    carried_out = decide(client, completed)
-    approval_id, original, _ = _operation_with_a_lost_answer(client)
-    lost = client.get(f"/operator/proposals/{approval_id}")
-    with patch.object(MockLinearAdapter, "get_issue", linear_holding()):
-        too_soon = _close(client, approval_id)
-    _sent_long_ago(tmp_path, approval_id)
-    with patch.object(MockLinearAdapter, "get_issue", side_effect=TimeoutError()):
-        unverified = _close(client, approval_id)
-    with patch.object(MockLinearAdapter, "get_issue", linear_holding(original)):
-        there = _close(client, approval_id)
-    with patch.object(MockLinearAdapter, "get_issue", linear_holding()):
-        no_issue = reconcile(client, approval_id)
-        closed = _close(client, approval_id)
-    retry = create_issue(client)
+    with integration_named(integration):
+        completed = propose(client, run_id="run-completed", title="Checkout fails for every card")
+        carried_out = decide(client, completed)
+        approval_id, original, _ = _operation_with_a_lost_answer(client)
+        lost = client.get(f"/operator/proposals/{approval_id}")
+        with patch.object(MockLinearAdapter, "get_issue", linear_holding()):
+            too_soon = _close(client, approval_id)
+        _sent_long_ago(tmp_path, approval_id)
+        with patch.object(MockLinearAdapter, "get_issue", side_effect=TimeoutError()):
+            unverified = _close(client, approval_id)
+        with patch.object(MockLinearAdapter, "get_issue", linear_holding(original)):
+            there = _close(client, approval_id)
+        with patch.object(MockLinearAdapter, "get_issue", linear_holding()):
+            no_issue = reconcile(client, approval_id)
+            closed = _close(client, approval_id)
+        retry = create_issue(client)
 
-    assert _OPERATOR_SEES["completed"] in shown(carried_out)
-    assert _OPERATOR_SEES["unknown"] in shown(lost)
-    assert _NOT_CLOSED["too_soon"] in shown(too_soon)
-    assert _NOT_CLOSED["unverified"] in shown(unverified)
-    assert _NOT_CLOSED["there"] in shown(there)
-    assert _NO_ISSUE_TO_RECONCILE in shown(no_issue)
-    assert _OPERATOR_SEES["closed"] in shown(closed)
-    assert retry["message"] == _AGENT_TOLD["closed"]
+    def named(text: str) -> str:
+        return naming(text, integration)
+
+    assert named(_OPERATOR_SEES["completed"]) in shown(carried_out)
+    assert named(_OPERATOR_SEES["unknown"]) in shown(lost)
+    assert named(_NOT_CLOSED["too_soon"]) in shown(too_soon)
+    assert named(_NOT_CLOSED["unverified"]) in shown(unverified)
+    assert named(_NOT_CLOSED["there"]) in shown(there)
+    assert named(_NO_ISSUE_TO_RECONCILE) in shown(no_issue)
+    assert named(_OPERATOR_SEES["closed"]) in shown(closed)
+    assert retry["message"] == named(_AGENT_TOLD["closed"])
 
 
+@pytest.mark.parametrize("integration", INTEGRATIONS)
 @pytest.mark.named_runs
 def test_the_agent_is_told_in_full_when_the_outcome_is_unknown(
-    client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    client: TestClient, tmp_path: Path, integration: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Has the agent carry out an approved creation while Linear's answer is lost.
 
-    Checks the agent is told word for word to reconcile with Linear, and the log says Linear's
-    client failed.
+    Checks the agent is told word for word to reconcile with the operation's integration, and the
+    log says, in full, that its client failed.
     """
     approval_id = propose(client)
     approve_without_executing(tmp_path, approval_id)
+    told = naming(_AGENT_TOLD["unknown"], integration)
     with (
         caplog.at_level(logging.ERROR, logger="proxy.core.execution"),
+        integration_named(integration),
         patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()),
     ):
-        create_issue(client, approval_id, error=_AGENT_TOLD["unknown"])
-    assert "Linear adapter failed; operation left unknown adapter=" in caplog.text
+        refused = create_issue(client, approval_id, error=told)
+    shown_to_agent = [block["text"] for block in refused["content"] if block["type"] == "text"]
+    assert shown_to_agent == [f"Error executing tool create_linear_issue: {told}"]
+    key = stored(client, approval_id).idempotency_key
+    assert (
+        f"{integration} adapter failed; operation left unknown adapter=MOCK "
+        f"exception_type=TimeoutError run_id=run-safety key={key}"
+    ) in caplog.messages
