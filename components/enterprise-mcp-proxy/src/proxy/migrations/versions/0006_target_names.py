@@ -54,7 +54,9 @@ def downgrade() -> None:
     op.execute("ALTER TABLE integration_backoff ADD COLUMN id INTEGER")
     op.execute("UPDATE integration_backoff SET id = 1")
     op.execute("ALTER TABLE integration_backoff DROP COLUMN integration")
-    op.execute("ALTER TABLE integration_backoff ADD CONSTRAINT linear_backoff_pkey PRIMARY KEY (id)")
+    op.execute(
+        "ALTER TABLE integration_backoff ADD CONSTRAINT linear_backoff_pkey PRIMARY KEY (id)"
+    )
     op.execute(
         "ALTER TABLE integration_backoff ADD CONSTRAINT linear_backoff_single_row CHECK (id = 1)"
     )

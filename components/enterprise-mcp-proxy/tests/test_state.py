@@ -515,13 +515,14 @@ def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
 
 
 def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> None:
-    """Stores a hold for another integration, then has the gateway hold Linear, count and reset
-    refusals of its credential, and forget them as a start does.
+    """Stores another integration's hold, one that has ended, so any hold may replace it. Then has
+    the gateway hold Linear, count and reset refusals of its credential, and forget them as a start
+    does.
 
     Checks the other integration's hold is as it was stored.
     """
     settings = gateway_settings(tmp_path)
-    until = datetime(2030, 1, 1, tzinfo=UTC)
+    until = datetime(2020, 1, 1, tzinfo=UTC)
     change_state(
         settings,
         "INSERT INTO integration_backoff (integration, refusal, retry_at, credential_refusals) "
