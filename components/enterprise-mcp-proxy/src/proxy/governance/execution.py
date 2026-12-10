@@ -263,7 +263,7 @@ class OperationExecution:
                     description=approved["description"],
                     # Stored on Linear's own scale.
                     priority=approved["priority"],
-                    issue_id=proposal.linear_issue_id,
+                    issue_id=proposal.target_id,
                     idempotency_key=operation_key,
                 )
                 span.set_attribute("linear.issue_id", issue.issue_id)
@@ -331,7 +331,7 @@ class OperationExecution:
                 return
             details: dict[str, str | None] = {
                 "approval_request_id": proposal.approval_request_id,
-                "linear_issue_id": proposal.linear_issue_id,
+                "linear_issue_id": proposal.target_id,
             }
             if issue is None:
                 details["outcome"] = "unknown"

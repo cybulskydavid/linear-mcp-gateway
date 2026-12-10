@@ -28,7 +28,7 @@ class OperationState(StrEnum):
 OPERATION_COLUMNS = (
     "idempotency_key, approval_request_id, caller_id, tool_name, request_hash, request, "
     "expires_at, used_at, approver_id, justification, approved_at, rejected_at, state, "
-    "response, created_at, linear_issue_id"
+    "response, created_at, target_id"
 )
 
 # Read with every operation: whether its expiry has passed by the database's clock. Every replica
@@ -60,9 +60,9 @@ class StoredOperation(BaseModel):
     rejected_at: datetime | None = None
     state: OperationState
     created_at: datetime
-    # The UUID its issue is created under, which also finds that issue. Every operation answering
-    # one source case has the same, so Linear refuses a second issue for the case.
-    linear_issue_id: str
+    # The id its target is created under, which also finds it: for an issue, its UUID. Every
+    # operation answering one source case has the same, so Linear refuses a second issue for it.
+    target_id: str
     # When it was set aside: the same request was proposed again, or a backup was restored.
     replaced_at: datetime | None = None
     # Whether its expiry had passed when it was read, by the database's clock (`PAST_EXPIRY`).
@@ -98,14 +98,15 @@ class StoredOperation(BaseModel):
 
 @dataclass(frozen=True)
 class SourceCaseKey:
-    """One source case, as the caller who raised it and the Linear team it would go to.
+    """One source case, as the caller who raised it and where it would be answered: for an issue,
+    the Linear team.
 
     Scoped like an operation key: the same case raised by another caller, or bound for another
     team, is a different case.
     """
 
     caller_id: str
-    linear_team_id: str
+    target_scope: str
     system: str
     case_id: str
 
@@ -141,8 +142,8 @@ class Attention:
 
 
 @dataclass(frozen=True)
-class LinearBackoff:
-    """Why nothing calls Linear until `retry_at`, shared by every replica.
+class IntegrationBackoff:
+    """Why nothing calls an integration until `retry_at`, shared by every replica.
 
     `refusal` names the error the next caller is answered with; `credential_refusals` counts the
     credential refusals in a row, which lengthen the next wait.

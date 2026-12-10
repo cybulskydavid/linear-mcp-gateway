@@ -346,7 +346,8 @@ def test_an_approval_is_either_withdrawn_or_executed_never_both(tmp_path: Path) 
             request_hash=f"hash-{key}",
             request_payload={},
             lifetime=timedelta(minutes=5),
-            linear_issue_id=f"issue-{key}",
+            tool_name="create_linear_issue",
+            target_id=f"issue-{key}",
         )
         assert commit(
             store,

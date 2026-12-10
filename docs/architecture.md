@@ -91,7 +91,8 @@ direction, directly or through another module.
 
 The packages above grew around one operation, creating a Linear issue, and Linear runs through
 the core. `governance/execution.py` calls the Linear adapter, the audit events are named after the
-tool, and the schema has `linear_issue_id` and a `linear_backoff` table. Before 1.0.0 the code
+tool. The schema's names no longer say Linear: an operation's `target_id`, a source case's
+`target_scope`, and `integration_backoff`, one hold per integration. Before 1.0.0 the code
 moves to the layout below. Until a step has landed, the tables above describe the code.
 
 **Decisions, and why.**

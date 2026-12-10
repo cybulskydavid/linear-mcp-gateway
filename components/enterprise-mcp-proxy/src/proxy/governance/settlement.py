@@ -73,7 +73,7 @@ class OperationSettlement:
         """
         proposal = self._in_flight(approval_request_id, "reconciled")
 
-        given_id = proposal.linear_issue_id
+        given_id = proposal.target_id
         issue = self._read_issue(proposal=proposal, issue_id=decision.issue_id or given_id)
         if issue.team_id != self._settings.linear.team_id or issue.uuid != given_id:
             raise OperationConflict(_NOT_OURS)
@@ -125,7 +125,7 @@ class OperationSettlement:
         if proposal.used_at is None or proposal.used_at > claimed_before:
             raise too_soon
         try:
-            issue = self._find_issue(proposal=proposal, issue_id=proposal.linear_issue_id)
+            issue = self._find_issue(proposal=proposal, issue_id=proposal.target_id)
         except OperationConflict as unverifiable:
             raise OperationConflict(f"{unverifiable}. It is closed only after looking") from None
         if issue is not None:

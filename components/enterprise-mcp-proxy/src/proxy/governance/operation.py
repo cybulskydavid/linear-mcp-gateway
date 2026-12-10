@@ -78,7 +78,7 @@ def case_issue_id(case: SourceCaseKey) -> str:
     another case.
     """
     seed = json.dumps(
-        ["linear-issue-for-case", case.caller_id, case.linear_team_id, case.system, case.case_id],
+        ["linear-issue-for-case", case.caller_id, case.target_scope, case.system, case.case_id],
         separators=(",", ":"),
     )
     return derived_issue_id(seed)

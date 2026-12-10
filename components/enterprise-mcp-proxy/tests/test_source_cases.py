@@ -144,18 +144,18 @@ def test_a_source_case_keeps_the_issue_id_it_was_first_given(tmp_path: Path) -> 
     first = proposed("run-a")
     case = SourceCaseKey(
         caller_id="agent",
-        linear_team_id=TEAM_ID,
+        target_scope=TEAM_ID,
         system=SOURCE_CASE["system"],
         case_id=SOURCE_CASE["case_id"],
     )
-    assert first.linear_issue_id == case_issue_id(case)
+    assert first.target_id == case_issue_id(case)
 
     expire_all_proposals(tmp_path)
     second = proposed("run-b")
     earlier = "803bd912-57b4-4d4a-acb6-2843b01a0408"
     change_state(
         settings,
-        "UPDATE operations SET state = 'closed', linear_issue_id = :earlier "
+        "UPDATE operations SET state = 'closed', target_id = :earlier "
         "WHERE approval_request_id = :approval_id",
         earlier=earlier,
         approval_id=second.approval_request_id,
@@ -164,9 +164,9 @@ def test_a_source_case_keeps_the_issue_id_it_was_first_given(tmp_path: Path) -> 
 
     another_case = proposed("run-d", source={"system": "sentry", "case_id": "PAY-999"})
     another_caller = proposed("run-e", caller=CallerIdentity(user_id="another-agent"))
-    assert second.linear_issue_id == first.linear_issue_id
-    assert third.linear_issue_id == earlier
-    ids = {first.linear_issue_id, another_case.linear_issue_id, another_caller.linear_issue_id}
+    assert second.target_id == first.target_id
+    assert third.target_id == earlier
+    ids = {first.target_id, another_case.target_id, another_caller.target_id}
     assert len(ids) == 3
     service.store.close()
 

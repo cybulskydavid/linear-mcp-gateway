@@ -65,7 +65,8 @@ class StoreTransaction:
         request_hash: str,
         request_payload: dict[str, Any],
         lifetime: timedelta,
-        linear_issue_id: str,
+        tool_name: str,
+        target_id: str,
     ) -> StoredOperation:
         """Store a proposal open for `lifetime` from now, or keep the one the key already holds."""
         # An expired proposal that never started executing authorizes nothing, so the same
@@ -80,13 +81,14 @@ class StoreTransaction:
             {"key": idempotency_key, "caller": caller_id, "hash": request_hash},
         )
         self._run(
-            "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, "
-            "request_hash, request, expires_at, state, created_at, linear_issue_id) "
-            "VALUES (:key, :approval_id, :caller, :hash, :request, now() + :lifetime, "
-            "'pending_approval', :now, :issue_id) ON CONFLICT (idempotency_key) DO NOTHING",
+            "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, tool_name, "
+            "request_hash, request, expires_at, state, created_at, target_id) "
+            "VALUES (:key, :approval_id, :caller, :tool, :hash, :request, now() + :lifetime, "
+            "'pending_approval', :now, :target_id) ON CONFLICT (idempotency_key) DO NOTHING",
             {
                 "key": idempotency_key,
-                "issue_id": linear_issue_id,
+                "tool": tool_name,
+                "target_id": target_id,
                 "approval_id": approval_request_id,
                 "caller": caller_id,
                 "hash": request_hash,
@@ -147,7 +149,7 @@ class StoreTransaction:
             self._run(
                 f"SELECT operations.*, {PAST_EXPIRY} "
                 "FROM source_cases JOIN operations USING (idempotency_key) "
-                "WHERE source_cases.caller_id = :caller_id AND linear_team_id = :linear_team_id "
+                "WHERE source_cases.caller_id = :caller_id AND target_scope = :target_scope "
                 "AND source_system = :system AND source_case_id = :case_id",
                 case.as_parameters(),
             )
@@ -159,10 +161,10 @@ class StoreTransaction:
     def bind_source_case(self, case: SourceCaseKey, *, idempotency_key: str) -> None:
         """Bind the source case to an operation, replacing a binding the caller found free."""
         self._run(
-            "INSERT INTO source_cases (caller_id, linear_team_id, source_system, source_case_id, "
+            "INSERT INTO source_cases (caller_id, target_scope, source_system, source_case_id, "
             "idempotency_key, bound_at) "
-            "VALUES (:caller_id, :linear_team_id, :system, :case_id, :key, :now) "
-            "ON CONFLICT (caller_id, linear_team_id, source_system, source_case_id) "
+            "VALUES (:caller_id, :target_scope, :system, :case_id, :key, :now) "
+            "ON CONFLICT (caller_id, target_scope, source_system, source_case_id) "
             "DO UPDATE SET idempotency_key = excluded.idempotency_key, "
             "bound_at = excluded.bound_at",
             {**case.as_parameters(), "key": idempotency_key, "now": datetime.now(UTC)},
