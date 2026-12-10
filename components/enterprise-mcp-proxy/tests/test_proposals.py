@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -522,6 +523,52 @@ def test_a_stored_request_with_one_field_of_the_wrong_type_cannot_be_decided(
 
     assert refused.status_code == 409 and "no stored request" in refused.text
     assert stored(client, approval_id).state.value == "pending_approval"
+
+
+@pytest.mark.named_runs
+def test_the_queue_lists_each_proposal_as_it_is_stored(client: TestClient) -> None:
+    """Leaves two proposals waiting, of different priorities, and reads the operator's queue.
+
+    Checks each entry carries the stored proposal's approval id, caller, creation time and expiry,
+    and the run, title and priority the agent proposed.
+    """
+    proposed = {"run-queue-1": "urgent", "run-queue-2": "low"}
+    made = [propose(client, run_id=run_id, priority=level) for run_id, level in proposed.items()]
+
+    queue = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
+
+    assert [entry.approval_request_id for entry in queue] == made
+    for entry, approval_id, (run_id, level) in zip(queue, made, proposed.items(), strict=True):
+        kept = stored(client, approval_id)
+        assert (entry.caller_id, entry.created_at, entry.expires_at) == (
+            kept.caller_id,
+            kept.created_at,
+            kept.expires_at,
+        )
+        assert (entry.run_id, entry.title, entry.priority) == (run_id, "Safety test issue", level)
+
+
+@pytest.mark.named_runs
+def test_an_unreadable_proposal_in_the_queue_is_logged(
+    client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Leaves a proposal waiting with a stored request that lacks what every proposal has, and
+    reads the operator's queue.
+
+    Checks the queue leaves it out and logs which proposal cannot be read.
+    """
+    approval_id = propose(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET request = '{}' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="proxy.core.decisions"):
+        queue = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
+
+    assert queue == []
+    assert f"A waiting proposal cannot be read approval_request_id={approval_id}" in caplog.messages
 
 
 @pytest.mark.named_runs
