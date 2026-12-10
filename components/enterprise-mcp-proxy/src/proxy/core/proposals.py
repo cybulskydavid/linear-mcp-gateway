@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from opentelemetry import trace
 
@@ -135,7 +136,7 @@ class ProposalIntake:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[CreateLinearIssueSuccess],
+        execution: OperationExecution[Any, CreateLinearIssueSuccess],
         runs: Runs,
     ) -> None:
         self.settings = settings
