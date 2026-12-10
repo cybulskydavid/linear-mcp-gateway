@@ -107,13 +107,18 @@ class OperationExecution(Generic[ResultT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[Any, ResultT],
+        kind: OperationKind[Any, Any, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._store = store
         self._kind = kind
         self.clock = clock
+
+    @property
+    def kind(self) -> OperationKind[Any, Any, ResultT]:
+        """The kind of operation this carries out."""
+        return self._kind
 
     def _waits_for(self) -> type[LinearUnreachable] | None:
         """What keeps every execution waiting now, whoever starts it, if anything does.
@@ -364,7 +369,7 @@ class OperationExecution(Generic[ResultT]):
         ):
             return None
         request = readable_request(proposal)
-        if request is None or not is_served(request, self._settings):
+        if request is None or not is_served(request, self._kind.served_target):
             _logger.warning(
                 "An approval is for a target this gateway does not serve, or its request cannot "
                 "be read; it is not carried out approval_request_id=%s",

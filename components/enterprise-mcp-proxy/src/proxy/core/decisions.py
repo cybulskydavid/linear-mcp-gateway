@@ -18,9 +18,7 @@ from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
     created_issue,
-    describe_target,
     is_served,
-    served_target,
     stored_request,
 )
 from proxy.core.paging import parse_queue_cursor, queue_cursor
@@ -217,8 +215,9 @@ class OperatorDecisions:
         """
         if self.is_own_proposal(proposal, approver_id):
             return OwnProposal()
-        if not is_served(stored_request(proposal), self.settings):
-            return NotServed(describe_target(served_target(self.settings)))
+        kind = self.execution.kind
+        if not is_served(stored_request(proposal), kind.served_target):
+            return NotServed(kind.describe_target(kind.served_target))
         return None
 
     def carry_out(self, approval_request_id: str) -> ApprovalOutcome:

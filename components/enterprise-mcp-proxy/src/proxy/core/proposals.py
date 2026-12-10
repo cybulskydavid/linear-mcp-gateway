@@ -19,10 +19,8 @@ from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OperationIdentity,
-    case_issue_id,
     created_issue,
     identify,
-    operation_payload,
 )
 from proxy.core.runs import Runs
 from proxy.errors import (
@@ -174,10 +172,10 @@ class ProposalIntake:
         """The half that only reads and writes the gateway's own state, so a slow Linear cannot keep
         a proposal from being made."""
         self.runs.require(request.run_id, caller)
-        identity = identify(request, caller_id=caller.user_id, settings=self.settings)
+        identity = identify(self.execution.kind.payload(request), caller_id=caller.user_id)
         with _tracer.start_as_current_span("governance.create_linear_issue") as span:
             span.set_attribute("mcp.run_id", request.run_id)
-            span.set_attribute("linear.team_id", self.settings.linear.team_id)
+            span.set_attribute("linear.team_id", self.execution.kind.target_scope)
             span.set_attribute("approval.idempotency_key", identity.key)
             span.set_attribute("approval.supplied", request.approval is not None)
             result = self._answer_or_prepare(request=request, caller=caller, identity=identity)
@@ -279,13 +277,15 @@ class ProposalIntake:
                 approval_request_id=str(uuid.uuid4()),
                 caller_id=caller.user_id,
                 request_hash=identity.request_hash,
-                request_payload=operation_payload(request, self.settings),
+                request_payload=self.execution.kind.payload(request),
                 lifetime=timedelta(seconds=self.settings.approval_ttl_seconds),
                 # A case keeps the issue id it was first given. Its earlier operation may have been
                 # closed while its request could still reach Linear, which then refuses one of the
                 # two, whichever comes second.
                 tool_name=_MUTATING_TOOL,
-                target_id=bound.target_id if bound is not None else case_issue_id(case),
+                target_id=(
+                    bound.target_id if bound is not None else self.execution.kind.target_id(case)
+                ),
             )
             # The key may already hold a proposal, in which case the reservation kept it: this
             # run must report that one, not the id and expiry it would have minted. A key is derived
@@ -386,7 +386,7 @@ class ProposalIntake:
         source = request.source
         return SourceCaseKey(
             caller_id=caller.user_id,
-            target_scope=self.settings.linear.team_id,
+            target_scope=self.execution.kind.target_scope,
             system=source.system,
             case_id=source.case_id,
         )

@@ -22,6 +22,7 @@ from proxy.integrations.linear.base import LinearAdapter
 from proxy.models import (
     AUDIT_TRAIL_PAGE_DEFAULT,
     POLICY_URI,
+    CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
     LinearIssue,
     PolicyResourceResponse,
@@ -47,7 +48,7 @@ class ProxyService:
         settings: ProxySettings,
         store: ProxyStore,
         adapter: LinearAdapter,
-        creation: OperationKind[Any, CreateLinearIssueSuccess],
+        creation: OperationKind[CreateLinearIssueRequest, Any, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store

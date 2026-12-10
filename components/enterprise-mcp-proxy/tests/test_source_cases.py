@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.core.operation import case_issue_id
 from proxy.errors import ApprovalError
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalPayload, CreateLinearIssueRequest
+from proxy.operations.create_linear_issue.kind import case_issue_id
 from proxy.persistence import SourceCaseKey, StoredOperation
 from support.gateway_helpers import (
     SOURCE_CASE,
@@ -291,3 +291,20 @@ def test_a_rejected_source_case_stays_decided(client: TestClient) -> None:
     assert "closes the case" in again["message"]
     assert again["approval_request_id"] == first["approval_request_id"]
     assert again["justification"] == "Checked against SLA"
+
+
+def test_a_case_s_issue_id_stays_what_earlier_releases_derived() -> None:
+    """Derives the issue id of a fixed source case and compares it to a pinned value.
+
+    The id is what keeps Linear from taking a second issue for one case, also from a request that
+    a database restored from an earlier release still holds. Deriving it another way gives that
+    request a different id, which Linear then accepts.
+    """
+    case = SourceCaseKey(
+        caller_id="agent",
+        target_scope=TEAM_ID,
+        system=SOURCE_CASE["system"],
+        case_id=SOURCE_CASE["case_id"],
+    )
+
+    assert case_issue_id(case) == "37f6fde3-e959-4a31-9c56-f91a4a28ddbf"

@@ -49,7 +49,11 @@ class OperationSettlement:
     """The operator's ways to end an operation whose outcome is unknown."""
 
     def __init__(
-        self, *, settings: ProxySettings, store: ProxyStore, kind: OperationKind[Any, BaseModel]
+        self,
+        *,
+        settings: ProxySettings,
+        store: ProxyStore,
+        kind: OperationKind[Any, Any, BaseModel],
     ) -> None:
         self._settings = settings
         self._store = store
@@ -177,7 +181,7 @@ class OperationSettlement:
         says nothing. `None` means Linear found no such issue, and nothing else does.
         """
         request = stored_request(proposal)
-        if not is_served(request, self._settings):
+        if not is_served(request, self._kind.served_target):
             raise OperationConflict(_UNVERIFIABLE_ISSUE)
 
         try:

@@ -63,9 +63,11 @@ only when Linear certainly acted on nothing; which failures those are is `_NOT_S
 released and the approval is tried again. Anything else leaves the operation `unknown` for an
 operator.
 
-`core/operation.py` derives what identifies an operation, `integrations/linear/operation_identity.py` how
-Linear knows it, `persistence/transaction.py` holds every change of its state, and `core/audit.py`
-names and writes the events.
+`core/operation.py` derives what identifies an operation from the request as its kind stores it,
+`operations/create_linear_issue/kind.py` what that is for an issue and the id each source case's
+issue is created under, `integrations/linear/operation_identity.py` how Linear knows it,
+`persistence/transaction.py` holds every change of its state, and `core/audit.py` names and writes
+the events.
 
 The code is in packages, by what they are responsible for:
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -25,9 +26,19 @@ from proxy.integrations.linear.errors import (
     LinearUnavailable,
 )
 from proxy.integrations.linear.models import AdapterIssue
-from proxy.integrations.linear.operation_identity import operation_description, same_description
-from proxy.models import CreateLinearIssueSuccess, LinearIssue, priority_name
-from proxy.persistence import StoredOperation
+from proxy.integrations.linear.operation_identity import (
+    derived_issue_id,
+    operation_description,
+    same_description,
+)
+from proxy.models import (
+    LINEAR_PRIORITY,
+    CreateLinearIssueRequest,
+    CreateLinearIssueSuccess,
+    LinearIssue,
+    priority_name,
+)
+from proxy.persistence import SourceCaseKey, StoredOperation
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
@@ -39,6 +50,47 @@ def _translated(error: LinearUnavailable) -> IntegrationUnavailable:
     if isinstance(error, LinearRefusedCredential):
         return IntegrationCredentialRefused()
     return IntegrationUnavailable()
+
+
+def served_target(team_id: str) -> dict[str, str]:
+    """The target this gateway creates issues in, as every stored request names it."""
+    return {"linear_team_id": team_id}
+
+
+def operation_payload(request: CreateLinearIssueRequest, team_id: str) -> dict[str, object]:
+    """The operation as stored and as hashed: every request field plus the configured target.
+
+    One definition for both, so a field added to the request is bound by the approval hash
+    automatically instead of being stored but silently left out of it. A field left at its default
+    is left out of both, so adding an optional field to the request changes the identity of no
+    request that does not set it.
+    """
+    return {
+        **request.model_dump(mode="json", exclude={"approval"}, exclude_defaults=True),
+        "priority": LINEAR_PRIORITY[request.priority],
+        **served_target(team_id),
+    }
+
+
+def case_issue_id(case: SourceCaseKey) -> str:
+    """The id the issue answering a source case is created under, whichever operation creates it.
+
+    A case is answered by one issue, and Linear refuses a second creation with an id it holds. So
+    however late a request arrives, from an operation an operator has since closed or from one in a
+    database restored from before it, it cannot create a second issue for its case. The case is
+    scoped as its binding is: the same case raised by another caller, or for another team, is
+    another case.
+    """
+    seed = json.dumps(
+        ["linear-issue-for-case", case.caller_id, case.target_scope, case.system, case.case_id],
+        separators=(",", ":"),
+    )
+    return derived_issue_id(seed)
+
+
+def describe_target(request: Mapping[str, Any]) -> str:
+    """Where an issue would be created, which the operator approves along with its text."""
+    return f"Linear, team {request.get('linear_team_id')}"
 
 
 class CreateLinearIssue:
@@ -54,6 +106,23 @@ class CreateLinearIssue:
     @property
     def client_name(self) -> str:
         return self._adapter.name
+
+    @property
+    def target_scope(self) -> str:
+        return self._team_id
+
+    @property
+    def served_target(self) -> dict[str, str]:
+        return served_target(self._team_id)
+
+    def payload(self, request: CreateLinearIssueRequest) -> dict[str, object]:
+        return operation_payload(request, self._team_id)
+
+    def target_id(self, case: SourceCaseKey) -> str:
+        return case_issue_id(case)
+
+    def describe_target(self, request: Mapping[str, Any]) -> str:
+        return describe_target(request)
 
     def ready(self) -> None:
         try:

@@ -10,10 +10,8 @@ from datetime import timedelta
 from typing import Any
 
 from proxy.errors import OperationConflict
-from proxy.integrations.linear.operation_identity import derived_issue_id
-from proxy.models import LINEAR_PRIORITY, CreateLinearIssueRequest, LinearIssue
-from proxy.persistence import OperationState, SourceCaseKey, StoredOperation
-from proxy.settings import ProxySettings
+from proxy.models import LinearIssue
+from proxy.persistence import OperationState, StoredOperation
 
 # A call to Linear gives up after well under a minute. One that claimed its operation this long ago
 # and has not finished was most likely cut off by a stop. A replica paused meanwhile can still send
@@ -40,58 +38,22 @@ class OperationIdentity:
     key: str
 
 
-def identify(
-    request: CreateLinearIssueRequest, *, caller_id: str, settings: ProxySettings
-) -> OperationIdentity:
-    serialized = json.dumps(
-        operation_payload(request, settings), sort_keys=True, separators=(",", ":")
-    )
+def identify(payload: Mapping[str, object], *, caller_id: str) -> OperationIdentity:
+    """The identity of the request whose stored form, as its kind gives it, is `payload`.
+
+    One form for both storing and hashing, so a field added to the request is bound by the
+    approval hash automatically instead of being stored but silently left out of it.
+    """
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     request_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
     key = hashlib.sha256(f"{caller_id}\n{request_hash}".encode()).hexdigest()
     return OperationIdentity(request_hash=request_hash, key=key)
 
 
-def operation_payload(
-    request: CreateLinearIssueRequest, settings: ProxySettings
-) -> dict[str, object]:
-    """The operation as stored and as hashed: every request field plus the configured target.
-
-    One definition for both, so a field added to the request is bound by the approval hash
-    automatically instead of being stored but silently left out of it. A field left at its default
-    is left out of both, so adding an optional field to the request changes the identity of no
-    request that does not set it.
-    """
-    return {
-        **request.model_dump(mode="json", exclude={"approval"}, exclude_defaults=True),
-        "priority": LINEAR_PRIORITY[request.priority],
-        **served_target(settings),
-    }
-
-
-def case_issue_id(case: SourceCaseKey) -> str:
-    """The id the issue answering a source case is created under, whichever operation creates it.
-
-    A case is answered by one issue, and Linear refuses a second creation with an id it holds. So
-    however late a request arrives, from an operation an operator has since closed or from one in a
-    database restored from before it, it cannot create a second issue for its case. The case is
-    scoped as its binding is: the same case raised by another caller, or for another team, is
-    another case.
-    """
-    seed = json.dumps(
-        ["linear-issue-for-case", case.caller_id, case.target_scope, case.system, case.case_id],
-        separators=(",", ":"),
-    )
-    return derived_issue_id(seed)
-
-
-def served_target(settings: ProxySettings) -> dict[str, str]:
-    """The target this gateway creates issues in, as every stored request names it."""
-    return {"linear_team_id": settings.linear.team_id}
-
-
-def is_served(request: Mapping[str, Any], settings: ProxySettings) -> bool:
-    """Whether a stored request was made for the target this gateway serves."""
-    return all(request.get(field) == value for field, value in served_target(settings).items())
+def is_served(request: Mapping[str, Any], served_target: Mapping[str, str]) -> bool:
+    """Whether a stored request was made for the target this gateway serves, as its kind names
+    it."""
+    return all(request.get(field) == value for field, value in served_target.items())
 
 
 def created_issue(operation: StoredOperation) -> LinearIssue | None:
@@ -99,11 +61,6 @@ def created_issue(operation: StoredOperation) -> LinearIssue | None:
     if operation.state is not OperationState.completed or operation.response is None:
         return None
     return LinearIssue.model_validate(operation.response["issue"])
-
-
-def describe_target(request: Mapping[str, Any]) -> str:
-    """Where an issue would be created, which the operator approves along with its text."""
-    return f"Linear, team {request.get('linear_team_id')}"
 
 
 def readable_request(operation: StoredOperation) -> dict[str, Any] | None:
