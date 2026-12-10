@@ -135,7 +135,7 @@ class ProposalIntake:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution,
+        execution: OperationExecution[CreateLinearIssueSuccess],
         runs: Runs,
     ) -> None:
         self.settings = settings

@@ -29,8 +29,6 @@ from proxy.persistence.transaction import StoreTransaction
 WRITE_LOCK = 0x5052_4F58_0002
 # Only one replica sweeps for notifications at a time, or each would post the same message.
 NOTIFICATION_SWEEP_LOCK = 0x5052_4F58_0003
-# The integration whose hold `integration_backoff` keeps under this name. Linear is the only one.
-LINEAR = "linear"
 
 _UNFINISHED: dict[Unfinished, tuple[str, str]] = {
     "approved": ("approved_at", "state = 'approved' AND used_at IS NULL AND expires_at > now()"),
@@ -447,16 +445,17 @@ class ProxyStore:
             ).scalar_one()
         return max(0.0, (1.0 - tokens) / per_second)
 
-    def linear_backoff(self) -> IntegrationBackoff:
+    def backoff(self, integration: str) -> IntegrationBackoff:
         row = self._fetch(
             "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
             "WHERE integration = :integration",
-            {"integration": LINEAR},
+            {"integration": integration},
         )[0]
         return IntegrationBackoff(**row)
 
-    def hold_linear(self, refusal: str, *, until: datetime, now: datetime) -> None:
-        """Nobody calls Linear until `until`. Of two holds, the one that ends later stands."""
+    def hold(self, integration: str, refusal: str, *, until: datetime, now: datetime) -> None:
+        """Nobody calls the integration until `until`. Of two holds, the one that ends later
+        stands."""
         with self._engine.begin() as connection:
             connection.execute(
                 text(
@@ -464,13 +463,14 @@ class ProxyStore:
                     "WHERE integration = :integration "
                     "AND (retry_at IS NULL OR retry_at <= :now OR retry_at < :until)"
                 ),
-                {"refusal": refusal, "until": until, "now": now, "integration": LINEAR},
+                {"refusal": refusal, "until": until, "now": now, "integration": integration},
             )
 
-    def hold_linear_for_credential(
-        self, refusal: str, *, now: datetime, first_wait: float, longest: float
+    def hold_for_credential(
+        self, integration: str, refusal: str, *, now: datetime, first_wait: float, longest: float
     ) -> int:
-        """Count one more refusal of the credential and hold Linear, twice as long each time.
+        """Count one more refusal of the credential and hold the integration, twice as long each
+        time.
 
         A refusal that arrives while one is already held says nothing new and is not counted.
         Returns how many refusals there have been in a row.
@@ -482,7 +482,7 @@ class ProxyStore:
                         "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
                         "WHERE integration = :integration FOR UPDATE"
                     ),
-                    {"integration": LINEAR},
+                    {"integration": integration},
                 )
                 .mappings()
                 .one()
@@ -505,22 +505,22 @@ class ProxyStore:
                     "refusals": refusals + 1,
                     "refusal": refusal,
                     "until": until,
-                    "integration": LINEAR,
+                    "integration": integration,
                 },
             )
         return refusals + 1
 
-    def reset_credential_refusals(self) -> None:
+    def reset_credential_refusals(self, integration: str) -> None:
         with self._engine.begin() as connection:
             connection.execute(
                 text(
                     "UPDATE integration_backoff SET credential_refusals = 0 "
                     "WHERE integration = :integration AND credential_refusals <> 0"
                 ),
-                {"integration": LINEAR},
+                {"integration": integration},
             )
 
-    def forget_credential_refusals(self) -> None:
+    def forget_credential_refusals(self, integration: str) -> None:
         """Lift a hold the gateway's credential caused, and start counting refusals afresh.
 
         For a gateway starting up: it may have been given a new credential, which nothing has
@@ -534,5 +534,5 @@ class ProxyStore:
                     "retry_at = CASE WHEN refusal = :refusal THEN NULL ELSE retry_at END "
                     "WHERE integration = :integration"
                 ),
-                {"refusal": "credential_refused", "integration": LINEAR},
+                {"refusal": "credential_refused", "integration": integration},
             )

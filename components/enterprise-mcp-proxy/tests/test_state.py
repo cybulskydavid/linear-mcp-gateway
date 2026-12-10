@@ -491,26 +491,26 @@ def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
     settings = gateway_settings(tmp_path)
     one, other = gateway_store(settings), gateway_store(settings)
     now = datetime.now(UTC)
-    one.hold_linear("rate_limited", until=now + timedelta(seconds=300), now=now)
-    other.hold_linear("rate_limited", until=now + timedelta(seconds=5), now=now)
-    held = other.linear_backoff()
+    one.hold("linear", "rate_limited", until=now + timedelta(seconds=300), now=now)
+    other.hold("linear", "rate_limited", until=now + timedelta(seconds=5), now=now)
+    held = other.backoff("linear")
     assert held.refusal == "rate_limited" and held.retry_at == now + timedelta(seconds=300)
 
     later = now + timedelta(seconds=301)
     waits = {"first_wait": 60.0, "longest": 900.0}
-    assert one.hold_linear_for_credential("credential_refused", now=later, **waits) == 1
-    assert other.hold_linear_for_credential("credential_refused", now=later, **waits) == 1
-    held = one.linear_backoff()
+    assert one.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
+    assert other.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
+    held = one.backoff("linear")
     assert held.refusal == "credential_refused" and held.credential_refusals == 1
     assert held.retry_at == later + timedelta(seconds=60)
 
-    other.forget_credential_refusals()
-    held = one.linear_backoff()
+    other.forget_credential_refusals("linear")
+    held = one.backoff("linear")
     assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
 
-    one.hold_linear("rate_limited", until=later + timedelta(seconds=90), now=later)
-    other.forget_credential_refusals()
-    assert one.linear_backoff().refusal == "rate_limited"
+    one.hold("linear", "rate_limited", until=later + timedelta(seconds=90), now=later)
+    other.forget_credential_refusals("linear")
+    assert one.backoff("linear").refusal == "rate_limited"
     one.close()
     other.close()
 
@@ -533,12 +533,16 @@ def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> 
     store = gateway_store(settings)
     try:
         now = datetime.now(UTC)
-        store.hold_linear("rate_limited", until=now + timedelta(seconds=30), now=now)
-        store.hold_linear_for_credential(
-            "credential_refused", now=now + timedelta(seconds=31), first_wait=1.0, longest=2.0
+        store.hold("linear", "rate_limited", until=now + timedelta(seconds=30), now=now)
+        store.hold_for_credential(
+            "linear",
+            "credential_refused",
+            now=now + timedelta(seconds=31),
+            first_wait=1.0,
+            longest=2.0,
         )
-        store.reset_credential_refusals()
-        store.forget_credential_refusals()
+        store.reset_credential_refusals("linear")
+        store.forget_credential_refusals("linear")
     finally:
         store.close()
 

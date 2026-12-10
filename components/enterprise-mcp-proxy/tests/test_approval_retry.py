@@ -19,10 +19,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core import audit
+from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.errors import LinearCredentialRefused
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.errors import LinearRateLimited, LinearUnavailable
+from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
@@ -639,7 +640,7 @@ def test_a_short_rate_limit_does_not_cut_a_longer_wait_short(tmp_path: Path) -> 
     service.execution.clock = lambda: now[0]
     _approved_proposals(service, "run-a")
     for seconds in (300.0, 5.0):
-        service.execution._unreachable(LinearRateLimited(seconds))
+        service.execution._unreachable(IntegrationBusy(seconds))
     now[0] += timedelta(seconds=299)
     assert service.execution.resumable() == []
     now[0] += timedelta(seconds=1)

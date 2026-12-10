@@ -7,9 +7,12 @@ is `settlement`. All four are in this package.
 
 from __future__ import annotations
 
+from typing import Any
+
 from proxy.core.audit import record_event, trace_id
 from proxy.core.decisions import OperatorDecisions
 from proxy.core.execution import OperationExecution
+from proxy.core.kinds import OperationKind
 from proxy.core.policy import load_policy
 from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
@@ -19,6 +22,7 @@ from proxy.integrations.linear.base import LinearAdapter
 from proxy.models import (
     AUDIT_TRAIL_PAGE_DEFAULT,
     POLICY_URI,
+    CreateLinearIssueSuccess,
     LinearIssue,
     PolicyResourceResponse,
     SearchLinearIssuesRequest,
@@ -34,15 +38,21 @@ class ProxyService:
     """Answers the agents' read-only operations, and puts the gateway's parts together.
 
     `proposals`, `decisions`, `execution` and `settlement` share its state and its adapter.
+    `creation` is the kind of operation an approval carries out, which `proxy.server` chooses.
     """
 
     def __init__(
-        self, *, settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
+        self,
+        *,
+        settings: ProxySettings,
+        store: ProxyStore,
+        adapter: LinearAdapter,
+        creation: OperationKind[Any, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store
         self.adapter = adapter
-        self.execution = OperationExecution(settings=settings, store=store, adapter=adapter)
+        self.execution = OperationExecution(settings=settings, store=store, kind=creation)
         self.settlement = OperationSettlement(settings=settings, store=store, adapter=adapter)
         self.decisions = OperatorDecisions(settings=settings, store=store, execution=self.execution)
         self.runs = Runs(store)

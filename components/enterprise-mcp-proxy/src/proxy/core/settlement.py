@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 
 from proxy.core import audit
 from proxy.core.audit import record_event
-from proxy.core.execution import CHANGED_MEANWHILE, record_issue
+from proxy.core.execution import CHANGED_MEANWHILE, issue_outcome, record_outcome
 from proxy.core.operation import IN_FLIGHT_STATES, LONGEST_CALL, is_served, stored_request
 from proxy.errors import OperationConflict
 from proxy.integrations.linear.base import LinearAdapter
@@ -83,13 +83,13 @@ class OperationSettlement:
             details["approver_name"] = approver_name
         if differences:
             details["differences"] = "; ".join(differences)
-        record_issue(
+        run_id = stored_request(proposal)["run_id"]
+        record_outcome(
             self._store,
-            adapter_name=self._adapter.name,
             proposal=proposal,
             operation_key=proposal.idempotency_key,
-            run_id=stored_request(proposal)["run_id"],
-            issue=issue,
+            run_id=run_id,
+            outcome=issue_outcome(issue, run_id=run_id, client_name=self._adapter.name),
             event_type=audit.RECONCILED,
             details=details,
         )

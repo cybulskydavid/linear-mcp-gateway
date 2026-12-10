@@ -59,6 +59,7 @@ type = "layers"
 layers = [
   "proxy.interfaces",
   "proxy.background",
+  "proxy.operations",
   "proxy.core",
   "proxy.identity | proxy.integrations",
   "proxy.persistence | proxy.observability",
@@ -91,6 +92,7 @@ source_modules = [
   "proxy.identity",
   "proxy.integrations",
   "proxy.observability",
+  "proxy.operations",
   "proxy.persistence",
 ]
 forbidden_modules = ["proxy.migrations"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from typing import Any
 
 import anyio
 from anyio.abc import TaskGroup
@@ -21,7 +22,7 @@ class ApprovalResumer:
     def __init__(
         self,
         *,
-        execution: OperationExecution,
+        execution: OperationExecution[Any],
         limiter: anyio.CapacityLimiter,
         monitor: AttentionMonitor | None,
         interval_seconds: float,
