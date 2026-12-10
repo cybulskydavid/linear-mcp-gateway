@@ -14,7 +14,6 @@ from typing import Any
 
 from opentelemetry import trace
 
-from proxy.core import audit
 from proxy.core.audit import record_event, trace_id
 from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
@@ -313,7 +312,7 @@ class ProposalIntake:
                 transaction.bind_source_case(case, idempotency_key=identity.key)
                 record_event(
                     transaction,
-                    audit.PROPOSED,
+                    self.execution.events.proposed,
                     run_id=request.run_id,
                     caller_id=caller.user_id,
                     details={
@@ -351,7 +350,7 @@ class ProposalIntake:
         """Point the caller at the operation that answers its source case, and record that."""
         record_event(
             into,
-            audit.EXISTING_CASE,
+            self.execution.events.existing_case,
             run_id=request.run_id,
             caller_id=caller.user_id,
             details={
@@ -454,7 +453,7 @@ class ProposalIntake:
         with self.store.transaction() as transaction:
             record_event(
                 transaction,
-                audit.REPLAYED,
+                self.execution.events.replayed,
                 run_id=request.run_id,
                 caller_id=caller.user_id,
                 details={"idempotency_key": identity.key},

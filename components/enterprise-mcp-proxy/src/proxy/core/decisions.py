@@ -13,7 +13,7 @@ from typing import Any, Literal
 from opentelemetry import trace
 from pydantic import ValidationError
 
-from proxy.core import audit, measures
+from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
@@ -118,15 +118,20 @@ class OperatorDecisions:
     def decision_summary(self, *, since: datetime) -> DecisionSummary:
         """The pilot's measures for proposals made from `since` until now."""
         since = _as_utc(since)
+        names = self.execution.events
         # One moment for both: a proposal decided between the two reads would be neither open nor
         # decided, and be reported as expired undecided.
         with self.store.snapshot():
             events = self.store.list_events_of_types(
-                measures.EVENT_TYPES, since=since, with_earlier=measures.PROPOSED
+                measures.event_types(names), since=since, with_earlier=names.proposed
             )
             open_approval_ids = self.store.open_approval_ids()
         return measures.summarize(
-            events, open_approval_ids=open_approval_ids, since=since, until=datetime.now(UTC)
+            events,
+            names=names,
+            open_approval_ids=open_approval_ids,
+            since=since,
+            until=datetime.now(UTC),
         )
 
     def pending_proposals(
@@ -290,6 +295,7 @@ class OperatorDecisions:
             span.set_attribute("approval.approver_id", approver_id)
             proposal = self.inspect_approval(approval_request_id)
             run_id = stored_request(proposal)["run_id"]
+            names = self.execution.events
             with self.store.transaction() as transaction:
                 if outcome == "approved":
                     recorded = transaction.approve_proposal(**statement)
@@ -304,7 +310,7 @@ class OperatorDecisions:
                     )
                 record_event(
                     transaction,
-                    audit.APPROVED if outcome == "approved" else audit.REJECTED,
+                    names.approved if outcome == "approved" else names.rejected,
                     run_id=run_id,
                     caller_id=proposal.caller_id,
                     details={

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import partial
 
 from opentelemetry import trace
@@ -20,18 +21,63 @@ from proxy.persistence import StoreTransaction
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
-# What can happen to one creation. `measures` reports on some of these by name.
-PROPOSED = "tool.create_linear_issue.approval_required"
-EXISTING_CASE = "tool.create_linear_issue.existing_case"
-APPROVED = "tool.create_linear_issue.approved"
-REJECTED = "tool.create_linear_issue.rejected"
-EXECUTED = "tool.create_linear_issue.executed"
-NOT_SENT = "tool.create_linear_issue.not_sent"
-UNKNOWN = "tool.create_linear_issue.unknown"
-RECONCILED = "tool.create_linear_issue.reconciled"
-CLOSED = "tool.create_linear_issue.closed"
-SENT_AFTER_CLOSING = "tool.create_linear_issue.sent_after_closing"
-REPLAYED = "tool.create_linear_issue.idempotent_replay"
+
+@dataclass(frozen=True)
+class OperationEvents:
+    """What can happen to an operation of one tool, each named `tool.<tool name>.<what>`.
+
+    A stored event keeps the name it was recorded under, and `measures` reports on some of these by
+    name, so a name here never changes.
+    """
+
+    tool_name: str
+
+    def _named(self, what: str) -> str:
+        return f"tool.{self.tool_name}.{what}"
+
+    @property
+    def proposed(self) -> str:
+        return self._named("approval_required")
+
+    @property
+    def existing_case(self) -> str:
+        return self._named("existing_case")
+
+    @property
+    def approved(self) -> str:
+        return self._named("approved")
+
+    @property
+    def rejected(self) -> str:
+        return self._named("rejected")
+
+    @property
+    def executed(self) -> str:
+        return self._named("executed")
+
+    @property
+    def not_sent(self) -> str:
+        return self._named("not_sent")
+
+    @property
+    def unknown(self) -> str:
+        return self._named("unknown")
+
+    @property
+    def reconciled(self) -> str:
+        return self._named("reconciled")
+
+    @property
+    def closed(self) -> str:
+        return self._named("closed")
+
+    @property
+    def sent_after_closing(self) -> str:
+        return self._named("sent_after_closing")
+
+    @property
+    def replayed(self) -> str:
+        return self._named("idempotent_replay")
 
 
 def trace_id(run_id: str) -> str:

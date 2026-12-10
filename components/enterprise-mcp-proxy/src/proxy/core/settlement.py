@@ -62,6 +62,7 @@ class OperationSettlement(Generic[FoundT]):
         self._settings = settings
         self._store = store
         self._kind = kind
+        self._events = audit.OperationEvents(kind.tool_name)
 
     def reconcile(
         self,
@@ -99,7 +100,7 @@ class OperationSettlement(Generic[FoundT]):
             operation_key=proposal.idempotency_key,
             run_id=run_id,
             outcome=outcome,
-            event_type=audit.RECONCILED,
+            event_type=self._events.reconciled,
             details=details,
         )
         return ReconciliationOutcome(
@@ -152,7 +153,7 @@ class OperationSettlement(Generic[FoundT]):
                 raise OperationConflict(CHANGED_MEANWHILE.format("closing"))
             record_event(
                 transaction,
-                audit.CLOSED,
+                self._events.closed,
                 run_id=stored_request(proposal)["run_id"],
                 caller_id=proposal.caller_id,
                 details={
