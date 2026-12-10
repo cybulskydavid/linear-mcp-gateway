@@ -21,13 +21,6 @@ from typing import Any, Literal
 
 from opentelemetry import trace
 
-from proxy.adapters.base import LinearAdapter
-from proxy.adapters.errors import (
-    LinearRateLimited,
-    LinearRefusedCredential,
-    LinearUnavailable,
-)
-from proxy.adapters.models import AdapterIssue
 from proxy.errors import (
     LinearBusy,
     LinearCredentialRefused,
@@ -44,12 +37,19 @@ from proxy.governance.operation import (
     stored_request,
 )
 from proxy.identity.persons import CallerIdentity
+from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.errors import (
+    LinearRateLimited,
+    LinearRefusedCredential,
+    LinearUnavailable,
+)
+from proxy.integrations.linear.models import AdapterIssue
 from proxy.models import (
     CreateLinearIssueSuccess,
     LinearIssue,
 )
+from proxy.persistence import OperationState, ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
-from proxy.storage import OperationState, ProxyStore, StoredOperation
 
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")

@@ -57,12 +57,12 @@ All of it is in `components/enterprise-mcp-proxy`, the code under `src/proxy` an
 **An operator approved, and the call to Linear failed. May it be tried again?** That is decided in
 `governance/execution.py`, in `_create_issue_once`, and nowhere else. It asks one question: is the failure a
 `LinearUnavailable`? An adapter raises that only when Linear certainly acted on nothing; which
-failures those are is `_NOT_SENT` in `adapters/linear.py`, plus a credential that could not be
+failures those are is `_NOT_SENT` in `integrations/linear/linear.py`, plus a credential that could not be
 obtained. If so, the claim is released and the approval is tried again. Anything else leaves the
 operation `unknown` for an operator.
 
-`governance/operation.py` derives what identifies an operation, `adapters/operation_identity.py` how
-Linear knows it, `storage/transaction.py` holds every change of its state, and `governance/audit.py`
+`governance/operation.py` derives what identifies an operation, `integrations/linear/operation_identity.py` how
+Linear knows it, `persistence/transaction.py` holds every change of its state, and `governance/audit.py`
 names and writes the events.
 
 The code is in packages, by what they are responsible for:
@@ -73,8 +73,8 @@ The code is in packages, by what they are responsible for:
 | `governance/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
-| `adapters/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
-| `storage/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
+| `integrations/linear/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
+| `persistence/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
 | `observability/` | traces, and every call to another service: a client that follows no redirect, and a trace that carries no URL, credential or payload |
 | top level | `server.py` puts the application together, `settings.py` reads the environment, `admin.py` administers the database, `models.py` holds the contracts of the tools and endpoints, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
 
@@ -83,7 +83,7 @@ At the top are what composes and configures the gateway (`server.py`, `settings.
 operator's commands on the database, and `linear_check.py`.
 
 The packages depend one way: `interfaces` on everything below it, `governance` on `identity`,
-`adapters`, `storage` and `observability`, and none of those on `governance`. The import contracts
+`integrations`, `persistence` and `observability`, and none of those on `governance`. The import contracts
 in `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 

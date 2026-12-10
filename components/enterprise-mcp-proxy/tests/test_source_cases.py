@@ -12,7 +12,7 @@ from proxy.errors import ApprovalError
 from proxy.governance.operation import case_issue_id
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalPayload, CreateLinearIssueRequest
-from proxy.storage import SourceCaseKey, StoredOperation
+from proxy.persistence import SourceCaseKey, StoredOperation
 from support.gateway_helpers import (
     SOURCE_CASE,
     TEAM_ID,

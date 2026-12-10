@@ -39,7 +39,7 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
   Tests run against PostgreSQL; a fake Linear adapter lives in `tests/support/`, never in the
   package.
 - Keep the packages' direction: `interfaces` above `governance`, and `governance` above
-  `identity`, `adapters`, `storage` and `observability`. The import contracts in `pyproject.toml`
+  `identity`, `integrations`, `persistence` and `observability`. The import contracts in `pyproject.toml`
   enforce it. Before 1.0.0 the code moves to the target layout in `docs/architecture.md`, a step
   at a time; until then, place code as "Where code goes" below says.
 - Never let the gateway change or delete its audit trail: `run_events` and `past_proposals` only
@@ -77,7 +77,7 @@ The skills hold general rules for Python in vertical slices. These are this repo
   `origin/feat/X.Y.Z` branch is released. Replicas are stopped to upgrade, and operators roll back
   from a backup ("Upgrades" in `docs/operations.md`).
 - The gateway signs in as a role of its own that `migrate` grants. A table the gateway only adds to
-  is named in `AUDIT_TABLES` (`storage/schema.py`), or the role can change it. The tests run the
+  is named in `AUDIT_TABLES` (`persistence/schema.py`), or the role can change it. The tests run the
   gateway as that role, and set up state as the owner.
 - A trigger refuses any change to the rows of an audit table, from the owner too. A revision that
   fills a new column of one disables that trigger around the one statement, and says why in its
@@ -98,11 +98,11 @@ If the check was not run, or failed, say so.
 | Package, under `proxy/` | Holds | May import |
 |---|---|---|
 | `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
-| `background` | loops that run beside requests | `governance`, `adapters`, `storage`, `observability` |
-| `governance` | what may happen to an operation, and when | `identity`, `adapters`, `storage`, `observability` |
+| `background` | loops that run beside requests | `governance`, `integrations`, `persistence`, `observability` |
+| `governance` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability` |
 | `identity` | who is calling | `observability` |
-| `adapters` | calls to Linear | `observability` |
-| `storage`, `observability` | the database; traces and outbound calls | nothing above |
+| `integrations` | calls to other services, one package each: `linear` | `observability` |
+| `persistence`, `observability` | the database; traces and outbound calls | nothing above |
 
 The import contracts in `pyproject.toml` are the authority. They count indirect imports, except
 "Background loops do not authenticate", which says why. Do not widen them or add to

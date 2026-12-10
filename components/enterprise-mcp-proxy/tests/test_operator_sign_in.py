@@ -19,7 +19,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from proxy.adapters.errors import LinearUnavailable
+from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.settings import ProxySettings
 from support.fake_keycloak import ISSUER, FakeKeycloak
 from support.fake_linear import MockLinearAdapter

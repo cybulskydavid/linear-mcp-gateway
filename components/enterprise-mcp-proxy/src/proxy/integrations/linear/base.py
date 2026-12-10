@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from proxy.adapters.errors import IssueLookupUnsupported
-from proxy.adapters.models import AdapterIssue
+from proxy.integrations.linear.errors import IssueLookupUnsupported
+from proxy.integrations.linear.models import AdapterIssue
 
 
 class LinearAdapter(ABC):

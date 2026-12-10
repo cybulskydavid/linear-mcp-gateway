@@ -10,7 +10,7 @@ from uuid import UUID
 import httpx2
 from pydantic import BaseModel, Field, HttpUrl, StrictBool
 
-from proxy.adapters.errors import LinearGraphQLResponseError, LinearRateLimited
+from proxy.integrations.linear.errors import LinearGraphQLResponseError, LinearRateLimited
 
 
 class _Team(BaseModel):

@@ -41,8 +41,8 @@ from proxy.models import (
     PendingProposal,
     PendingProposalsResponse,
 )
+from proxy.persistence import OperationState, ProxyStore, StoredOperation, Unfinished
 from proxy.settings import ProxySettings
-from proxy.storage import OperationState, ProxyStore, StoredOperation, Unfinished
 
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")

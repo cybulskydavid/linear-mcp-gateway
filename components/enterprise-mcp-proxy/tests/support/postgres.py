@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.engine import URL, Connection, Engine
 from sqlalchemy.pool import NullPool
 
-from proxy.storage import database_engine, migrate
+from proxy.persistence import database_engine, migrate
 
 DEFAULT_SERVER = "postgresql://proxy:test@127.0.0.1:55432/postgres"
 _TEMPLATE = f"proxy_test_template_{os.getpid()}"

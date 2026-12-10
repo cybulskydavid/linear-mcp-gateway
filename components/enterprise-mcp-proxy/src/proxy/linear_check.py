@@ -21,16 +21,16 @@ from enum import IntEnum
 import httpx2
 from pydantic import ValidationError
 
-from proxy.adapters.errors import (
+from proxy.integrations.linear.errors import (
     LinearIssueIdMismatch,
     LinearIssueNotFound,
     LinearRefusedCredential,
 )
-from proxy.adapters.linear import LinearGraphQLAdapter
-from proxy.adapters.linear_config import LinearSettings
-from proxy.adapters.linear_responses import graphql_error_extension, graphql_errors
-from proxy.adapters.models import AdapterIssue
-from proxy.adapters.operation_identity import operation_description, same_description
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
+from proxy.integrations.linear.linear_config import LinearSettings
+from proxy.integrations.linear.linear_responses import graphql_error_extension, graphql_errors
+from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.operation_identity import operation_description, same_description
 
 # Markdown an agent commonly writes, in forms an editor might rewrite when it stores them.
 SAMPLE_DESCRIPTION = """Checkout fails for **some** customers after 4.2.0.

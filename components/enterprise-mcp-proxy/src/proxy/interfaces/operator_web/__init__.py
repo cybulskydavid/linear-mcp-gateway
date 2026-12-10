@@ -35,8 +35,8 @@ from proxy.models import (
     ClosingDecision,
     ReconciliationDecision,
 )
+from proxy.persistence import Unfinished
 from proxy.settings import ProxySettings
-from proxy.storage import Unfinished
 
 __all__ = ["register_operator_pages"]
 

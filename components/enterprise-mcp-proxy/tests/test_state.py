@@ -17,7 +17,7 @@ from alembic import command
 from sqlalchemy import Engine, make_url, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-from proxy.storage import (
+from proxy.persistence import (
     NOTIFICATION_SWEEP_LOCK,
     AuditNotAppendOnly,
     ProxyStore,
@@ -26,7 +26,7 @@ from proxy.storage import (
     migrate,
     require_append_only_audit,
 )
-from proxy.storage.schema import current_revision, head_revision
+from proxy.persistence.schema import current_revision, head_revision
 from support import postgres
 from support.gateway_helpers import (
     MockLinearAdapter,

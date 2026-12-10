@@ -9,8 +9,8 @@ import pytest
 from pydantic import ValidationError
 
 from proxy import linear_check
-from proxy.adapters.linear import LinearGraphQLAdapter
-from proxy.adapters.linear_config import LinearSettings
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
+from proxy.integrations.linear.linear_config import LinearSettings
 from proxy.linear_check import Verdict
 from support.simulated_linear import (
     Answer,

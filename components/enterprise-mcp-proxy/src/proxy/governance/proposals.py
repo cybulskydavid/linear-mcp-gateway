@@ -43,14 +43,14 @@ from proxy.models import (
     RejectedResponse,
     SourceCase,
 )
-from proxy.settings import ProxySettings
-from proxy.storage import (
+from proxy.persistence import (
     OperationState,
     ProxyStore,
     SourceCaseKey,
     StoredOperation,
     StoreTransaction,
 )
+from proxy.settings import ProxySettings
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 

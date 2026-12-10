@@ -20,7 +20,7 @@ from proxy.models import (
     ReconciliationOutcome,
     priority_name,
 )
-from proxy.storage import StoredOperation, Unfinished
+from proxy.persistence import StoredOperation, Unfinished
 
 BACK_TO_QUEUE = '<p><a href="/operator">Back to the queue</a></p>'
 _HEADERS = {

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs
 import httpx2
 from pydantic import SecretStr
 
-from proxy.adapters.linear import LinearGraphQLAdapter
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
 
 Answer = Callable[[httpx2.Request], httpx2.Response]
 # What the team answers once it has created an issue, given the request and that issue.

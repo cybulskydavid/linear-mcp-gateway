@@ -23,16 +23,16 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from proxy.adapters.errors import LinearIssueNotFound
-from proxy.adapters.linear_config import LinearSettings
-from proxy.adapters.models import AdapterIssue
 from proxy.governance.audit import record_event
 from proxy.governance.service import ProxyService
+from proxy.integrations.linear.errors import LinearIssueNotFound
+from proxy.integrations.linear.linear_config import LinearSettings
+from proxy.integrations.linear.models import AdapterIssue
 from proxy.interfaces.mcp_layer import create_mcp_server
 from proxy.models import RUN_ID_META_KEY
+from proxy.persistence import ProxyStore, StoredOperation, database_engine
 from proxy.server import create_app
 from proxy.settings import ProxySettings
-from proxy.storage import ProxyStore, StoredOperation, database_engine
 from support.fake_keycloak import (
     AGENT_ID,
     AGENT_SUBJECT,

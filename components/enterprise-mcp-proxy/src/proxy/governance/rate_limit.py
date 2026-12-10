@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from proxy.errors import RateLimited
-from proxy.storage import ProxyStore
+from proxy.persistence import ProxyStore
 
 
 class ToolCallLimiter:
