@@ -93,7 +93,10 @@ _LINEAR_BUSY = (
     "Approved, but not carried out yet: Linear's rate limit is reached, and nothing was created. "
     "The gateway tries again when Linear allows it, until the proposal expires."
 )
-_NOT_CARRIED_OUT = {LinearCredentialRefused: _CREDENTIAL_REFUSED, LinearBusy: _LINEAR_BUSY}
+_NOT_CARRIED_OUT: dict[type, str] = {
+    LinearCredentialRefused: _CREDENTIAL_REFUSED,
+    LinearBusy: _LINEAR_BUSY,
+}
 
 
 def _as_utc(moment: datetime) -> datetime:
@@ -122,7 +125,7 @@ class OperatorDecisions:
         # decided, and be reported as expired undecided.
         with self.store.snapshot():
             events = self.store.list_events_of_types(
-                measures.EVENT_TYPES, since=since, with_earlier=measures.PROPOSED
+                measures.EVENT_TYPES, since=since, with_earlier=audit.PROPOSED
             )
             open_approval_ids = self.store.open_approval_ids()
         return measures.summarize(
