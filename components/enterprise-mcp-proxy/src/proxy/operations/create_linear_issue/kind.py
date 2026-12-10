@@ -7,21 +7,26 @@ from typing import Any
 
 from opentelemetry import trace
 
-from proxy.core.execution import issue_outcome
+from proxy.core.audit import trace_id
 from proxy.core.integration_errors import (
     IntegrationBusy,
     IntegrationCredentialRefused,
     IntegrationUnavailable,
+    LookupUnsupported,
 )
 from proxy.core.kinds import Outcome
+from proxy.core.operation import stored_request
 from proxy.integrations.linear.base import LinearAdapter
 from proxy.integrations.linear.errors import (
+    IssueLookupUnsupported,
+    LinearIssueNotFound,
     LinearRateLimited,
     LinearRefusedCredential,
     LinearUnavailable,
 )
 from proxy.integrations.linear.models import AdapterIssue
-from proxy.models import CreateLinearIssueSuccess
+from proxy.integrations.linear.operation_identity import operation_description, same_description
+from proxy.models import CreateLinearIssueSuccess, LinearIssue, priority_name
 from proxy.persistence import StoredOperation
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
@@ -77,4 +82,40 @@ class CreateLinearIssue:
         return issue
 
     def outcome(self, found: AdapterIssue, *, run_id: str) -> Outcome[CreateLinearIssueSuccess]:
-        return issue_outcome(found, run_id=run_id, client_name=self.client_name)
+        response = CreateLinearIssueSuccess(
+            status="ok",
+            trace_id=trace_id(run_id),
+            adapter=self.client_name,
+            issue=LinearIssue.model_validate(found, from_attributes=True),
+        )
+        return Outcome(reference=found.issue_id, response=response)
+
+    def find(self, target_id: str) -> AdapterIssue | None:
+        try:
+            return self._adapter.get_issue(target_id)
+        except IssueLookupUnsupported:
+            raise LookupUnsupported() from None
+        except LinearIssueNotFound:
+            return None
+
+    def made_by(self, found: AdapterIssue, operation: StoredOperation) -> bool:
+        # The gateway's team, and the UUID it gave the issue: the title, the text and the
+        # operation's line in it can be copied.
+        return found.team_id == self._team_id and found.uuid == operation.target_id
+
+    def differences(self, found: AdapterIssue, operation: StoredOperation) -> list[str]:
+        request = stored_request(operation)
+        differences = []
+        if found.title != request["title"]:
+            differences.append(f"title: approved {request['title']!r}, now {found.title!r}")
+        if found.priority != request["priority"]:
+            approved, now = priority_name(request["priority"]), priority_name(found.priority)
+            differences.append(f"priority: approved {approved}, now {now}")
+        expected = operation_description(request["description"], operation.idempotency_key)
+        if not same_description(found.description, expected):
+            differences.append("description: changed since it was approved")
+        return differences
+
+    def describe(self, found: AdapterIssue) -> str:
+        where = f" ({found.url})" if found.url else ""
+        return f"{found.issue_id}{where}"

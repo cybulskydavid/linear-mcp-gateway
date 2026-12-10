@@ -59,7 +59,9 @@ class ProxyService:
         self.execution: OperationExecution[Any, CreateLinearIssueSuccess] = OperationExecution(
             settings=settings, store=store, kind=creation
         )
-        self.settlement = OperationSettlement(settings=settings, store=store, adapter=adapter)
+        self.settlement: OperationSettlement[Any] = OperationSettlement(
+            settings=settings, store=store, kind=creation
+        )
         self.decisions = OperatorDecisions(settings=settings, store=store, execution=self.execution)
         self.runs = Runs(store)
         self.proposals = ProposalIntake(

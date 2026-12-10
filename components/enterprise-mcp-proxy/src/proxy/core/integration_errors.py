@@ -23,3 +23,8 @@ class IntegrationBusy(IntegrationUnavailable):
         super().__init__()
         # Seconds, as the integration asked for, or None if it did not say.
         self.retry_after = retry_after
+
+
+class LookupUnsupported(Exception):
+    """The integration's client cannot look up what an operation made, so nothing can be settled
+    against it."""

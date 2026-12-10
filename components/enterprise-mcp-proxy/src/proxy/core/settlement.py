@@ -13,26 +13,30 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel
 
 from proxy.core import audit
 from proxy.core.audit import record_event
-from proxy.core.execution import CHANGED_MEANWHILE, issue_outcome, record_outcome
+from proxy.core.execution import CHANGED_MEANWHILE, record_outcome
+from proxy.core.integration_errors import LookupUnsupported
+from proxy.core.kinds import OperationKind
 from proxy.core.operation import IN_FLIGHT_STATES, LONGEST_CALL, is_served, stored_request
 from proxy.errors import OperationConflict
-from proxy.integrations.linear.base import LinearAdapter
-from proxy.integrations.linear.errors import IssueLookupUnsupported, LinearIssueNotFound
-from proxy.integrations.linear.models import AdapterIssue
-from proxy.integrations.linear.operation_identity import operation_description, same_description
 from proxy.models import (
     ClosingDecision,
     ReconciliationDecision,
     ReconciliationOutcome,
-    priority_name,
 )
 from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
+
+# What the kind finds, passed back to the same kind: one type, so `find` and the methods that
+# read what it found cannot disagree.
+FoundT = TypeVar("FoundT")
 
 _UNVERIFIABLE_ISSUE = "Could not verify the existing Linear issue; operation remains blocked"
 _NO_SUCH_ISSUE = (
@@ -45,15 +49,15 @@ _NOT_OURS = (
 )
 
 
-class OperationSettlement:
+class OperationSettlement(Generic[FoundT]):
     """The operator's ways to end an operation whose outcome is unknown."""
 
     def __init__(
-        self, *, settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
+        self, *, settings: ProxySettings, store: ProxyStore, kind: OperationKind[FoundT, BaseModel]
     ) -> None:
         self._settings = settings
         self._store = store
-        self._adapter = adapter
+        self._kind = kind
 
     def reconcile(
         self,
@@ -75,26 +79,27 @@ class OperationSettlement:
 
         given_id = proposal.target_id
         issue = self._read_issue(proposal=proposal, issue_id=decision.issue_id or given_id)
-        if issue.team_id != self._settings.linear.team_id or issue.uuid != given_id:
+        if not self._kind.made_by(issue, proposal):
             raise OperationConflict(_NOT_OURS)
-        differences = self._differences(proposal=proposal, issue=issue)
+        differences = self._kind.differences(issue, proposal)
         details: dict[str, str | None] = {"approver_id": approver_id}
         if approver_name:
             details["approver_name"] = approver_name
         if differences:
             details["differences"] = "; ".join(differences)
         run_id = stored_request(proposal)["run_id"]
+        outcome = self._kind.outcome(issue, run_id=run_id)
         record_outcome(
             self._store,
             proposal=proposal,
             operation_key=proposal.idempotency_key,
             run_id=run_id,
-            outcome=issue_outcome(issue, run_id=run_id, client_name=self._adapter.name),
+            outcome=outcome,
             event_type=audit.RECONCILED,
             details=details,
         )
         return ReconciliationOutcome(
-            status="completed", issue_id=issue.issue_id, differences=differences
+            status="completed", issue_id=outcome.reference, differences=differences
         )
 
     def close(
@@ -129,10 +134,9 @@ class OperationSettlement:
         except OperationConflict as unverifiable:
             raise OperationConflict(f"{unverifiable}. It is closed only after looking") from None
         if issue is not None:
-            where = f" ({issue.url})" if issue.url else ""
             raise OperationConflict(
-                f"Linear has the issue this operation created: {issue.issue_id}{where}. Reconcile "
-                "the operation with it instead of closing it."
+                f"Linear has the issue this operation created: {self._kind.describe(issue)}. "
+                "Reconcile the operation with it instead of closing it."
             )
         with self._store.transaction() as transaction:
             if not transaction.close_operation(
@@ -163,14 +167,14 @@ class OperationSettlement:
             raise OperationConflict(f"Only executing or unknown operations can be {to_be}")
         return proposal
 
-    def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> AdapterIssue:
+    def _read_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT:
         """Read an issue back from Linear, or refuse, which leaves the operation blocked."""
         issue = self._find_issue(proposal=proposal, issue_id=issue_id)
         if issue is None:
             raise OperationConflict(_NO_SUCH_ISSUE)
         return issue
 
-    def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> AdapterIssue | None:
+    def _find_issue(self, *, proposal: StoredOperation, issue_id: str) -> FoundT | None:
         """Look an issue up in Linear, or refuse when Linear cannot say.
 
         The gateway's target must be the one the approval was given for: what another team holds
@@ -181,34 +185,17 @@ class OperationSettlement:
             raise OperationConflict(_UNVERIFIABLE_ISSUE)
 
         try:
-            return self._adapter.get_issue(issue_id)
-        except IssueLookupUnsupported:
+            return self._kind.find(issue_id)
+        except LookupUnsupported:
             raise OperationConflict(
                 "This adapter does not support external reconciliation; operation remains blocked"
             ) from None
-        except LinearIssueNotFound:
-            return None
         except Exception as exc:  # noqa: BLE001 - any failure means the issue cannot be verified
             _logger.error(
                 "Could not read the issue offered for reconciliation "
                 "adapter=%s exception_type=%s key=%s",
-                self._adapter.name,
+                self._kind.client_name,
                 type(exc).__name__,
                 proposal.idempotency_key,
             )
             raise OperationConflict(_UNVERIFIABLE_ISSUE) from None
-
-    @staticmethod
-    def _differences(*, proposal: StoredOperation, issue: AdapterIssue) -> list[str]:
-        """What the issue says now that the operator did not approve, in words for a person."""
-        request = stored_request(proposal)
-        differences = []
-        if issue.title != request["title"]:
-            differences.append(f"title: approved {request['title']!r}, now {issue.title!r}")
-        if issue.priority != request["priority"]:
-            approved, now = priority_name(request["priority"]), priority_name(issue.priority)
-            differences.append(f"priority: approved {approved}, now {now}")
-        expected = operation_description(request["description"], proposal.idempotency_key)
-        if not same_description(issue.description, expected):
-            differences.append("description: changed since it was approved")
-        return differences
