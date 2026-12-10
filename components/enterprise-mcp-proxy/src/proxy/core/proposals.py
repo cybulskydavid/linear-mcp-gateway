@@ -77,7 +77,7 @@ _REJECTED = (
 
 _CLOSED = (
     "An operator closed this request without a confirmed issue, because what became of it in "
-    "Linear was never established. Retrying it creates nothing. A changed request is a new "
+    "{integration} was never established. Retrying it creates nothing. A changed request is a new "
     "proposal for an operator to decide."
 )
 
@@ -386,7 +386,11 @@ class ProposalIntake(Generic[MadeT]):
             approval_request_id=existing.approval_request_id or "",
             rejected_by=existing.approver_id or "",
             justification=existing.justification or "",
-            message=_CLOSED if existing.state is OperationState.closed else _REJECTED,
+            message=(
+                _CLOSED.format(integration=self.execution.kind.integration_name)
+                if existing.state is OperationState.closed
+                else _REJECTED
+            ),
             adapter_called=False,
         )
 

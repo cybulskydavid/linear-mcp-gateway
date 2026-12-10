@@ -48,27 +48,28 @@ from proxy.settings import ProxySettings
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
+# Each names the operation's integration where it says `{integration}`.
 _OUTCOME_MESSAGES = {
-    "completed": "Created in Linear.",
+    "completed": "Created in {integration}.",
     "unknown": (
-        "Linear's answer was lost or refused, so the operation is blocked. Reconcile it on its "
-        "operator page."
+        "{integration}'s answer was lost or refused, so the operation is blocked. Reconcile it on "
+        "its operator page."
     ),
     "executing": (
         "Another execution holds the operation. Read the proposal again; if it stays executing "
         "for more than five minutes, reconcile it."
     ),
     "approved": (
-        "Approved, but not carried out: Linear could not be called or refused the gateway's "
-        "credential, or the proposal no longer matches this gateway's Linear target. The gateway "
-        "keeps trying until the proposal expires."
+        "Approved, but not carried out: {integration} could not be called or refused the "
+        "gateway's credential, or the proposal no longer matches this gateway's {integration} "
+        "target. The gateway keeps trying until the proposal expires."
     ),
     "pending_approval": "Waiting for an operator decision.",
     "rejected": "Rejected by an operator; it will never execute.",
     "closed": (
         "Closed by an operator without a confirmed issue; the gateway will not try it again. "
-        "Whether Linear created one was never established. A new proposal for the same case needs "
-        "a new decision, and Linear holds at most one issue for the case."
+        "Whether {integration} created one was never established. A new proposal for the same case "
+        "needs a new decision, and {integration} holds at most one issue for the case."
     ),
     "expired": "Expired before anyone decided it. It can no longer be approved; the agent has to "
     "propose it again.",
@@ -332,7 +333,9 @@ class OperatorDecisions(Generic[MadeT]):
     def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """Where the proposal stands, as an approval would report it, without acting on it."""
         proposal = self.inspect_approval(approval_request_id)
-        message = _OUTCOME_MESSAGES[proposal.status]
+        message = _OUTCOME_MESSAGES[proposal.status].format(
+            integration=self.execution.kind.integration_name
+        )
         if proposal.replaced_at is not None:
             message = _SET_ASIDE
         elif proposal.status == "expired" and proposal.state is OperationState.approved:
