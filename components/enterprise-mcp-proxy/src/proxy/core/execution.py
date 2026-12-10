@@ -213,7 +213,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         reaches the integration, and a crash during the call leaves the claim to say so. The kind is
         made ready first: a credential it cannot obtain leaves the operation approved, not claimed.
         """
-        approved = stored_request(proposal)
+        approved = stored_request(proposal, self._kind)
         waits_for = self._waits_for()
         if waits_for is not None:
             raise waits_for(self._kind.integration_name)
@@ -353,7 +353,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             record_event(
                 transaction,
                 self._events.sent_after_closing,
-                run_id=stored_request(proposal)["run_id"],
+                run_id=stored_request(proposal, self._kind)["run_id"],
                 caller_id=proposal.caller_id,
                 details=details,
             )
@@ -385,7 +385,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             or proposal.expired
         ):
             return None
-        request = readable_request(proposal)
+        request = readable_request(proposal, self._kind)
         if request is None or not is_served(request, self._kind.served_target):
             _logger.warning(
                 "An approval is for a target this gateway does not serve, or its request cannot "

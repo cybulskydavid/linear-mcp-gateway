@@ -125,6 +125,10 @@ class CreateLinearIssue:
     def describe_target(self, request: Mapping[str, Any]) -> str:
         return describe_target(request)
 
+    def readable(self, request: Mapping[str, Any]) -> bool:
+        texts = all(isinstance(request.get(field), str) for field in ("title", "description"))
+        return texts and isinstance(request.get("priority"), int)
+
     def ready(self) -> None:
         try:
             self._adapter.ensure_ready()
@@ -177,7 +181,7 @@ class CreateLinearIssue:
         return found.team_id == self._team_id and found.uuid == operation.target_id
 
     def differences(self, found: AdapterIssue, operation: StoredOperation) -> list[str]:
-        request = stored_request(operation)
+        request = stored_request(operation, self)
         differences = []
         if found.title != request["title"]:
             differences.append(f"title: approved {request['title']!r}, now {found.title!r}")

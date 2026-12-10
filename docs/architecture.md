@@ -74,8 +74,8 @@ The code is in packages, by what they are responsible for:
 | Package | Responsibility |
 |---|---|
 | `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `actions.py` what they do) |
-| `operations/` | one package for each kind of operation, which the core carries out: `create_linear_issue/` reaches Linear through its adapter and translates its errors into the core's |
-| `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
+| `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing |
+| `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together and is given the search), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
 | `integrations/linear/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
@@ -625,7 +625,7 @@ PostgreSQL's largest `bigint`, 2^63 - 1, and anything else is refused as invalid
 tool returns the trail: the model has no use for it, and the people who do read it from the spans
 or from this endpoint.
 
-The events, by type (`core/audit.py` and `core/service.py`):
+The events, by type (`core/audit.py`, `core/service.py` and `operations/search_linear_issues/search.py`):
 
 | Event | Written when |
 |---|---|

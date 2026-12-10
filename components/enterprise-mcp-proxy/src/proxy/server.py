@@ -31,6 +31,7 @@ from proxy.models import LinearIssue
 from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
 from proxy.operations.create_linear_issue import CreateLinearIssue
+from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings, load_settings
 
@@ -102,7 +103,8 @@ def build_service(
     The one place that knows every kind: the core carries them out without importing any.
     """
     creation = CreateLinearIssue(adapter=adapter, team_id=settings.linear.team_id)
-    return ProxyService(settings=settings, store=store, adapter=adapter, creation=creation)
+    search = SearchLinearIssues(adapter=adapter, store=store)
+    return ProxyService(settings=settings, store=store, search=search, creation=creation)
 
 
 def create_app(

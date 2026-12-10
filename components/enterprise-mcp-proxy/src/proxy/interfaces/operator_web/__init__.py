@@ -209,7 +209,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
             proposal = service.decisions.inspect_approval(approval_request_id)
         except ProposalNotFound:
             return views.page("Proposal not found", "", status_code=404, who=principal.name)
-        stored = readable_request(proposal)
+        stored = readable_request(proposal, service.execution.kind)
         if stored is None:
             return views.page(
                 "Proposal",

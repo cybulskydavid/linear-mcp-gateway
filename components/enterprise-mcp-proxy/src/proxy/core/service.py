@@ -7,9 +7,9 @@ is `settlement`. All four are in this package.
 
 from __future__ import annotations
 
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Protocol, TypeVar
 
-from proxy.core.audit import record_event, trace_id
+from proxy.core.audit import record_event
 from proxy.core.decisions import OperatorDecisions
 from proxy.core.execution import OperationExecution
 from proxy.core.kinds import OperationKind
@@ -18,13 +18,11 @@ from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
 from proxy.core.settlement import OperationSettlement
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.base import LinearAdapter
 from proxy.models import (
     AUDIT_TRAIL_PAGE_DEFAULT,
     POLICY_URI,
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
-    LinearIssue,
     MadeT,
     PolicyResourceResponse,
     SearchLinearIssuesRequest,
@@ -40,11 +38,20 @@ from proxy.settings import ProxySettings
 FoundT = TypeVar("FoundT")
 
 
+class IssueSearch(Protocol):
+    """The read-only search an agent may run, which `proxy.server` chooses."""
+
+    def __call__(
+        self, *, request: SearchLinearIssuesRequest, caller: CallerIdentity
+    ) -> SearchLinearIssuesResponse: ...
+
+
 class ProxyService(Generic[MadeT]):
     """Answers the agents' read-only operations, and puts the gateway's parts together.
 
-    `proposals`, `decisions`, `execution` and `settlement` share its state and its adapter.
-    `creation` is the kind of operation an approval carries out, which `proxy.server` chooses.
+    `proposals`, `decisions`, `execution` and `settlement` share its state. `creation` is the kind
+    of operation an approval carries out, and `search` the search an agent runs; `proxy.server`
+    chooses both.
     """
 
     def __init__(
@@ -52,12 +59,12 @@ class ProxyService(Generic[MadeT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        adapter: LinearAdapter,
+        search: IssueSearch,
         creation: OperationKind[CreateLinearIssueRequest, FoundT, MadeT, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store
-        self.adapter = adapter
+        self._search = search
         self.execution: OperationExecution[
             CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
         ] = OperationExecution(settings=settings, store=store, kind=creation)
@@ -99,23 +106,8 @@ class ProxyService(Generic[MadeT]):
         request: SearchLinearIssuesRequest,
         caller: CallerIdentity,
     ) -> SearchLinearIssuesResponse:
-        self.runs.require(request.run_id, caller)
-        adapter_issues = self.adapter.search_issues(query=request.query, limit=request.limit)
-        issues = [
-            LinearIssue.model_validate(issue, from_attributes=True) for issue in adapter_issues
-        ]
-
-        with self.store.transaction() as transaction:
-            record_event(
-                transaction,
-                "tool.search_linear_issues",
-                run_id=request.run_id,
-                caller_id=caller.user_id,
-                details={"query": request.query, "count": str(len(issues))},
-                protocol_version=caller.protocol_version,
-            )
-
-        return SearchLinearIssuesResponse(trace_id=trace_id(request.run_id), issues=issues)
+        """A read-only search of Linear, filed under the run, by the search `proxy.server` chose."""
+        return self._search(request=request, caller=caller)
 
     def get_trace(
         self,

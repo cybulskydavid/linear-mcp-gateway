@@ -78,6 +78,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     def describe_target(self, request: Mapping[str, Any]) -> str:
         """Where a stored request would act, which the operator approves along with it."""
 
+    def readable(self, request: Mapping[str, Any]) -> bool:
+        """Whether a stored request holds every field the kind reads from it, of its type. One that
+        does not is neither decided nor carried out."""
+
     # -- Carrying an operation out ---------------------------------------------------------------
 
     def ready(self) -> None:

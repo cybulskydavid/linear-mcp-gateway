@@ -92,7 +92,7 @@ class OperationSettlement(Generic[FoundT]):
             details["approver_name"] = approver_name
         if differences:
             details["differences"] = "; ".join(differences)
-        run_id = stored_request(proposal)["run_id"]
+        run_id = stored_request(proposal, self._kind)["run_id"]
         outcome = self._kind.outcome(issue, run_id=run_id)
         record_outcome(
             self._store,
@@ -154,7 +154,7 @@ class OperationSettlement(Generic[FoundT]):
             record_event(
                 transaction,
                 self._events.closed,
-                run_id=stored_request(proposal)["run_id"],
+                run_id=stored_request(proposal, self._kind)["run_id"],
                 caller_id=proposal.caller_id,
                 details={
                     "approval_request_id": approval_request_id,
@@ -185,7 +185,7 @@ class OperationSettlement(Generic[FoundT]):
         The gateway's target must be the one the approval was given for: what another team holds
         says nothing. `None` means Linear found no such issue, and nothing else does.
         """
-        request = stored_request(proposal)
+        request = stored_request(proposal, self._kind)
         if not is_served(request, self._kind.served_target):
             raise OperationConflict(_UNVERIFIABLE_ISSUE)
 
