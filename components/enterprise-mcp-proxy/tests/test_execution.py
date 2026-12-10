@@ -30,6 +30,7 @@ from proxy.models import (
     CreateLinearIssueRequest,
     ReconciliationDecision,
 )
+from proxy.operations.create_linear_issue.kind import operation_payload
 from proxy.persistence import StoreTransaction
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -154,7 +155,9 @@ def test_durable_claim_prevents_concurrent_and_uncertain_reexecution(tmp_path, c
     with pytest.raises(OperationInFlight, match="unknown"):
         restarted.proposals.create_linear_issue(request=request, caller=caller)
     assert adapter.create_issue.call_count == 2
-    timed_out = identify(request, caller_id=caller.user_id, settings=settings)
+    timed_out = identify(
+        operation_payload(request, settings.linear.team_id), caller_id=caller.user_id
+    )
     assert store.get_operation(timed_out.key).state == "unknown"
 
 

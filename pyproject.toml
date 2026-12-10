@@ -123,10 +123,6 @@ module = "proxy.core.decisions"
 disable_error_code = ["arg-type", "attr-defined"]
 
 [[tool.mypy.overrides]]
-module = "proxy.core.proposals"
-disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
 module = "proxy.identity.oidc"
 disable_error_code = ["list-item"]
 

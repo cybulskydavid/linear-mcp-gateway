@@ -51,6 +51,7 @@ _logger = logging.getLogger(__name__)
 # What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
 # disagree is refused where it is put together, not after its call has changed something.
 FoundT = TypeVar("FoundT")
+RequestT = TypeVar("RequestT", bound=BaseModel)
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
 # After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
@@ -102,7 +103,7 @@ def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argu
     return response
 
 
-class OperationExecution(Generic[FoundT, ResultT]):
+class OperationExecution(Generic[RequestT, FoundT, ResultT]):
     """The only code that carries out an operation of its kind."""
 
     def __init__(
@@ -110,13 +111,18 @@ class OperationExecution(Generic[FoundT, ResultT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[FoundT, ResultT],
+        kind: OperationKind[RequestT, FoundT, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._store = store
         self._kind = kind
         self.clock = clock
+
+    @property
+    def kind(self) -> OperationKind[RequestT, FoundT, ResultT]:
+        """The kind of operation this carries out."""
+        return self._kind
 
     def _waits_for(self) -> type[LinearUnreachable] | None:
         """What keeps every execution waiting now, whoever starts it, if anything does.
@@ -367,7 +373,7 @@ class OperationExecution(Generic[FoundT, ResultT]):
         ):
             return None
         request = readable_request(proposal)
-        if request is None or not is_served(request, self._settings):
+        if request is None or not is_served(request, self._kind.served_target):
             _logger.warning(
                 "An approval is for a target this gateway does not serve, or its request cannot "
                 "be read; it is not carried out approval_request_id=%s",

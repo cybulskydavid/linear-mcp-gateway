@@ -14,8 +14,9 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
-from proxy.persistence import StoredOperation
+from proxy.persistence import SourceCaseKey, StoredOperation
 
+RequestT_contra = TypeVar("RequestT_contra", bound=BaseModel, contravariant=True)
 ResultT_co = TypeVar("ResultT_co", bound=BaseModel, covariant=True)
 FoundT = TypeVar("FoundT")
 
@@ -30,7 +31,7 @@ class Outcome(Generic[ResultT_co]):
     response: ResultT_co
 
 
-class OperationKind(Protocol[FoundT, ResultT_co]):
+class OperationKind(Protocol[RequestT_contra, FoundT, ResultT_co]):
     """One kind of operation that changes something outside the gateway."""
 
     @property
@@ -44,6 +45,34 @@ class OperationKind(Protocol[FoundT, ResultT_co]):
     @property
     def client_name(self) -> str:
         """The client that reaches it, as results and logs name it."""
+
+    # -- What an operation is aimed at -----------------------------------------------------------
+
+    @property
+    def target_scope(self) -> str:
+        """Where this gateway's operations of the kind land, such as a team: a source case is
+        scoped by it."""
+
+    @property
+    def served_target(self) -> Mapping[str, str]:
+        """The fields every stored request of the kind names its target with, and the values this
+        gateway serves. A request that names another target is not carried out here."""
+
+    def payload(self, request: RequestT_contra) -> dict[str, object]:
+        """The request as it is stored and hashed: what the operator approves, and binds.
+
+        A field left at its default is left out, so a field added with a default changes the
+        identity of no request that does not set it.
+        """
+
+    def target_id(self, case: SourceCaseKey) -> str:
+        """The id what answers `case` is made under, whichever operation makes it, so the
+        integration refuses a second one."""
+
+    def describe_target(self, request: Mapping[str, Any]) -> str:
+        """Where a stored request would act, which the operator approves along with it."""
+
+    # -- Carrying an operation out ---------------------------------------------------------------
 
     def ready(self) -> None:
         """Prepare a call, such as obtaining a credential, before the operation is claimed.

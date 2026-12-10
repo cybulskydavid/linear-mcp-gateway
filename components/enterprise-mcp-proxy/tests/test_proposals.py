@@ -9,10 +9,11 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.core import operation
 from proxy.core.operation import identify
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
+from proxy.operations.create_linear_issue import kind
+from proxy.operations.create_linear_issue.kind import operation_payload
 from proxy.persistence import ProxyStore, StoredOperation
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -258,7 +259,8 @@ def test_request_hash_is_stable(tmp_path: Path, team_id: str, expected: str) -> 
         source=SourceCase(system="pagerduty", case_id="INC-1001"),
     )
 
-    assert identify(request, caller_id=AGENT_ID, settings=settings).request_hash == expected
+    payload = operation_payload(request, settings.linear.team_id)
+    assert identify(payload, caller_id=AGENT_ID).request_hash == expected
 
 
 def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
@@ -274,11 +276,14 @@ def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
 
     settings = gateway_settings(tmp_path)
     arguments = proposal_payload()
-    before = identify(CreateLinearIssueRequest(**arguments), caller_id=AGENT_ID, settings=settings)
+    team_id = settings.linear.team_id
+    before = identify(
+        operation_payload(CreateLinearIssueRequest(**arguments), team_id), caller_id=AGENT_ID
+    )
 
-    assert identify(Labelled(**arguments), caller_id=AGENT_ID, settings=settings) == before
+    assert identify(operation_payload(Labelled(**arguments), team_id), caller_id=AGENT_ID) == before
     labelled = Labelled(**arguments, labels=("payments",))
-    assert identify(labelled, caller_id=AGENT_ID, settings=settings) != before
+    assert identify(operation_payload(labelled, team_id), caller_id=AGENT_ID) != before
 
 
 @pytest.mark.named_runs
@@ -300,13 +305,13 @@ def test_an_approval_stored_before_the_request_changed_is_still_carried_out(
         approved=approval_id,
     )
     proposal = stored(client, approval_id)
-    payload = operation.operation_payload
+    payload = kind.operation_payload
 
     def grown(*arguments: Any) -> dict[str, object]:
         return {**payload(*arguments), "labels": []}
 
     with (
-        patch.object(operation, "operation_payload", grown),
+        patch.object(kind, "operation_payload", grown),
         patch.object(
             MockLinearAdapter,
             "create_issue",

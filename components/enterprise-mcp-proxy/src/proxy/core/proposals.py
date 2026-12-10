@@ -20,10 +20,8 @@ from proxy.core.execution import OperationExecution
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OperationIdentity,
-    case_issue_id,
     created_issue,
     identify,
-    operation_payload,
 )
 from proxy.core.runs import Runs
 from proxy.errors import (
@@ -90,7 +88,7 @@ CreationResult = (
     | ExistingSourceCaseResponse
     | RejectedResponse
 )
-_OUTCOMES = {
+_OUTCOMES: dict[type, str] = {
     InputRequiredResponse: "input_required",
     ApprovedResponse: "approved",
     ExistingSourceCaseResponse: "existing_case",
@@ -136,7 +134,7 @@ class ProposalIntake:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution[Any, CreateLinearIssueSuccess],
+        execution: OperationExecution[CreateLinearIssueRequest, Any, CreateLinearIssueSuccess],
         runs: Runs,
     ) -> None:
         self.settings = settings
@@ -175,13 +173,17 @@ class ProposalIntake:
         """The half that only reads and writes the gateway's own state, so a slow Linear cannot keep
         a proposal from being made."""
         self.runs.require(request.run_id, caller)
-        identity = identify(request, caller_id=caller.user_id, settings=self.settings)
+        # Hashed and stored as one value, so what an approval binds is what the operation holds.
+        payload = self.execution.kind.payload(request)
+        identity = identify(payload, caller_id=caller.user_id)
         with _tracer.start_as_current_span("governance.create_linear_issue") as span:
             span.set_attribute("mcp.run_id", request.run_id)
-            span.set_attribute("linear.team_id", self.settings.linear.team_id)
+            span.set_attribute("linear.team_id", self.execution.kind.target_scope)
             span.set_attribute("approval.idempotency_key", identity.key)
             span.set_attribute("approval.supplied", request.approval is not None)
-            result = self._answer_or_prepare(request=request, caller=caller, identity=identity)
+            result = self._answer_or_prepare(
+                request=request, caller=caller, identity=identity, payload=payload
+            )
             outcome = "ready" if isinstance(result, ReadyToExecute) else "executed"
             span.set_attribute("governance.outcome", _OUTCOMES.get(type(result), outcome))
             return result
@@ -192,6 +194,7 @@ class ProposalIntake:
         request: CreateLinearIssueRequest,
         caller: CallerIdentity,
         identity: OperationIdentity,
+        payload: dict[str, object],
     ) -> CreationResult | ReadyToExecute:
         """The outcomes of a creation: replay, refusal, a pause, a pointer to the operation that
         already answers its source case, or one execution."""
@@ -203,7 +206,9 @@ class ProposalIntake:
             return answer
 
         if request.approval is None:
-            return self._require_approval(request=request, caller=caller, identity=identity)
+            return self._require_approval(
+                request=request, caller=caller, identity=identity, payload=payload
+            )
 
         proposal = self._decided_proposal(
             approval_request_id=request.approval.approval_request_id,
@@ -250,6 +255,7 @@ class ProposalIntake:
         request: CreateLinearIssueRequest,
         caller: CallerIdentity,
         identity: OperationIdentity,
+        payload: dict[str, object],
     ) -> CreationResult:
         """Store the proposal and pause before any side effect.
 
@@ -280,13 +286,15 @@ class ProposalIntake:
                 approval_request_id=str(uuid.uuid4()),
                 caller_id=caller.user_id,
                 request_hash=identity.request_hash,
-                request_payload=operation_payload(request, self.settings),
+                request_payload=payload,
                 lifetime=timedelta(seconds=self.settings.approval_ttl_seconds),
                 # A case keeps the issue id it was first given. Its earlier operation may have been
                 # closed while its request could still reach Linear, which then refuses one of the
                 # two, whichever comes second.
                 tool_name=_MUTATING_TOOL,
-                target_id=bound.target_id if bound is not None else case_issue_id(case),
+                target_id=(
+                    bound.target_id if bound is not None else self.execution.kind.target_id(case)
+                ),
             )
             # The key may already hold a proposal, in which case the reservation kept it: this
             # run must report that one, not the id and expiry it would have minted. A key is derived
@@ -387,7 +395,7 @@ class ProposalIntake:
         source = request.source
         return SourceCaseKey(
             caller_id=caller.user_id,
-            target_scope=self.settings.linear.team_id,
+            target_scope=self.execution.kind.target_scope,
             system=source.system,
             case_id=source.case_id,
         )
