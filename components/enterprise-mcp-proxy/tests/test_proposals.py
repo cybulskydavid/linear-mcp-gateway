@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core.operation import identify
+from proxy.errors import IDEMPOTENCY_CONFLICT_DETAIL
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
 from proxy.operations.create_linear_issue import kind
@@ -117,8 +118,10 @@ def test_an_approval_filed_under_another_tool_is_refused(
     """Has an operator approve a proposal without carrying it out, then files the proposal under
     another tool, as an approval of another kind of operation is filed.
 
-    Checks a retry of `create_linear_issue` naming that approval is refused, and nothing executes
-    it.
+    Checks a retry of `create_linear_issue` that names that approval with another request, whose
+    key holds nothing, is refused for the tool, and nothing executes it. The same request finds the
+    other kind's operation under its key first, which
+    `test_an_operation_of_another_kind_under_the_same_key_is_refused` covers.
     """
     approval_id = propose(client)
     approve_without_executing(tmp_path, approval_id)
@@ -127,8 +130,56 @@ def test_an_approval_filed_under_another_tool_is_refused(
         "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
         approval_id=approval_id,
     )
-    create_issue(client, approval_id, error="approval tool mismatch")
+    create_issue(client, approval_id, title="Safety test, reworded", error="approval tool mismatch")
     assert stored(client, approval_id).used_at is None
+
+
+@pytest.mark.parametrize("carried_out", [False, True])
+@pytest.mark.named_runs
+def test_an_operation_of_another_kind_under_the_same_key_is_refused(
+    client: TestClient, tmp_path: Path, carried_out: bool
+) -> None:
+    """Proposes a creation, carried out or not, then files its operation under another tool: how an
+    operation of another kind, whose request and caller came out the same, would share its key.
+
+    Checks the same request is refused as a conflict, and is given neither that operation's
+    approval nor its result, which it leaves as they were.
+    """
+    approval_id = propose(client)
+    if carried_out:
+        operator_approve(client, approval_id)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    before = stored(client, approval_id)
+
+    create_issue(client, error=IDEMPOTENCY_CONFLICT_DETAIL)
+    assert stored(client, approval_id) == before
+
+
+@pytest.mark.named_runs
+def test_a_reservation_that_finds_another_kinds_operation_is_refused(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation and files its operation under another tool, then has the same request
+    find no operation under its key and reserve one: another kind's operation was stored under the
+    key between the two.
+
+    Checks the reservation, which keeps the stored operation, is refused as a conflict.
+    """
+    approval_id = propose(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    before = stored(client, approval_id)
+
+    with patch.object(ProxyStore, "get_operation", return_value=None):
+        create_issue(client, error=IDEMPOTENCY_CONFLICT_DETAIL)
+    assert stored(client, approval_id) == before
 
 
 @pytest.mark.named_runs
