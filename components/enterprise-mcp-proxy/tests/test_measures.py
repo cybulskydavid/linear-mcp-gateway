@@ -53,7 +53,9 @@ def _backdate_last_event(settings: ProxySettings, at: datetime) -> None:
                 ),
                 {"at": at},
             )
-            connection.execute(text("ALTER TABLE run_events ENABLE TRIGGER run_events_append_only"))
+            connection.execute(
+                text("ALTER TABLE run_events ENABLE ALWAYS TRIGGER run_events_append_only")
+            )
     finally:
         engine.dispose()
 

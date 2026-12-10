@@ -32,13 +32,14 @@ _CAN_REWRITE_AUDIT = text(
     "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
     "WHERE c.oid IN (SELECT to_regclass(name) FROM unnest(CAST(:tables AS text[])) AS name)"
 )
-# The audit tables whose guard (revision 0004) is missing or does not fire, as after a restore that
-# stopped before it created the triggers: the revision alone would not say so.
+# The audit tables whose guard (revisions 0004 and 0005) is missing or does not fire in every
+# session, as after a restore that stopped before it created the triggers: the revision alone would
+# not say so. `A` is `ENABLE ALWAYS`.
 _UNGUARDED_AUDIT = text(
     "SELECT name FROM unnest(CAST(:tables AS text[])) AS name WHERE NOT EXISTS ("
     "SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
     "WHERE t.tgrelid = to_regclass(name) AND t.tgname = name || '_append_only' "
-    "AND p.proname = 'refuse_audit_change' AND t.tgenabled IN ('O', 'A'))"
+    "AND p.proname = 'refuse_audit_change' AND t.tgenabled = 'A')"
 )
 
 
@@ -68,9 +69,10 @@ class AuditNotAppendOnly(RuntimeError):
     @classmethod
     def unguarded(cls, tables: Sequence[str]) -> AuditNotAppendOnly:
         return cls(
-            f"The trigger that keeps {' and '.join(tables)} append-only is missing or disabled. "
-            "If this database was restored, restore the backup again in full; otherwise enable "
-            "the trigger as the schema's owner."
+            f"The trigger that keeps {' and '.join(tables)} append-only is missing, or does not "
+            "fire always. If this database was restored, restore the backup again in full; "
+            "otherwise the schema's owner sets it up again, with the statements under "
+            '"Audit triggers" in docs/operations.md.'
         )
 
 

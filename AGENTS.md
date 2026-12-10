@@ -80,8 +80,9 @@ The skills hold general rules for Python in vertical slices. These are this repo
   is named in `AUDIT_TABLES` (`persistence/schema.py`), or the role can change it. The tests run the
   gateway as that role, and set up state as the owner.
 - A trigger refuses any change to the rows of an audit table, from the owner too. A revision that
-  fills a new column of one disables that trigger around the one statement, and says why in its
-  docstring.
+  fills a new column of one disables that trigger around the one statement, enables it again with
+  `ENABLE ALWAYS TRIGGER`, and says why in its docstring. The trigger does not see `ALTER TABLE` or
+  `DROP`: review a revision that alters an audit table as one that could rewrite it.
 - A change that touches an AI Act obligation updates that table in `docs/architecture.md`. Pull
   requests fill in the template.
 
