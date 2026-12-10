@@ -51,6 +51,7 @@ _logger = logging.getLogger(__name__)
 # What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
 # disagree is refused where it is put together, not after its call has changed something.
 FoundT = TypeVar("FoundT")
+RequestT = TypeVar("RequestT", bound=BaseModel)
 ResultT = TypeVar("ResultT", bound=BaseModel)
 
 # After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
@@ -102,7 +103,7 @@ def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argu
     return response
 
 
-class OperationExecution(Generic[FoundT, ResultT]):
+class OperationExecution(Generic[RequestT, FoundT, ResultT]):
     """The only code that carries out an operation of its kind."""
 
     def __init__(
@@ -110,7 +111,7 @@ class OperationExecution(Generic[FoundT, ResultT]):
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        kind: OperationKind[Any, FoundT, ResultT],
+        kind: OperationKind[RequestT, FoundT, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
@@ -119,7 +120,7 @@ class OperationExecution(Generic[FoundT, ResultT]):
         self.clock = clock
 
     @property
-    def kind(self) -> OperationKind[Any, FoundT, ResultT]:
+    def kind(self) -> OperationKind[RequestT, FoundT, ResultT]:
         """The kind of operation this carries out."""
         return self._kind
 

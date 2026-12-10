@@ -38,7 +38,7 @@ class OperationIdentity:
     key: str
 
 
-def identify(payload: Mapping[str, object], *, caller_id: str) -> OperationIdentity:
+def identify(payload: dict[str, object], *, caller_id: str) -> OperationIdentity:
     """The identity of the request whose stored form, as its kind gives it, is `payload`.
 
     One form for both storing and hashing, so a field added to the request is bound by the
