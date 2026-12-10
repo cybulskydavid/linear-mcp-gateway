@@ -29,6 +29,7 @@ from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.rest_api import register_pending_page, register_runtime_routes
 from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
+from proxy.operations.create_linear_issue import CreateLinearIssue
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings, load_settings
 
@@ -92,6 +93,17 @@ def _register_resource_metadata(app: FastAPI, settings: ProxySettings) -> None:
         )
 
 
+def build_service(
+    settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
+) -> ProxyService:
+    """The gateway's rules over `store` and `adapter`, with the kinds of operation it carries out.
+
+    The one place that knows every kind: the core carries them out without importing any.
+    """
+    creation = CreateLinearIssue(adapter=adapter, team_id=settings.linear.team_id)
+    return ProxyService(settings=settings, store=store, adapter=adapter, creation=creation)
+
+
 def create_app(
     settings: ProxySettings | None = None,
     *,
@@ -117,7 +129,7 @@ def create_app(
         pool_size=resolved_settings.database_pool_size,
     )
     adapter = adapter or build_linear_adapter(resolved_settings)
-    service = ProxyService(settings=resolved_settings, store=store, adapter=adapter)
+    service = build_service(resolved_settings, store, adapter)
     authenticator = AgentAuthenticator(resolved_settings, transport=identity_transport)
 
     # Shared by every path that can wait on Linear: the search and creation tools, and the

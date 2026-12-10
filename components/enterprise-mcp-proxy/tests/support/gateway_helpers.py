@@ -31,7 +31,7 @@ from proxy.integrations.linear.models import AdapterIssue
 from proxy.interfaces.mcp_layer import create_mcp_server
 from proxy.models import RUN_ID_META_KEY
 from proxy.persistence import ProxyStore, StoredOperation, database_engine
-from proxy.server import create_app
+from proxy.server import build_service, create_app
 from proxy.settings import ProxySettings
 from support.fake_keycloak import (
     AGENT_ID,
@@ -92,11 +92,7 @@ def gateway_service(
     settings: ProxySettings, store: ProxyStore | None = None, adapter: Any = None
 ) -> ProxyService:
     """The gateway's rules without a server, over a new store and the mock adapter by default."""
-    return ProxyService(
-        settings=settings,
-        store=store or gateway_store(settings),
-        adapter=adapter or MockLinearAdapter(),
-    )
+    return build_service(settings, store or gateway_store(settings), adapter or MockLinearAdapter())
 
 
 def gateway_app(

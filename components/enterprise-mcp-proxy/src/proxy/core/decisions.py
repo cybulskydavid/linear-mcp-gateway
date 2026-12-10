@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from opentelemetry import trace
 from pydantic import ValidationError
@@ -37,6 +37,7 @@ from proxy.identity.persons import same_person
 from proxy.models import (
     ApprovalDecision,
     ApprovalOutcome,
+    CreateLinearIssueSuccess,
     DecisionSummary,
     PendingProposal,
     PendingProposalsResponse,
@@ -109,7 +110,7 @@ class OperatorDecisions:
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        execution: OperationExecution,
+        execution: OperationExecution[Any, CreateLinearIssueSuccess],
     ) -> None:
         self.settings = settings
         self.store = store

@@ -1,4 +1,4 @@
-"""Carrying out an approved operation in Linear.
+"""Carrying out an approved operation, through its kind.
 
 Three things start an execution: the operator's approval, the agent's retry, and the gateway's own
 pass over approvals nothing has executed. All of them go through `OperationExecution.run`, which
@@ -6,8 +6,8 @@ claims the operation before it calls Linear, so whichever comes first executes a
 the result.
 
 Whether a failed call may be tried again is decided in one place, `_create_issue_once`:
-- the adapter raises `LinearUnavailable` only when Linear certainly acted on nothing. The claim is
-  released and the approval stands, so the next pass or retry tries again;
+- the kind raises `IntegrationUnavailable` only when its integration certainly acted on nothing.
+  The claim is released and the approval stands, so the next pass or retry tries again;
 - any other failure may follow a request Linear received. The operation becomes `unknown`, which
   nothing retries, until an operator settles it in `proxy.core.settlement`.
 """
@@ -17,12 +17,18 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Generic, Literal, TypeVar
 
-from opentelemetry import trace
+from pydantic import BaseModel
 
 from proxy.core import audit
 from proxy.core.audit import record_event, trace_id
+from proxy.core.integration_errors import (
+    IntegrationBusy,
+    IntegrationCredentialRefused,
+    IntegrationUnavailable,
+)
+from proxy.core.kinds import OperationKind, Outcome
 from proxy.core.operation import (
     OperationIdentity,
     is_served,
@@ -37,12 +43,6 @@ from proxy.errors import (
     OperationInFlight,
 )
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.base import LinearAdapter
-from proxy.integrations.linear.errors import (
-    LinearRateLimited,
-    LinearRefusedCredential,
-    LinearUnavailable,
-)
 from proxy.integrations.linear.models import AdapterIssue
 from proxy.models import (
     CreateLinearIssueSuccess,
@@ -52,7 +52,11 @@ from proxy.persistence import OperationState, ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
-_tracer = trace.get_tracer("enterprise-mcp-proxy")
+
+# What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
+# disagree is refused where it is put together, not after its call has changed something.
+FoundT = TypeVar("FoundT")
+ResultT = TypeVar("ResultT", bound=BaseModel)
 
 # After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
 # it on whichever replica, and twice as long each time. The credential is read at startup, so most
@@ -69,25 +73,32 @@ _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
 
 
-def record_issue(  # noqa: PLR0913 - each part of the record is a keyword argument
-    store: ProxyStore,
-    *,
-    adapter_name: str,
-    proposal: StoredOperation,
-    operation_key: str,
-    run_id: str,
-    issue: AdapterIssue,
-    event_type: str,
-    details: dict[str, str | None],
-    protocol_version: str | None = None,
-) -> CreateLinearIssueSuccess:
-    """Store the issue as the operation's result, with the event that says how it came to be."""
+def issue_outcome(
+    issue: AdapterIssue, *, run_id: str, client_name: str
+) -> Outcome[CreateLinearIssueSuccess]:
+    """A Linear issue as the result of the operation that created it or was settled against it."""
     response = CreateLinearIssueSuccess(
         status="ok",
         trace_id=trace_id(run_id),
-        adapter=adapter_name,
+        adapter=client_name,
         issue=LinearIssue.model_validate(issue, from_attributes=True),
     )
+    return Outcome(reference=issue.issue_id, response=response)
+
+
+def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argument
+    store: ProxyStore,
+    *,
+    proposal: StoredOperation,
+    operation_key: str,
+    run_id: str,
+    outcome: Outcome[ResultT],
+    event_type: str,
+    details: dict[str, str | None],
+    protocol_version: str | None = None,
+) -> ResultT:
+    """Store the outcome as the operation's result, with the event that says how it came to be."""
+    response = outcome.response
     with store.transaction() as transaction:
         if not transaction.complete_operation(
             idempotency_key=operation_key, response_payload=response.model_dump(mode="json")
@@ -101,7 +112,7 @@ def record_issue(  # noqa: PLR0913 - each part of the record is a keyword argume
             caller_id=proposal.caller_id,
             details={
                 "approval_request_id": proposal.approval_request_id,
-                "issue_id": issue.issue_id,
+                "issue_id": outcome.reference,
                 **details,
             },
             protocol_version=protocol_version,
@@ -109,20 +120,20 @@ def record_issue(  # noqa: PLR0913 - each part of the record is a keyword argume
     return response
 
 
-class OperationExecution:
-    """The only code that creates issues in Linear."""
+class OperationExecution(Generic[FoundT, ResultT]):
+    """The only code that carries out an operation of its kind."""
 
     def __init__(
         self,
         *,
         settings: ProxySettings,
         store: ProxyStore,
-        adapter: LinearAdapter,
+        kind: OperationKind[FoundT, ResultT],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._store = store
-        self._adapter = adapter
+        self._kind = kind
         self.clock = clock
 
     def _waits_for(self) -> type[LinearUnreachable] | None:
@@ -131,26 +142,31 @@ class OperationExecution:
         The hold is in the shared database, so a rate limit or a refused credential one replica
         met keeps the others from asking Linear too.
         """
-        held = self._store.linear_backoff()
+        held = self._store.backoff(self._kind.integration)
         if held.refusal is None or held.retry_at is None or held.retry_at <= self.clock():
             return None
         return _HELD_BY.get(held.refusal, LinearUnreachable)
 
-    def _unreachable(self, error: LinearUnavailable) -> LinearUnreachable:
+    def _unreachable(self, error: IntegrationUnavailable) -> LinearUnreachable:
         """The refusal to report, noting when Linear should next be asked."""
         now = self.clock()
-        if isinstance(error, LinearRateLimited):
+        integration = self._kind.integration
+        if isinstance(error, IntegrationBusy):
             asked = error.retry_after
             seconds = RATE_LIMIT_RETRY_SECONDS if asked is None else max(asked, 1.0)
             seconds = min(seconds, RATE_LIMIT_RETRY_MAX_SECONDS)
-            self._store.hold_linear(
-                _NOT_SENT_REASONS[LinearBusy], until=now + timedelta(seconds=seconds), now=now
+            self._store.hold(
+                integration,
+                _NOT_SENT_REASONS[LinearBusy],
+                until=now + timedelta(seconds=seconds),
+                now=now,
             )
             _logger.warning("Linear's rate limit is reached retry_in_seconds=%s", seconds)
             return LinearBusy()
-        if not isinstance(error, LinearRefusedCredential):
+        if not isinstance(error, IntegrationCredentialRefused):
             return LinearUnreachable()
-        refusals = self._store.hold_linear_for_credential(
+        refusals = self._store.hold_for_credential(
+            integration,
             _NOT_SENT_REASONS[LinearCredentialRefused],
             now=now,
             first_wait=CREDENTIAL_RETRY_SECONDS,
@@ -161,7 +177,7 @@ class OperationExecution:
 
     def starting(self) -> None:
         """A gateway starting may have a new credential, which nothing has refused yet."""
-        self._store.forget_credential_refusals()
+        self._store.forget_credential_refusals(self._kind.integration)
 
     def _credential_accepted(self) -> None:
         """Linear took the credential, so the next refusal of it waits the shortest time again.
@@ -170,7 +186,7 @@ class OperationExecution:
         recorded, so it is logged and otherwise ignored.
         """
         try:
-            self._store.reset_credential_refusals()
+            self._store.reset_credential_refusals(self._kind.integration)
         except Exception as exc:  # noqa: BLE001 - best effort: the issue already exists
             _logger.warning(
                 "Could not reset the count of credential refusals exception_type=%s",
@@ -184,8 +200,8 @@ class OperationExecution:
         proposal: StoredOperation,
         identity: OperationIdentity,
         executed_by: Literal["agent", "gateway"],
-    ) -> CreateLinearIssueSuccess:
-        """Claim the operation, create the issue once, and record the decision it carried out.
+    ) -> ResultT:
+        """Claim the operation, carry it out once, and record the decision it carried out.
 
         Linear is sent the request as it was stored, which is what the operator approved: an
         agent's retry only matched it by hash, and the gateway's own pass has nothing else. Nothing
@@ -193,7 +209,7 @@ class OperationExecution:
         as it was approved.
 
         The claim is committed before the external call, so at most one execution per key ever
-        reaches the adapter, and a crash during the call leaves the claim to say so. The adapter is
+        reaches the integration, and a crash during the call leaves the claim to say so. The kind is
         made ready first: a credential it cannot obtain leaves the operation approved, not claimed.
         """
         approved = stored_request(proposal)
@@ -201,8 +217,8 @@ class OperationExecution:
         if waits_for is not None:
             raise waits_for()
         try:
-            self._adapter.ensure_ready()
-        except LinearUnavailable as exc:
+            self._kind.ready()
+        except IntegrationUnavailable as exc:
             raise self._unreachable(exc) from None
         with self._store.transaction() as transaction:
             claimed = transaction.claim_execution(
@@ -214,21 +230,21 @@ class OperationExecution:
         if not claimed:
             raise OperationInFlight()
 
-        issue = self._create_issue_once(
+        found = self._create_issue_once(
             proposal=proposal, approved=approved, caller=caller, operation_key=identity.key
         )
+        outcome = self._kind.outcome(found, run_id=approved["run_id"])
 
         # The completion and the event recording the decision it carried out commit together. If
         # either fails, the operation stays claimed and blocked, like any unobserved outcome,
         # rather than completed with no record of who approved it.
         try:
-            return record_issue(
+            return record_outcome(
                 self._store,
-                adapter_name=self._adapter.name,
                 proposal=proposal,
                 operation_key=identity.key,
                 run_id=approved["run_id"],
-                issue=issue,
+                outcome=outcome,
                 event_type=audit.EXECUTED,
                 details={
                     "approver_id": proposal.approver_id,
@@ -238,7 +254,9 @@ class OperationExecution:
                 protocol_version=caller.protocol_version,
             )
         except OperationConflict:
-            self._sent_after_closing(proposal=proposal, operation_key=identity.key, issue=issue)
+            self._sent_after_closing(
+                proposal=proposal, operation_key=identity.key, reference=outcome.reference
+            )
             raise
 
     def _create_issue_once(
@@ -248,27 +266,19 @@ class OperationExecution:
         approved: Mapping[str, Any],
         caller: CallerIdentity,
         operation_key: str,
-    ) -> AdapterIssue:
-        """Call the adapter exactly once, and decide whether a failure may be tried again.
+    ) -> FoundT:
+        """Call the kind exactly once, and decide whether a failure may be tried again.
 
-        Only a failure the adapter is certain came before Linear acted on anything releases the
-        claim. Any other may or may not have created the issue, and the proxy cannot tell which,
-        so a second attempt could create it twice.
+        Only a failure the kind is certain came before its integration acted on anything releases
+        the claim. Any other may or may not have carried it out, and the proxy cannot tell which,
+        so a second attempt could carry it out twice.
         """
         try:
-            with _tracer.start_as_current_span("linear.create_issue") as span:
-                span.set_attribute("linear.team_id", self._settings.linear.team_id)
-                issue = self._adapter.create_issue(
-                    title=approved["title"],
-                    description=approved["description"],
-                    # Stored on Linear's own scale.
-                    priority=approved["priority"],
-                    issue_id=proposal.target_id,
-                    idempotency_key=operation_key,
-                )
-                span.set_attribute("linear.issue_id", issue.issue_id)
+            found = self._kind.execute(proposal, approved, operation_key=operation_key)
         except Exception as exc:  # noqa: BLE001 - any other failure leaves the outcome unknown
-            unreachable = self._unreachable(exc) if isinstance(exc, LinearUnavailable) else None
+            unreachable = (
+                self._unreachable(exc) if isinstance(exc, IntegrationUnavailable) else None
+            )
             if unreachable is None:
                 # Only this line records what kind of failure left the outcome unknown, which is
                 # what the operator needs to know. The exception's own text is withheld, because an
@@ -276,14 +286,14 @@ class OperationExecution:
                 _logger.error(
                     "Linear adapter failed; operation left unknown "
                     "adapter=%s exception_type=%s run_id=%s key=%s",
-                    self._adapter.name,
+                    self._kind.client_name,
                     type(exc).__name__,
                     approved["run_id"],
                     operation_key,
                 )
         else:
             self._credential_accepted()
-            return issue
+            return found
 
         with self._store.transaction() as transaction:
             leave = (
@@ -306,7 +316,9 @@ class OperationExecution:
                 )
         if not left:
             if unreachable is None:
-                self._sent_after_closing(proposal=proposal, operation_key=operation_key, issue=None)
+                self._sent_after_closing(
+                    proposal=proposal, operation_key=operation_key, reference=None
+                )
             raise OperationConflict(CHANGED_MEANWHILE.format("execution"))
         if unreachable is not None:
             raise unreachable
@@ -315,7 +327,7 @@ class OperationExecution:
         )
 
     def _sent_after_closing(
-        self, *, proposal: StoredOperation, operation_key: str, issue: AdapterIssue | None
+        self, *, proposal: StoredOperation, operation_key: str, reference: str | None
     ) -> None:
         """Record a request that reached Linear after an operator closed its operation, if it did.
 
@@ -333,10 +345,10 @@ class OperationExecution:
                 "approval_request_id": proposal.approval_request_id,
                 "linear_issue_id": proposal.target_id,
             }
-            if issue is None:
+            if reference is None:
                 details["outcome"] = "unknown"
             else:
-                details["issue_id"] = issue.issue_id
+                details["issue_id"] = reference
             record_event(
                 transaction,
                 audit.SENT_AFTER_CLOSING,
@@ -348,7 +360,7 @@ class OperationExecution:
             "A request reached Linear after an operator closed its operation "
             "approval_request_id=%s issue_id=%s",
             proposal.approval_request_id,
-            issue.issue_id if issue is not None else "unknown",
+            reference if reference is not None else "unknown",
         )
 
     # -- Started by the gateway itself --------------------------------------------------------
@@ -424,8 +436,8 @@ class OperationExecution:
         if not waiting:
             return []
         try:
-            self._adapter.ensure_ready()
-        except LinearUnavailable as exc:
+            self._kind.ready()
+        except IntegrationUnavailable as exc:
             self._unreachable(exc)
             _logger.warning("Linear cannot be called; approved operations waiting=%s", len(waiting))
             return []

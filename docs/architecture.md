@@ -55,11 +55,13 @@ All of it is in `components/enterprise-mcp-proxy`, the code under `src/proxy` an
 | All three, with a lost answer | | `test_operation_lifecycle.py` |
 
 **An operator approved, and the call to Linear failed. May it be tried again?** That is decided in
-`core/execution.py`, in `_create_issue_once`, and nowhere else. It asks one question: is the failure a
-`LinearUnavailable`? An adapter raises that only when Linear certainly acted on nothing; which
-failures those are is `_NOT_SENT` in `integrations/linear/linear.py`, plus a credential that could not be
-obtained. If so, the claim is released and the approval is tried again. Anything else leaves the
-operation `unknown` for an operator.
+`core/execution.py`, in `_create_issue_once`, and nowhere else. It asks one question: is the failure an
+`IntegrationUnavailable`? The kind of operation raises that, in
+`operations/create_linear_issue/kind.py`, only for a `LinearUnavailable`, which the adapter raises
+only when Linear certainly acted on nothing; which failures those are is `_NOT_SENT` in
+`integrations/linear/linear.py`, plus a credential that could not be obtained. If so, the claim is
+released and the approval is tried again. Anything else leaves the operation `unknown` for an
+operator.
 
 `core/operation.py` derives what identifies an operation, `integrations/linear/operation_identity.py` how
 Linear knows it, `persistence/transaction.py` holds every change of its state, and `core/audit.py`
@@ -70,20 +72,22 @@ The code is in packages, by what they are responsible for:
 | Package | Responsibility |
 |---|---|
 | `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `actions.py` what they do) |
-| `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
+| `operations/` | one package for each kind of operation, which the core carries out: `create_linear_issue/` reaches Linear through its adapter and translates its errors into the core's |
+| `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
 | `integrations/linear/` | Linear: the GraphQL adapter, its application token, and how an operation is known there |
 | `persistence/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
 | `observability/` | traces, and every call to another service: a client that follows no redirect, and a trace that carries no URL, credential or payload |
-| top level | `server.py` puts the application together, `settings.py` reads the environment, `admin.py` administers the database, `models.py` holds the contracts of the tools and endpoints, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
+| top level | `server.py` puts the application together and chooses the kinds of operation, `settings.py` reads the environment, `admin.py` administers the database, `models.py` holds the contracts of the tools and endpoints, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
 
 At the top are what composes and configures the gateway (`server.py`, `settings.py`), the contracts
 (`models.py`) and the failures they share (`errors.py`), and the two commands: `admin.py`, the
 operator's commands on the database, and `linear_check.py`.
 
-The packages depend one way: `interfaces` on everything below it, `core` on `identity`,
-`integrations`, `persistence` and `observability`, and none of those on `core`. The import contracts
+The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
+what is below it, `core` on `identity`, `integrations`, `persistence` and `observability`, and none
+of those on `core`. The import contracts
 in `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
