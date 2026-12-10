@@ -501,7 +501,9 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 changes. A revision is one transaction, so a migration that fails changes nothing and can be run
 again. A replica refuses a
 database at a revision it does not know, older or newer. To roll back to an earlier image, restore
-the backup taken before the upgrade: the schema is not migrated down.
+the backup taken before the upgrade: the schema is not migrated down. An earlier image refuses a
+database a later version migrated, at start, in `check` and in `migrate`, and says so; `migrate`
+then changes nothing.
 
 **Backups** are the database's own: take them with `pg_dump`, or keep the base backups and WAL
 archive for point-in-time recovery that your PostgreSQL service offers. A logical dump of a running

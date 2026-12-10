@@ -46,12 +46,23 @@ _UNGUARDED_AUDIT = text(
 class StateDatabaseNotReady(RuntimeError):
     """The database is not at the schema this gateway knows."""
 
-    def __init__(self, current: str | None, expected: str) -> None:
-        state = "has no schema" if current is None else f"is at revision {current}"
-        super().__init__(
-            f"The state database {state}; this gateway needs revision {expected}. Run "
-            "`python -m proxy.admin migrate` with this gateway's image first."
-        )
+    def __init__(self, current: str | None, expected: str, *, later: bool = False) -> None:
+        if later:
+            # A revision this image does not hold was made by a later version, and `migrate` here
+            # cannot take the database back: the schema is never migrated down.
+            message = (
+                f"The state database is at revision {current}, which a later version of the "
+                f"gateway made; this gateway needs revision {expected} and cannot take the "
+                "database back. Run the later version's image, or restore the backup taken "
+                'before the upgrade ("Upgrades" in docs/operations.md).'
+            )
+        else:
+            state = "has no schema" if current is None else f"is at revision {current}"
+            message = (
+                f"The state database {state}; this gateway needs revision {expected}. Run "
+                "`python -m proxy.admin migrate` with this gateway's image first."
+            )
+        super().__init__(message)
 
 
 class AuditNotAppendOnly(RuntimeError):
@@ -94,6 +105,15 @@ def head_revision() -> str:
     return head
 
 
+def _made_later(revision: str | None) -> bool:
+    """Whether `revision` is one this image does not hold, which only a later version can have
+    made."""
+    if revision is None:
+        return False
+    known = ScriptDirectory.from_config(_config()).walk_revisions()
+    return revision not in {script.revision for script in known}
+
+
 def current_revision(engine: Engine) -> str | None:
     with engine.connect() as connection:
         return MigrationContext.configure(connection).get_current_revision()
@@ -103,7 +123,7 @@ def require_current(engine: Engine) -> None:
     """Refuse a database that is not at this gateway's revision, older or newer."""
     current, expected = current_revision(engine), head_revision()
     if current != expected:
-        raise StateDatabaseNotReady(current, expected)
+        raise StateDatabaseNotReady(current, expected, later=_made_later(current))
 
 
 def require_append_only_audit(engine: Engine) -> None:
@@ -171,6 +191,9 @@ def migrate(engine: Engine, revision: str = "head", *, gateway_role: str | None 
     with engine.begin() as connection:
         # Two migrations started together, by two deploy jobs for instance, run one after the other.
         connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK})
+        current = MigrationContext.configure(connection).get_current_revision()
+        if _made_later(current):
+            raise StateDatabaseNotReady(current, head_revision(), later=True)
         config.attributes["connection"] = connection
         command.upgrade(config, revision)
         if gateway_role is not None:
