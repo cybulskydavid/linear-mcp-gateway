@@ -19,7 +19,7 @@ import anyio
 import httpx2
 from pydantic import SecretStr
 
-from proxy.governance.operation import LONGEST_CALL
+from proxy.core.operation import LONGEST_CALL
 from proxy.observability.outbound import outbound_client, traced_request
 from proxy.persistence import NOTIFICATION_SWEEP_LOCK, Attention, AttentionReason, ProxyStore
 from proxy.settings import ProxySettings

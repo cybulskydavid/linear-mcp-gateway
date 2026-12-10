@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.governance.audit import record_event
+from proxy.core.audit import record_event
 from support.gateway_helpers import (
     AGENT_ID,
     OPERATOR_ID,

@@ -59,7 +59,7 @@ type = "layers"
 layers = [
   "proxy.interfaces",
   "proxy.background",
-  "proxy.governance",
+  "proxy.core",
   "proxy.identity | proxy.integrations",
   "proxy.persistence | proxy.observability",
 ]
@@ -77,8 +77,8 @@ name = "Background loops do not authenticate"
 type = "forbidden"
 source_modules = ["proxy.background"]
 forbidden_modules = ["proxy.identity"]
-# Resuming an approval runs governance, which names the person who approved it:
-# `background.resumption -> governance.execution -> identity.persons`. Only a direct import is
+# Resuming an approval runs the core, which names the person who approved it:
+# `background.resumption -> core.execution -> identity.persons`. Only a direct import is
 # refused.
 allow_indirect_imports = true
 
@@ -87,7 +87,7 @@ name = "Gateway layers do not import Alembic migrations"
 type = "forbidden"
 source_modules = [
   "proxy.background",
-  "proxy.governance",
+  "proxy.core",
   "proxy.identity",
   "proxy.integrations",
   "proxy.observability",
@@ -113,15 +113,15 @@ module = "proxy.admin"
 disable_error_code = ["no-untyped-call", "no-untyped-def"]
 
 [[tool.mypy.overrides]]
-module = "proxy.governance.audit"
+module = "proxy.core.audit"
 disable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]
-module = "proxy.governance.decisions"
+module = "proxy.core.decisions"
 disable_error_code = ["arg-type", "attr-defined"]
 
 [[tool.mypy.overrides]]
-module = "proxy.governance.proposals"
+module = "proxy.core.proposals"
 disable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from proxy.governance.policy import MAX_POLICY_BYTES, load_policy
+from proxy.core.policy import MAX_POLICY_BYTES, load_policy
 from proxy.server import create_app
 from proxy.settings import ProxySettings
 from support.gateway_helpers import agent_client, call_tool, gateway_settings, rpc

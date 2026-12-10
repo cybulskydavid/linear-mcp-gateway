@@ -14,7 +14,7 @@ from typing import Any
 
 import anyio
 
-from proxy.governance.service import ProxyService
+from proxy.core.service import ProxyService
 from proxy.models import ApprovalOutcome, ReconciliationOutcome
 
 

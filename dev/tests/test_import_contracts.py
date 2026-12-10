@@ -9,12 +9,12 @@ ROOT = Path(__file__).resolve().parents[2]
 PROXY = ROOT / "components/enterprise-mcp-proxy/src/proxy"
 
 
-def test_governance_cannot_import_migrations(tmp_path: Path) -> None:
+def test_core_cannot_import_migrations(tmp_path: Path) -> None:
     """Run import-linter against the real contracts with a forbidden import in a scratch copy."""
     shutil.copyfile(ROOT / "pyproject.toml", tmp_path / "pyproject.toml")
     package = tmp_path / "proxy"
     shutil.copytree(PROXY, package, ignore=shutil.ignore_patterns("__pycache__"))
-    (package / "governance" / "migration_probe.py").write_text(
+    (package / "core" / "migration_probe.py").write_text(
         "from proxy import migrations\n", encoding="utf-8"
     )
 
@@ -35,4 +35,4 @@ def test_governance_cannot_import_migrations(tmp_path: Path) -> None:
     report = check.stdout + check.stderr
     assert check.returncode == 1, report
     assert "Gateway layers do not import Alembic migrations BROKEN" in report
-    assert "proxy.governance.migration_probe -> proxy.migrations" in report
+    assert "proxy.core.migration_probe -> proxy.migrations" in report

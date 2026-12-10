@@ -18,9 +18,9 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core import audit
+from proxy.core.service import ProxyService
 from proxy.errors import LinearCredentialRefused
-from proxy.governance import audit
-from proxy.governance.service import ProxyService
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearRateLimited, LinearUnavailable
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest

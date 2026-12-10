@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
-from proxy.governance.audit import APPROVED, EXECUTED, EXISTING_CASE, PROPOSED, RECONCILED, REJECTED
+from proxy.core.audit import APPROVED, EXECUTED, EXISTING_CASE, PROPOSED, RECONCILED, REJECTED
 from proxy.models import DecisionSummary
 
 EVENT_TYPES = (PROPOSED, APPROVED, REJECTED, EXECUTED, RECONCILED, EXISTING_CASE)

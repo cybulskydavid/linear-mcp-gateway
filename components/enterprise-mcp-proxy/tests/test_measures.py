@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from proxy.governance import measures
+from proxy.core import measures
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, DecisionSummary
 from proxy.persistence import database_engine

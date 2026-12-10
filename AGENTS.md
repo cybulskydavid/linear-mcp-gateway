@@ -38,7 +38,7 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
 - Add or update tests with behaviour changes, and write each test's docstring as what it does.
   Tests run against PostgreSQL; a fake Linear adapter lives in `tests/support/`, never in the
   package.
-- Keep the packages' direction: `interfaces` above `governance`, and `governance` above
+- Keep the packages' direction: `interfaces` above `core`, and `core` above
   `identity`, `integrations`, `persistence` and `observability`. The import contracts in `pyproject.toml`
   enforce it. Before 1.0.0 the code moves to the target layout in `docs/architecture.md`, a step
   at a time; until then, place code as "Where code goes" below says.
@@ -99,8 +99,8 @@ If the check was not run, or failed, say so.
 | Package, under `proxy/` | Holds | May import |
 |---|---|---|
 | `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
-| `background` | loops that run beside requests | `governance`, `integrations`, `persistence`, `observability` |
-| `governance` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability` |
+| `background` | loops that run beside requests | `core`, `integrations`, `persistence`, `observability` |
+| `core` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability` |
 | `identity` | who is calling | `observability` |
 | `integrations` | calls to other services, one package each: `linear` | `observability` |
 | `persistence`, `observability` | the database; traces and outbound calls | nothing above |

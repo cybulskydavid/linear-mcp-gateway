@@ -16,10 +16,10 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
+from proxy.core.operation import readable_request
+from proxy.core.paging import parse_queue_cursor
+from proxy.core.service import ProxyService
 from proxy.errors import AuthorizationError, ProposalNotFound, ProxyError
-from proxy.governance.operation import readable_request
-from proxy.governance.paging import parse_queue_cursor
-from proxy.governance.service import ProxyService
 from proxy.identity.oidc import OidcClient, OidcError, OperatorPrincipal, pkce_pair
 from proxy.interfaces.operator_web import views
 from proxy.interfaces.operator_web.actions import OperatorActions

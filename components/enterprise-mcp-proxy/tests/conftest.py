@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from proxy.governance.runs import Runs
+from proxy.core.runs import Runs
 from support import postgres
 from support.gateway_helpers import agent_client, catalog_server, gateway_settings, rpc
 

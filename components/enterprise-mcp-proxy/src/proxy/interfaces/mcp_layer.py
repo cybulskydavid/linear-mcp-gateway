@@ -33,15 +33,15 @@ from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import AnyUrl, ValidationError
 
 from proxy import __version__
+from proxy.core.proposals import CreationResult, ReadyToExecute
+from proxy.core.rate_limit import ToolCallLimiter
+from proxy.core.service import ProxyService
 from proxy.errors import (
     ApprovalPending,
     AuthenticationError,
     OperationConflict,
     ProxyError,
 )
-from proxy.governance.proposals import CreationResult, ReadyToExecute
-from proxy.governance.rate_limit import ToolCallLimiter
-from proxy.governance.service import ProxyService
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.persons import CallerIdentity
 from proxy.interfaces.bearer import verified_caller

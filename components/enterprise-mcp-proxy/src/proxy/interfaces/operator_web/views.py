@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from proxy.governance.operation import IN_FLIGHT_STATES, describe_target
+from proxy.core.operation import IN_FLIGHT_STATES, describe_target
 from proxy.identity.oidc import OperatorPrincipal
 from proxy.models import (
     ApprovalOutcome,

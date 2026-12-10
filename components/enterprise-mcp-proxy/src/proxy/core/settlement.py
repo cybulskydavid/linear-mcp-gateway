@@ -14,11 +14,11 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 
+from proxy.core import audit
+from proxy.core.audit import record_event
+from proxy.core.execution import CHANGED_MEANWHILE, record_issue
+from proxy.core.operation import IN_FLIGHT_STATES, LONGEST_CALL, is_served, stored_request
 from proxy.errors import OperationConflict
-from proxy.governance import audit
-from proxy.governance.audit import record_event
-from proxy.governance.execution import CHANGED_MEANWHILE, record_issue
-from proxy.governance.operation import IN_FLIGHT_STATES, LONGEST_CALL, is_served, stored_request
 from proxy.integrations.linear.base import LinearAdapter
 from proxy.integrations.linear.errors import IssueLookupUnsupported, LinearIssueNotFound
 from proxy.integrations.linear.models import AdapterIssue

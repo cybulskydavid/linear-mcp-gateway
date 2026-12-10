@@ -1,6 +1,6 @@
 """The failures the proxy's governance rules define.
 
-These are domain facts, not transport outcomes. `proxy.governance` raises them without knowing
+These are domain facts, not transport outcomes. `proxy.core` raises them without knowing
 whether the caller arrived over REST or MCP, and each boundary renders them in its own
 vocabulary: an HTTP status in `proxy.interfaces.http_errors`, a tool or resource error in
 `proxy.interfaces.mcp_layer`.

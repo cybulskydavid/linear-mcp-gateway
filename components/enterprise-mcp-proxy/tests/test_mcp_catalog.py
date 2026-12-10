@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from mcp.types import INVALID_PARAMS
 
-from proxy.governance.policy import load_policy
+from proxy.core.policy import load_policy
 from proxy.models import APPROVAL_ID_META_KEY, RUN_ID_META_KEY
 from support.gateway_helpers import (
     AGENT_ID,
@@ -201,9 +201,9 @@ def test_invalid_tool_arguments_are_redacted(
     marker appears in neither the response nor the logs.
     """
     with (
-        patch("proxy.governance.service.ProxyService.read_policy") as read_policy,
-        patch("proxy.governance.service.ProxyService.search_linear_issues") as search,
-        patch("proxy.governance.proposals.ProposalIntake.answer_or_prepare") as create,
+        patch("proxy.core.service.ProxyService.read_policy") as read_policy,
+        patch("proxy.core.service.ProxyService.search_linear_issues") as search,
+        patch("proxy.core.proposals.ProposalIntake.answer_or_prepare") as create,
     ):
         result = call_tool(client, name, arguments, error="Invalid arguments")
         read_policy.assert_not_called()
@@ -225,7 +225,7 @@ def test_unexpected_errors_are_redacted_and_correlated(
     the response nor the logs, and the same reference and the exception type are logged.
     """
     with patch(
-        "proxy.governance.service.ProxyService.read_policy",
+        "proxy.core.service.ProxyService.read_policy",
         side_effect=RuntimeError("private-error-marker"),
     ):
         if resource:
