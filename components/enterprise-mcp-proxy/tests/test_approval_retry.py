@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -808,8 +808,10 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
         unreachable = patch.object(
             MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()
         )
-    service = gateway_service(settings, adapter=adapter)
-    try:
+    with ExitStack() as opened:
+        opened.callback(adapter.close)
+        service = gateway_service(settings, adapter=adapter)
+        opened.callback(service.store.close)
         (approval_id,) = _proposals(service, "run-a")
         _approve(service, approval_id)
         request = CreateLinearIssueRequest(
@@ -821,9 +823,6 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
                 service.proposals.create_linear_issue(
                     request=request, caller=CallerIdentity(user_id="agent")
                 )
-    finally:
-        adapter.close()
-        service.store.close()
 
     assert answer.status == "approved"
     if refusal in _OPERATOR_TOLD:
