@@ -11,10 +11,20 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 
-from proxy.core.audit import APPROVED, EXECUTED, EXISTING_CASE, PROPOSED, RECONCILED, REJECTED
+from proxy.core.audit import OperationEvents
 from proxy.models import DecisionSummary
 
-EVENT_TYPES = (PROPOSED, APPROVED, REJECTED, EXECUTED, RECONCILED, EXISTING_CASE)
+
+def event_types(names: OperationEvents) -> tuple[str, ...]:
+    """The events `summarize` reads, by the names the audit trail gives them."""
+    return (
+        names.proposed,
+        names.approved,
+        names.rejected,
+        names.executed,
+        names.reconciled,
+        names.existing_case,
+    )
 
 
 def nearest_rank(values: Sequence[float], share: float) -> float | None:
@@ -32,6 +42,7 @@ def nearest_rank(values: Sequence[float], share: float) -> float | None:
 def summarize(
     events: Iterable[dict[str, Any]],
     *,
+    names: OperationEvents,
     open_approval_ids: set[str],
     since: datetime,
     until: datetime,
@@ -43,8 +54,8 @@ def summarize(
     may be before the window. A duplicate prevented is counted in the window it was prevented in,
     and once for a run however often that run asks again.
 
-    `events` are audit events of the types in `EVENT_TYPES`, in the order they were recorded: all
-    from `since` on, and for every proposal among them its earlier recordings too.
+    `events` are audit events of the types `event_types(names)` gives, in the order they were
+    recorded: all from `since` on, and for every proposal among them its earlier recordings too.
     """
     made: dict[str, datetime] = {}
     decided: dict[str, tuple[str, datetime]] = {}
@@ -54,23 +65,23 @@ def summarize(
         at = event["created_at"]
         approval_id = event["details"].get("approval_request_id", "")
         kind = event["event_type"]
-        if kind == PROPOSED:
+        if kind == names.proposed:
             made.setdefault(approval_id, at)
         elif not since <= at <= until:
             continue
-        elif kind in (APPROVED, REJECTED):
+        elif kind in (names.approved, names.rejected):
             # The outcome is the last decision, so a withdrawn approval counts as a rejection;
             # the time is to the first, which is when somebody first answered the proposal.
             first_at = decided[approval_id][1] if approval_id in decided else at
             decided[approval_id] = (kind, first_at)
-        elif kind in (EXECUTED, RECONCILED):
+        elif kind in (names.executed, names.reconciled):
             created.add(approval_id)
-        elif kind == EXISTING_CASE:
+        elif kind == names.existing_case:
             prevented.add((event.get("run_id"), approval_id))
 
     proposed = {key: at for key, at in made.items() if since <= at <= until}
     outcomes = {key: decided[key] for key in proposed if key in decided}
-    approved = sum(1 for kind, _ in outcomes.values() if kind == APPROVED)
+    approved = sum(1 for kind, _ in outcomes.values() if kind == names.approved)
     rejected = len(outcomes) - approved
     still_open = len((proposed.keys() & open_approval_ids) - outcomes.keys())
     waits = [(at - proposed[key]).total_seconds() for key, (_, at) in outcomes.items()]

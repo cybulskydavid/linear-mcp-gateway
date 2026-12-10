@@ -86,7 +86,8 @@ def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argu
         if not transaction.complete_operation(
             idempotency_key=operation_key, response_payload=response.model_dump(mode="json")
         ):
-            during = "completion" if event_type == audit.EXECUTED else "reconciliation"
+            executed = audit.OperationEvents(proposal.tool_name).executed
+            during = "completion" if event_type == executed else "reconciliation"
             raise OperationConflict(CHANGED_MEANWHILE.format(during))
         record_event(
             transaction,
@@ -117,12 +118,18 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         self._settings = settings
         self._store = store
         self._kind = kind
+        self._events = audit.OperationEvents(kind.tool_name)
         self.clock = clock
 
     @property
     def kind(self) -> OperationKind[RequestT, FoundT, ResultT]:
         """The kind of operation this carries out."""
         return self._kind
+
+    @property
+    def events(self) -> audit.OperationEvents:
+        """What can happen to an operation of this kind, by the names the audit trail uses."""
+        return self._events
 
     def _waits_for(self) -> type[LinearUnreachable] | None:
         """What keeps every execution waiting now, whoever starts it, if anything does.
@@ -233,7 +240,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
                 operation_key=identity.key,
                 run_id=approved["run_id"],
                 outcome=outcome,
-                event_type=audit.EXECUTED,
+                event_type=self._events.executed,
                 details={
                     "approver_id": proposal.approver_id,
                     "justification": proposal.justification,
@@ -296,7 +303,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
                     details["reason"] = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
                 record_event(
                     transaction,
-                    audit.UNKNOWN if unreachable is None else audit.NOT_SENT,
+                    self._events.unknown if unreachable is None else self._events.not_sent,
                     run_id=approved["run_id"],
                     caller_id=caller.user_id,
                     details=details,
@@ -339,7 +346,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
                 details["issue_id"] = reference
             record_event(
                 transaction,
-                audit.SENT_AFTER_CLOSING,
+                self._events.sent_after_closing,
                 run_id=stored_request(proposal, self._kind)["run_id"],
                 caller_id=proposal.caller_id,
                 details=details,

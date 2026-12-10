@@ -18,7 +18,6 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.core import audit
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.errors import LinearCredentialRefused
@@ -420,7 +419,7 @@ def test_a_refused_credential_keeps_the_approval_for_when_it_is_fixed(tmp_path: 
     outcome = service.decisions.carry_out(approval_id)
     assert outcome.status == "approved" and "refused the gateway's credential" in outcome.message
     events = service.store.list_events_for_run("run-a")
-    assert events[-1]["event_type"] == audit.NOT_SENT
+    assert events[-1]["event_type"] == "tool.create_linear_issue.not_sent"
     assert events[-1]["details"]["reason"] == "credential_refused"
     service.store.close()
 
@@ -608,7 +607,7 @@ def test_linears_rate_limit_keeps_the_approval_and_is_respected(
         assert outcome.status == "approved" and "rate limit" in outcome.message
     assert linear.requests == 1
     event = service.store.list_events_for_run("run-a")[-1]
-    assert event["event_type"] == audit.NOT_SENT
+    assert event["event_type"] == "tool.create_linear_issue.not_sent"
     assert event["details"]["reason"] == "rate_limited"
 
     linear.answer = None

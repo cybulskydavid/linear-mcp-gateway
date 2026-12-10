@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from proxy.core import measures
+from proxy.core.audit import OperationEvents
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, DecisionSummary
 from proxy.persistence import database_engine
@@ -35,6 +36,7 @@ from support.gateway_helpers import (
 )
 
 MIDNIGHT = datetime(2026, 12, 1, tzinfo=UTC)
+CREATION = OperationEvents("create_linear_issue")
 
 
 def _backdate_last_event(settings: ProxySettings, at: datetime) -> None:
@@ -61,11 +63,18 @@ def _backdate_last_event(settings: ProxySettings, at: datetime) -> None:
 
 
 class Trail:
-    """An audit trail with chosen times, written as the gateway has always written it."""
+    """An audit trail with chosen times, written as the gateway has always written it. Used as a
+    context manager, it closes its store on the way out."""
 
     def __init__(self, tmp_path: Path) -> None:
         self._settings = gateway_settings(tmp_path)
         self._store = gateway_store(self._settings)
+
+    def __enter__(self) -> Trail:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._store.close()
 
     def add(self, kind: str, approval_id: str, at: datetime) -> None:
         add_event(self._store, "run-report", kind, approval_request_id=approval_id)
@@ -82,10 +91,10 @@ def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_pa
     over the whole case counts one proposal decided after 240 seconds.
     """
     trail = Trail(tmp_path)
-    trail.add(measures.PROPOSED, "case", MIDNIGHT - timedelta(minutes=2))
-    trail.add(measures.PROPOSED, "case", MIDNIGHT + timedelta(minutes=1))
-    trail.add(measures.APPROVED, "case", MIDNIGHT + timedelta(minutes=2))
-    trail.add(measures.EXECUTED, "case", MIDNIGHT + timedelta(minutes=2))
+    trail.add(CREATION.proposed, "case", MIDNIGHT - timedelta(minutes=2))
+    trail.add(CREATION.proposed, "case", MIDNIGHT + timedelta(minutes=1))
+    trail.add(CREATION.approved, "case", MIDNIGHT + timedelta(minutes=2))
+    trail.add(CREATION.executed, "case", MIDNIGHT + timedelta(minutes=2))
 
     new_day = trail.summary(MIDNIGHT)
     assert (new_day.proposals, new_day.approved, new_day.issues_created) == (0, 0, 0)
@@ -94,6 +103,25 @@ def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_pa
     whole = trail.summary(MIDNIGHT - timedelta(minutes=5))
     assert (whole.proposals, whole.approved, whole.issues_created) == (1, 1, 1)
     assert whole.decision_seconds_median == 240
+
+
+def test_an_issue_created_through_reconciliation_counts_as_created(tmp_path: Path) -> None:
+    """Proposes and approves one creation whose issue an operator reconciled, and another the
+    gateway executed.
+
+    Checks the report read from the audit trail counts both issues as created.
+    """
+    with Trail(tmp_path) as trail:
+        for approval_id, created in (
+            ("executed", CREATION.executed),
+            ("found", CREATION.reconciled),
+        ):
+            trail.add(CREATION.proposed, approval_id, MIDNIGHT + timedelta(minutes=1))
+            trail.add(CREATION.approved, approval_id, MIDNIGHT + timedelta(minutes=2))
+            trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
+        summary = trail.summary(MIDNIGHT)
+
+    assert summary.issues_created == 2
 
 
 @pytest.mark.named_runs
@@ -140,10 +168,10 @@ def test_a_proposal_made_again_after_expiry_is_a_new_one(tmp_path: Path) -> None
     Checks the new day counts the new proposal once, timed from when it was made.
     """
     trail = Trail(tmp_path)
-    trail.add(measures.PROPOSED, "expired", MIDNIGHT - timedelta(minutes=20))
-    trail.add(measures.PROPOSED, "renewed", MIDNIGHT + timedelta(minutes=1))
-    trail.add(measures.PROPOSED, "renewed", MIDNIGHT + timedelta(minutes=3))
-    trail.add(measures.REJECTED, "renewed", MIDNIGHT + timedelta(minutes=4))
+    trail.add(CREATION.proposed, "expired", MIDNIGHT - timedelta(minutes=20))
+    trail.add(CREATION.proposed, "renewed", MIDNIGHT + timedelta(minutes=1))
+    trail.add(CREATION.proposed, "renewed", MIDNIGHT + timedelta(minutes=3))
+    trail.add(CREATION.rejected, "renewed", MIDNIGHT + timedelta(minutes=4))
 
     new_day = trail.summary(MIDNIGHT)
     assert (new_day.proposals, new_day.rejected) == (1, 1)
@@ -158,10 +186,10 @@ def test_the_window_starts_exactly_where_it_says(tmp_path: Path) -> None:
     parsed times decide.
     """
     trail = Trail(tmp_path)
-    trail.add(measures.PROPOSED, "before", MIDNIGHT - timedelta(milliseconds=500))
-    trail.add(measures.PROPOSED, "at", MIDNIGHT)
+    trail.add(CREATION.proposed, "before", MIDNIGHT - timedelta(milliseconds=500))
+    trail.add(CREATION.proposed, "at", MIDNIGHT)
     for approval_id in ("before", "at"):
-        trail.add(measures.PROPOSED, approval_id, MIDNIGHT + timedelta(minutes=1))
+        trail.add(CREATION.proposed, approval_id, MIDNIGHT + timedelta(minutes=1))
 
     assert trail.summary(MIDNIGHT).proposals == 1
 
@@ -185,25 +213,26 @@ def test_the_summary_counts_each_proposal_with_its_own_decision() -> None:
         }
 
     trail = [
-        event(measures.PROPOSED, "before", -60),
-        event(measures.EXISTING_CASE, "before", -30),
-        event(measures.PROPOSED, "fast", 0),
-        event(measures.PROPOSED, "slow", 0),
-        event(measures.PROPOSED, "middle", 0),
-        event(measures.PROPOSED, "fast", 30),
-        event(measures.PROPOSED, "waiting", 10),
-        event(measures.PROPOSED, "lapsed", 10),
-        event(measures.APPROVED, "before", 20),
-        event(measures.APPROVED, "fast", 60),
-        event(measures.EXECUTED, "fast", 61),
-        event(measures.APPROVED, "middle", 120),
-        event(measures.RECONCILED, "middle", 400),
-        event(measures.EXISTING_CASE, "waiting", 500),
-        event(measures.REJECTED, "slow", 600),
+        event(CREATION.proposed, "before", -60),
+        event(CREATION.existing_case, "before", -30),
+        event(CREATION.proposed, "fast", 0),
+        event(CREATION.proposed, "slow", 0),
+        event(CREATION.proposed, "middle", 0),
+        event(CREATION.proposed, "fast", 30),
+        event(CREATION.proposed, "waiting", 10),
+        event(CREATION.proposed, "lapsed", 10),
+        event(CREATION.approved, "before", 20),
+        event(CREATION.approved, "fast", 60),
+        event(CREATION.executed, "fast", 61),
+        event(CREATION.approved, "middle", 120),
+        event(CREATION.reconciled, "middle", 400),
+        event(CREATION.existing_case, "waiting", 500),
+        event(CREATION.rejected, "slow", 600),
     ]
 
     summary = measures.summarize(
         trail,
+        names=CREATION,
         open_approval_ids={"waiting"},
         since=start,
         until=start + timedelta(hours=1),
@@ -308,14 +337,18 @@ def test_a_withdrawn_approval_counts_as_a_rejection_timed_from_the_first_answer(
     trail = [
         {"event_type": kind, "details": {"approval_request_id": "a"}, "created_at": at}
         for kind, at in (
-            (measures.PROPOSED, start),
-            (measures.APPROVED, start + timedelta(seconds=30)),
-            (measures.REJECTED, start + timedelta(seconds=90)),
+            (CREATION.proposed, start),
+            (CREATION.approved, start + timedelta(seconds=30)),
+            (CREATION.rejected, start + timedelta(seconds=90)),
         )
     ]
 
     summary = measures.summarize(
-        trail, open_approval_ids=set(), since=start, until=start + timedelta(hours=1)
+        trail,
+        names=CREATION,
+        open_approval_ids=set(),
+        since=start,
+        until=start + timedelta(hours=1),
     )
 
     assert (summary.approved, summary.rejected, summary.rejection_rate) == (0, 1, 1.0)
