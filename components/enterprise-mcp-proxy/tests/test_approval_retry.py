@@ -24,6 +24,7 @@ from proxy.core.service import ProxyService
 from proxy.errors import NotSent, NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
+from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
@@ -796,24 +797,33 @@ def test_the_agent_and_the_operator_are_told_in_full_why_nothing_was_sent(
     simulated = {"credential": _refusing, "rate_limit": lambda: _limiting("60")}
     unreachable: AbstractContextManager[object] = nullcontext()
     if refusal in simulated:
-        service = _linear_service(tmp_path, simulated[refusal]())
+        settings = gateway_settings(
+            tmp_path,
+            linear=linear_settings(team_id=TEAM, client_id=CLIENT_ID, client_secret=CLIENT_SECRET),
+        )
+        adapter: LinearGraphQLAdapter | MockLinearAdapter = simulated[refusal]().adapter(TEAM)
     else:
-        service = gateway_service(gateway_settings(tmp_path))
+        settings = gateway_settings(tmp_path)
+        adapter = MockLinearAdapter()
         unreachable = patch.object(
             MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()
         )
-    (approval_id,) = _proposals(service, "run-a")
-    _approve(service, approval_id)
-    request = CreateLinearIssueRequest(
-        **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
-    )
-
-    with unreachable:
-        answer = service.decisions.carry_out(approval_id)
-        with pytest.raises(NotSent) as refused:
-            service.proposals.create_linear_issue(
-                request=request, caller=CallerIdentity(user_id="agent")
-            )
+    service = gateway_service(settings, adapter=adapter)
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        request = CreateLinearIssueRequest(
+            **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+        )
+        with unreachable:
+            answer = service.decisions.carry_out(approval_id)
+            with pytest.raises(NotSent) as refused:
+                service.proposals.create_linear_issue(
+                    request=request, caller=CallerIdentity(user_id="agent")
+                )
+    finally:
+        adapter.close()
+        service.store.close()
 
     assert answer.status == "approved"
     if refusal in _OPERATOR_TOLD:
