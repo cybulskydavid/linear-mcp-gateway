@@ -15,7 +15,7 @@ from proxy.persistence.records import (
     PAST_EXPIRY,
     Attention,
     AttentionReason,
-    LinearBackoff,
+    IntegrationBackoff,
     StoredOperation,
     Unfinished,
 )
@@ -29,6 +29,8 @@ from proxy.persistence.transaction import StoreTransaction
 WRITE_LOCK = 0x5052_4F58_0002
 # Only one replica sweeps for notifications at a time, or each would post the same message.
 NOTIFICATION_SWEEP_LOCK = 0x5052_4F58_0003
+# The integration whose hold `integration_backoff` keeps under this name. Linear is the only one.
+LINEAR = "linear"
 
 _UNFINISHED: dict[Unfinished, tuple[str, str]] = {
     "approved": ("approved_at", "state = 'approved' AND used_at IS NULL AND expires_at > now()"),
@@ -445,19 +447,24 @@ class ProxyStore:
             ).scalar_one()
         return max(0.0, (1.0 - tokens) / per_second)
 
-    def linear_backoff(self) -> LinearBackoff:
-        row = self._fetch("SELECT refusal, retry_at, credential_refusals FROM linear_backoff")[0]
-        return LinearBackoff(**row)
+    def linear_backoff(self) -> IntegrationBackoff:
+        row = self._fetch(
+            "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
+            "WHERE integration = :integration",
+            {"integration": LINEAR},
+        )[0]
+        return IntegrationBackoff(**row)
 
     def hold_linear(self, refusal: str, *, until: datetime, now: datetime) -> None:
         """Nobody calls Linear until `until`. Of two holds, the one that ends later stands."""
         with self._engine.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE linear_backoff SET refusal = :refusal, retry_at = :until "
-                    "WHERE retry_at IS NULL OR retry_at <= :now OR retry_at < :until"
+                    "UPDATE integration_backoff SET refusal = :refusal, retry_at = :until "
+                    "WHERE integration = :integration "
+                    "AND (retry_at IS NULL OR retry_at <= :now OR retry_at < :until)"
                 ),
-                {"refusal": refusal, "until": until, "now": now},
+                {"refusal": refusal, "until": until, "now": now, "integration": LINEAR},
             )
 
     def hold_linear_for_credential(
@@ -472,9 +479,10 @@ class ProxyStore:
             held = (
                 connection.execute(
                     text(
-                        "SELECT refusal, retry_at, credential_refusals FROM linear_backoff "
-                        "FOR UPDATE"
-                    )
+                        "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
+                        "WHERE integration = :integration FOR UPDATE"
+                    ),
+                    {"integration": LINEAR},
                 )
                 .mappings()
                 .one()
@@ -489,10 +497,16 @@ class ProxyStore:
             later = later or held["retry_at"] < until
             connection.execute(
                 text(
-                    "UPDATE linear_backoff SET credential_refusals = :refusals"
+                    "UPDATE integration_backoff SET credential_refusals = :refusals"
                     + (", refusal = :refusal, retry_at = :until" if later else "")
+                    + " WHERE integration = :integration"
                 ),
-                {"refusals": refusals + 1, "refusal": refusal, "until": until},
+                {
+                    "refusals": refusals + 1,
+                    "refusal": refusal,
+                    "until": until,
+                    "integration": LINEAR,
+                },
             )
         return refusals + 1
 
@@ -500,9 +514,10 @@ class ProxyStore:
         with self._engine.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE linear_backoff SET credential_refusals = 0 "
-                    "WHERE credential_refusals <> 0"
-                )
+                    "UPDATE integration_backoff SET credential_refusals = 0 "
+                    "WHERE integration = :integration AND credential_refusals <> 0"
+                ),
+                {"integration": LINEAR},
             )
 
     def forget_credential_refusals(self) -> None:
@@ -514,9 +529,10 @@ class ProxyStore:
         with self._engine.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE linear_backoff SET credential_refusals = 0, "
+                    "UPDATE integration_backoff SET credential_refusals = 0, "
                     "refusal = CASE WHEN refusal = :refusal THEN NULL ELSE refusal END, "
-                    "retry_at = CASE WHEN refusal = :refusal THEN NULL ELSE retry_at END"
+                    "retry_at = CASE WHEN refusal = :refusal THEN NULL ELSE retry_at END "
+                    "WHERE integration = :integration"
                 ),
-                {"refusal": "credential_refused"},
+                {"refusal": "credential_refused", "integration": LINEAR},
             )

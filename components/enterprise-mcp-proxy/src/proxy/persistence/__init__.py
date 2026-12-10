@@ -3,7 +3,7 @@
 from proxy.persistence.records import (
     Attention,
     AttentionReason,
-    LinearBackoff,
+    IntegrationBackoff,
     OperationState,
     SourceCaseKey,
     StoredOperation,
@@ -30,7 +30,7 @@ __all__ = [
     "Attention",
     "AttentionReason",
     "AuditNotAppendOnly",
-    "LinearBackoff",
+    "IntegrationBackoff",
     "OperationState",
     "ProxyStore",
     "SourceCaseKey",

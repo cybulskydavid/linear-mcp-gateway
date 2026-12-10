@@ -284,9 +284,8 @@ class ProposalIntake:
                 # A case keeps the issue id it was first given. Its earlier operation may have been
                 # closed while its request could still reach Linear, which then refuses one of the
                 # two, whichever comes second.
-                linear_issue_id=(
-                    bound.linear_issue_id if bound is not None else case_issue_id(case)
-                ),
+                tool_name=_MUTATING_TOOL,
+                target_id=bound.target_id if bound is not None else case_issue_id(case),
             )
             # The key may already hold a proposal, in which case the reservation kept it: this
             # run must report that one, not the id and expiry it would have minted. A key is derived
@@ -387,7 +386,7 @@ class ProposalIntake:
         source = request.source
         return SourceCaseKey(
             caller_id=caller.user_id,
-            linear_team_id=self.settings.linear.team_id,
+            target_scope=self.settings.linear.team_id,
             system=source.system,
             case_id=source.case_id,
         )

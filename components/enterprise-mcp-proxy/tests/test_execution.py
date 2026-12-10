@@ -178,7 +178,8 @@ def test_operation_transitions_have_only_one_winner(tmp_path):
         **claim,
         request_payload=proposal_payload(),
         lifetime=timedelta(minutes=10),
-        linear_issue_id=ANOTHER_ISSUE,
+        tool_name="create_linear_issue",
+        target_id=ANOTHER_ISSUE,
     )
     assert not commit(store, "claim_execution", **claim)
     completion = {"idempotency_key": "test-operation", "response_payload": {"status": "ok"}}
@@ -298,7 +299,7 @@ def test_operator_reconciles_only_matching_existing_issue(client):
         issue_id="MOCK-123",
         title=payload["title"],
         priority=1,
-        uuid=operation.linear_issue_id,
+        uuid=operation.target_id,
         url="https://linear.app/example/issue/MOCK-123",
         team_id=TEAM_ID,
         description=operation_description(payload["description"], operation_key),
@@ -336,7 +337,7 @@ def test_an_edited_issue_still_settles_the_operation_that_created_it(client: Tes
         issue_id="MOCK-123",
         title="Checkout: errors since 4.2.0",
         priority=3,
-        uuid=stored(client, approval_id).linear_issue_id,
+        uuid=stored(client, approval_id).target_id,
         url="https://linear.app/example/issue/MOCK-123",
         description="Rewritten in full",
         team_id=TEAM_ID,
@@ -369,7 +370,7 @@ def _operation_with_a_lost_answer(client: TestClient) -> tuple[str, AdapterIssue
         issue_id="MOCK-123",
         title=payload["title"],
         priority=LINEAR_PRIORITY[payload["priority"]],
-        uuid=operation.linear_issue_id,
+        uuid=operation.target_id,
         url="https://linear.app/example/issue/MOCK-123",
         description=operation_description(payload["description"], key),
         team_id=TEAM_ID,
@@ -531,7 +532,7 @@ def test_a_request_sent_after_closing_never_makes_a_second_issue_for_its_case(
     closed, answered = (service.decisions.inspect_approval(i) for i in (paused_id, *next_ids))
     assert linear.creations == 2 and len(linear.issues) == 1
     assert closed.state.value == "closed" and answered.state.value == "completed"
-    assert closed.linear_issue_id == answered.linear_issue_id == linear.issues[0]["id"]
+    assert closed.target_id == answered.target_id == linear.issues[0]["id"]
     assert answered.response["issue"]["issue_id"] == linear.issues[0]["identifier"]
     late = service.store.list_events_for_run("run-paused")[-1]
     assert late["event_type"] == "tool.create_linear_issue.sent_after_closing"
@@ -667,7 +668,7 @@ def test_the_operator_reconciles_by_the_id_the_operation_gave_its_issue(
         assert reconcile(client, approval_id).status_code == 200
         replay = call_tool(client, "create_linear_issue", approved)
 
-    assert looked_up == [stored(client, approval_id).linear_issue_id]
+    assert looked_up == [stored(client, approval_id).target_id]
     assert replay["issue"]["issue_id"] == "MOCK-777" and replay["idempotent_replay"] is True
     assert create.call_count == 1
 

@@ -33,6 +33,7 @@ from support.gateway_helpers import (
     add_event,
     agent_client,
     approve_without_executing,
+    change_state,
     create_issue,
     decide,
     gateway_app,
@@ -40,6 +41,7 @@ from support.gateway_helpers import (
     gateway_store,
     operator_approve,
     propose,
+    read_state,
     service_of,
     wait_for_state,
 )
@@ -232,8 +234,8 @@ def test_operations_stored_before_issue_ids_were_keep_the_id_they_were_sent_with
         with engine.connect() as connection:
             ids = connection.execute(
                 text(
-                    "SELECT linear_issue_id FROM operations "
-                    "UNION ALL SELECT linear_issue_id FROM past_proposals"
+                    "SELECT target_id FROM operations "
+                    "UNION ALL SELECT target_id FROM past_proposals"
                 )
             ).scalars()
             assert list(ids) == ["803bd912-57b4-4d4a-acb6-2843b01a0408"] * 2
@@ -512,6 +514,98 @@ def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
     other.close()
 
 
+def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> None:
+    """Stores a hold for another integration, then has the gateway hold Linear, count and reset
+    refusals of its credential, and forget them as a start does.
+
+    Checks the other integration's hold is as it was stored.
+    """
+    settings = gateway_settings(tmp_path)
+    until = datetime(2030, 1, 1, tzinfo=UTC)
+    change_state(
+        settings,
+        "INSERT INTO integration_backoff (integration, refusal, retry_at, credential_refusals) "
+        "VALUES ('another', 'credential_refused', :until, 4)",
+        until=until,
+    )
+    store = gateway_store(settings)
+    try:
+        now = datetime.now(UTC)
+        store.hold_linear("rate_limited", until=now + timedelta(seconds=30), now=now)
+        store.hold_linear_for_credential(
+            "credential_refused", now=now + timedelta(seconds=31), first_wait=1.0, longest=2.0
+        )
+        store.reset_credential_refusals()
+        store.forget_credential_refusals()
+    finally:
+        store.close()
+
+    assert read_state(
+        settings,
+        "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
+        "WHERE integration = 'another'",
+    ) == [("credential_refused", until, 4)]
+
+
+def test_names_that_say_nothing_of_linear_keep_every_stored_value() -> None:
+    """Migrates a database to the revision before the renames and stores, the way that revision
+    did, an operation without naming its tool, a set-aside proposal, a source case and a hold on
+    Linear. Then migrates to the head.
+
+    Checks every value is under its new name, the tool the default gave the operation included;
+    that the set-aside proposal is as it was; that the hold is Linear's; and that an operation
+    stored without its tool is refused.
+    """
+    engine = database_engine(postgres.empty_database(), pool_size=1)
+    until = datetime(2030, 1, 1, tzinfo=UTC)
+    try:
+        migrate(engine, "0005")
+        with engine.begin() as connection:
+            for statement in (
+                "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, "
+                "request_hash, state, created_at, linear_issue_id) VALUES ('operation-a', "
+                "'approval-a', 'agent', 'hash', 'unknown', now(), 'issue-a')",
+                "INSERT INTO past_proposals (idempotency_key, approval_request_id, caller_id, "
+                "request_hash, state, created_at, replaced_at, linear_issue_id) VALUES "
+                "('operation-a', 'approval-before', 'agent', 'hash', 'pending_approval', now(), "
+                "now(), 'issue-a')",
+                "INSERT INTO source_cases (caller_id, linear_team_id, source_system, "
+                "source_case_id, idempotency_key, bound_at) VALUES ('agent', 'team-a', "
+                "'pagerduty', 'case-a', 'operation-a', now())",
+                "UPDATE linear_backoff SET refusal = 'rate_limited', retry_at = :until, "
+                "credential_refusals = 3",
+            ):
+                connection.execute(text(statement), {"until": until})
+        set_aside = _rows(engine, "past_proposals")
+        migrate(engine)
+
+        with engine.connect() as connection:
+            assert connection.execute(
+                text("SELECT tool_name, target_id FROM operations")
+            ).all() == [("create_linear_issue", "issue-a")]
+            assert connection.execute(
+                text("SELECT target_scope, idempotency_key FROM source_cases")
+            ).all() == [("team-a", "operation-a")]
+            assert connection.execute(
+                text(
+                    "SELECT integration, refusal, retry_at, credential_refusals "
+                    "FROM integration_backoff"
+                )
+            ).all() == [("linear", "rate_limited", until, 3)]
+        assert _rows(engine, "past_proposals") == set_aside
+
+        with pytest.raises(IntegrityError, match="tool_name"), engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO operations (idempotency_key, caller_id, request_hash, state, "
+                    "created_at, target_id) VALUES ('operation-b', 'agent', 'hash', 'unknown', "
+                    "now(), 'issue-b')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+
 def test_a_trail_is_read_through_its_index(tmp_path: Path) -> None:
     """Explains the query that reads one caller's trail for a run, with sequential scans off.
 
@@ -674,11 +768,11 @@ def test_the_audit_trail_refuses_changes_in_replication_mode(
         engine.dispose()
 
 
-def _rows(engine: Engine, table: str) -> list[dict[str, object]]:
-    """Every column of every row, in a stable order."""
+def _rows(engine: Engine, table: str) -> list[tuple[object, ...]]:
+    """Every value of every row, in the order of the columns, which a renamed column keeps."""
     with engine.connect() as connection:
         rows = connection.execute(text(f"SELECT * FROM {table} AS r ORDER BY r::text"))
-        return [dict(row) for row in rows.mappings()]
+        return [tuple(row) for row in rows]
 
 
 def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
