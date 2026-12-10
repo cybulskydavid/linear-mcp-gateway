@@ -36,9 +36,9 @@ from proxy.core.operation import (
     stored_request,
 )
 from proxy.errors import (
-    LinearBusy,
-    LinearCredentialRefused,
-    LinearUnreachable,
+    NotSent,
+    NotSentCredentialRefused,
+    NotSentRateLimited,
     OperationConflict,
     OperationInFlight,
 )
@@ -64,7 +64,10 @@ CREDENTIAL_RETRY_MAX_SECONDS = 900.0
 RATE_LIMIT_RETRY_SECONDS = 60.0
 RATE_LIMIT_RETRY_MAX_SECONDS = 3600.0
 
-_NOT_SENT_REASONS = {LinearCredentialRefused: "credential_refused", LinearBusy: "rate_limited"}
+_NOT_SENT_REASONS = {
+    NotSentCredentialRefused: "credential_refused",
+    NotSentRateLimited: "rate_limited",
+}
 _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
 
@@ -131,7 +134,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         """What can happen to an operation of this kind, by the names the audit trail uses."""
         return self._events
 
-    def _waits_for(self) -> type[LinearUnreachable] | None:
+    def _waits_for(self) -> type[NotSent] | None:
         """What keeps every execution waiting now, whoever starts it, if anything does.
 
         The hold is in the shared database, so a rate limit or a refused credential one replica
@@ -140,35 +143,36 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         held = self._store.backoff(self._kind.integration)
         if held.refusal is None or held.retry_at is None or held.retry_at <= self.clock():
             return None
-        return _HELD_BY.get(held.refusal, LinearUnreachable)
+        return _HELD_BY.get(held.refusal, NotSent)
 
-    def _unreachable(self, error: IntegrationUnavailable) -> LinearUnreachable:
-        """The refusal to report, noting when Linear should next be asked."""
+    def _unreachable(self, error: IntegrationUnavailable) -> NotSent:
+        """The refusal to report, noting when the integration should next be asked."""
         now = self.clock()
         integration = self._kind.integration
+        name = self._kind.integration_name
         if isinstance(error, IntegrationBusy):
             asked = error.retry_after
             seconds = RATE_LIMIT_RETRY_SECONDS if asked is None else max(asked, 1.0)
             seconds = min(seconds, RATE_LIMIT_RETRY_MAX_SECONDS)
             self._store.hold(
                 integration,
-                _NOT_SENT_REASONS[LinearBusy],
+                _NOT_SENT_REASONS[NotSentRateLimited],
                 until=now + timedelta(seconds=seconds),
                 now=now,
             )
-            _logger.warning("Linear's rate limit is reached retry_in_seconds=%s", seconds)
-            return LinearBusy()
+            _logger.warning("%s's rate limit is reached retry_in_seconds=%s", name, seconds)
+            return NotSentRateLimited(name)
         if not isinstance(error, IntegrationCredentialRefused):
-            return LinearUnreachable()
+            return NotSent(name)
         refusals = self._store.hold_for_credential(
             integration,
-            _NOT_SENT_REASONS[LinearCredentialRefused],
+            _NOT_SENT_REASONS[NotSentCredentialRefused],
             now=now,
             first_wait=CREDENTIAL_RETRY_SECONDS,
             longest=CREDENTIAL_RETRY_MAX_SECONDS,
         )
-        _logger.error("Linear refused the gateway's credential refusals=%s", refusals)
-        return LinearCredentialRefused()
+        _logger.error("%s refused the gateway's credential refusals=%s", name, refusals)
+        return NotSentCredentialRefused(name)
 
     def starting(self) -> None:
         """A gateway starting may have a new credential, which nothing has refused yet."""
@@ -210,7 +214,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
         approved = stored_request(proposal)
         waits_for = self._waits_for()
         if waits_for is not None:
-            raise waits_for()
+            raise waits_for(self._kind.integration_name)
         try:
             self._kind.ready()
         except IntegrationUnavailable as exc:
@@ -360,7 +364,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
 
     # -- Started by the gateway itself --------------------------------------------------------
 
-    def run_stored(self, approval_request_id: str) -> LinearUnreachable | None:
+    def run_stored(self, approval_request_id: str) -> NotSent | None:
         """Carry out a stored approval if it may still be; returns what kept it from Linear, if
         anything did.
 
@@ -396,7 +400,7 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
                 ),
                 executed_by="gateway",
             )
-        except LinearUnreachable as unreachable:
+        except NotSent as unreachable:
             return unreachable
         except OperationConflict as conflict:
             # Another execution claimed it first, or its outcome is now unknown: either way the
@@ -434,7 +438,11 @@ class OperationExecution(Generic[RequestT, FoundT, ResultT]):
             self._kind.ready()
         except IntegrationUnavailable as exc:
             self._unreachable(exc)
-            _logger.warning("Linear cannot be called; approved operations waiting=%s", len(waiting))
+            _logger.warning(
+                "%s cannot be called; approved operations waiting=%s",
+                self._kind.integration_name,
+                len(waiting),
+            )
             return []
         return waiting
 

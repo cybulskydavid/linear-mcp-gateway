@@ -43,6 +43,11 @@ class OperationKind(Protocol[RequestT_contra, FoundT, ResultT_co]):
         """The service it reaches, whose hold every replica shares."""
 
     @property
+    def integration_name(self) -> str:
+        """That service as people know it, such as `Linear`: what the agent and operators are told
+        could not be reached."""
+
+    @property
     def client_name(self) -> str:
         """The client that reaches it, as results and logs name it."""
 

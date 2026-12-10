@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
-from proxy.errors import LinearCredentialRefused
+from proxy.errors import NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
@@ -453,7 +453,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
     for _ in range(120):
         for waiting in service.execution.resumable():
             service.execution.resume(waiting)
-        with pytest.raises(LinearCredentialRefused):
+        with pytest.raises(NotSentCredentialRefused):
             service.proposals.create_linear_issue(request=request, caller=caller)
         now[0] += timedelta(seconds=30)
     assert 4 <= linear.requests // 2 <= 8
