@@ -278,9 +278,23 @@ def _register_decisions(  # noqa: C901 - one branch per decision; to split in st
     """The forms that change something, and what each led to, as the operation's own kind's pages
     show it."""
 
-    async def pages_of(approval_request_id: str) -> views.KindPages[Any]:
-        """The pages of the operation's own kind, read once it was acted on: every kind the
-        gateway acts on has its pages."""
+    async def pages_before(approval_request_id: str) -> views.KindPages[Any] | None:
+        """The pages of the operation's own kind, read before it is acted on, so that a failed read
+        leaves nothing recorded. None if no operation has the id, or none of the gateway's kinds
+        has the name it is filed under: the action refuses either, as it would without this read.
+        """
+        try:
+            return pages.get(await actions.stored(approval_request_id))
+        except ProposalNotFound:
+            return None
+
+    async def shown_by(
+        before: views.KindPages[Any] | None, approval_request_id: str
+    ) -> views.KindPages[Any]:
+        """The pages read before the action, which found the operation. Read again only if the
+        read before it did not: then the id had no operation yet, and the action found one."""
+        if before is not None:
+            return before
         return pages.of(await actions.stored(approval_request_id))
 
     def acting(principal: OperatorPrincipal) -> dict[str, str]:
@@ -305,12 +319,13 @@ def _register_decisions(  # noqa: C901 - one branch per decision; to split in st
         except ValidationError:
             return _unjustified(principal.name)
         act = actions.approve if decision == "approve" else actions.reject
+        before = await pages_before(approval_request_id)
         try:
             result = await act(approval_request_id, decision=verdict, **acting(principal))
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
         title = "Approved" if decision == "approve" else "Rejected"
-        shown = views.outcome(result, await pages_of(approval_request_id))
+        shown = views.outcome(result, await shown_by(before, approval_request_id))
         return views.page(title, shown + views.BACK_TO_QUEUE, who=principal.name)
 
     @app.post("/operator/proposals/{approval_request_id}/reconcile", include_in_schema=False)
@@ -332,13 +347,14 @@ def _register_decisions(  # noqa: C901 - one branch per decision; to split in st
                 status_code=422,
                 who=principal.name,
             )
+        before = await pages_before(approval_request_id)
         try:
             result = await actions.reconcile(
                 approval_request_id, decision=decision, **acting(principal)
             )
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
-        shown = (await pages_of(approval_request_id)).settled(result)
+        shown = (await shown_by(before, approval_request_id)).settled(result)
         return views.page("Settled", shown + views.BACK_TO_QUEUE, who=principal.name)
 
     @app.post("/operator/proposals/{approval_request_id}/close", include_in_schema=False)
@@ -355,11 +371,12 @@ def _register_decisions(  # noqa: C901 - one branch per decision; to split in st
             decision = ClosingDecision(justification=justification)
         except ValidationError:
             return _unjustified(principal.name)
+        before = await pages_before(approval_request_id)
         try:
             result = await actions.close(
                 approval_request_id, decision=decision, **acting(principal)
             )
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
-        shown = views.outcome(result, await pages_of(approval_request_id))
+        shown = views.outcome(result, await shown_by(before, approval_request_id))
         return views.page("Closed", shown + views.BACK_TO_QUEUE, who=principal.name)

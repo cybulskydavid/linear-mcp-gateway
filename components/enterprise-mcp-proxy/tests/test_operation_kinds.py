@@ -32,6 +32,7 @@ from proxy.integrations.linear.operation_identity import operation_description
 from proxy.interfaces import mcp_layer
 from proxy.interfaces.operator_web import kinds as operator_kinds
 from proxy.interfaces.operator_web import views
+from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.operator_web.kinds.create_linear_issue import CreationPages
 from proxy.models import (
     ApprovalDecision,
@@ -57,6 +58,7 @@ from support.gateway_helpers import (
     decide,
     for_source,
     gateway_settings,
+    linear_holding,
     operator_approve,
     proposal_payload,
     propose,
@@ -825,6 +827,110 @@ def test_each_page_shows_what_is_the_kinds_own_as_its_pages_do(tmp_path: Path) -
     assert "<h2>Marked kind</h2>" in summary and "<th>Marked carried out</th>" in summary
     assert "<p>Marked settling</p>" in settling
     assert settled.status_code == 200 and "<p>Marked settled MOCK-9</p>" in settled.text
+
+
+# What each action's page shows once it is recorded, and the state it leaves the operation in.
+_LED_TO = {
+    "approve": ("<p>State: <strong>completed</strong></p>", "completed"),
+    "reject": ("<p>State: <strong>rejected</strong></p>", "rejected"),
+    "reconcile": ("<p>The operation created MOCK-9, and is closed.</p>", "completed"),
+    "close": ("<p>State: <strong>closed</strong></p>", "closed"),
+}
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("action", list(_LED_TO))
+def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is_recorded(
+    client: TestClient, tmp_path: Path, action: str
+) -> None:
+    """Approves or rejects a proposal from its page, or loses Linear's answer to an approved one,
+    claimed long enough ago, and settles it against its issue or closes it. The operator pages'
+    read of an operation fails once the action on it is recorded.
+
+    Checks the page shows what the action led to, and the operation is left so. A page that read
+    the operation once the action was recorded would report a failure for a decision that stands,
+    and refuse its retry.
+    """
+    approval_id = propose(client)
+    if action in ("reconcile", "close"):
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            decide(client, approval_id)
+        change_state(
+            gateway_settings(tmp_path),
+            "UPDATE operations SET used_at = '2026-01-01T00:00:00+00:00'",
+        )
+    operation = stored(client, approval_id)
+    ours = AdapterIssue(
+        issue_id="MOCK-9",
+        title=proposal_payload()["title"],
+        priority=1,
+        uuid=operation.target_id,
+        url="https://linear.app/example/issue/MOCK-9",
+        team_id=TEAM_ID,
+        description=operation_description(
+            proposal_payload()["description"], operation.idempotency_key
+        ),
+    )
+    recorded: list[str] = []
+    read = OperatorActions.stored
+    act = getattr(OperatorActions, action)
+
+    async def read_until_recorded(self: Any, approval_request_id: str) -> StoredOperation:
+        if recorded:
+            raise RuntimeError("the operation was read once the action on it was recorded")
+        return await read(self, approval_request_id)
+
+    async def act_and_note(self: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await act(self, *args, **kwargs)
+        recorded.append(action)
+        return result
+
+    with (
+        patch.object(OperatorActions, "stored", read_until_recorded),
+        patch.object(OperatorActions, action, act_and_note),
+        patch.object(
+            MockLinearAdapter, "get_issue", linear_holding(*([ours] if action != "close" else []))
+        ),
+    ):
+        if action == "reconcile":
+            page = reconcile(client, approval_id, issue_id="MOCK-9")
+        elif action == "close":
+            page = close(client, approval_id)
+        else:
+            page = decide(client, approval_id, reject=action == "reject")
+
+    shows, state = _LED_TO[action]
+    assert recorded == [action]
+    assert page.status_code == 200 and shows in page.text, page.text
+    assert stored(client, approval_id).state.value == state
+
+
+# The refusal each action gives an id no operation has.
+_NO_OPERATION = {
+    "approve": "<p>Unknown proposal</p>",
+    "reject": "<p>Unknown proposal</p>",
+    "reconcile": "<p>Only executing or unknown operations can be reconciled</p>",
+    "close": "<p>Only executing or unknown operations can be closed</p>",
+}
+
+
+@pytest.mark.parametrize("action", list(_NO_OPERATION))
+def test_an_action_on_an_id_no_operation_has_is_refused_as_that_action_refuses_it(
+    client: TestClient, action: str
+) -> None:
+    """Approves, rejects, reconciles and closes, from the operator's pages, an id no operation has.
+
+    Checks each is refused with that action's own reason.
+    """
+    missing = "00000000-0000-4000-8000-000000000999"
+    if action == "reconcile":
+        page = reconcile(client, missing)
+    elif action == "close":
+        page = close(client, missing)
+    else:
+        page = decide(client, missing, reject=action == "reject")
+
+    assert page.status_code == 409 and _NO_OPERATION[action] in page.text, page.text
 
 
 @pytest.mark.named_runs
