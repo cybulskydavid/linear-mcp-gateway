@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -21,7 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from proxy.background.notifications import AttentionMonitor, WebhookNotifier
+from proxy.background.notifications import AttentionMonitor, WebhookNotifier, notification_text
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
 from proxy.settings import ProxySettings
@@ -117,7 +118,11 @@ class Gateway:
                 self.settings.notify_webhook_url,
                 transport=httpx2.MockTransport(self.receiver.handle),
             ),
-            settings=self.settings,
+            wording=partial(
+                notification_text,
+                settings=self.settings,
+                kinds={self.service.execution.kind.tool_name},
+            ),
             clock=lambda: self.now,
             post_gap=0,
         )
@@ -335,6 +340,48 @@ def test_blocked_operations_are_told_with_what_to_do(tmp_path: Path) -> None:
 
 
 @pytest.mark.named_runs
+def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_path: Path) -> None:
+    """Leaves one proposal awaiting a decision, one approval unexecuted and one outcome unknown,
+    then files all three under another kind of operation.
+
+    Checks the operator is told about each that this gateway does not carry out its kind and does
+    nothing with it, and is promised neither a retry, a decision, a withdrawal nor a reconciliation.
+    """
+    failing = Mock(name="adapter")
+    failing.name = "MOCK"
+    failing.create_issue.side_effect = TimeoutError()
+    gateway = Gateway(tmp_path, adapter=failing)
+    waiting, unexecuted, unknown = (
+        gateway.propose(run_id) for run_id in ("run-a", "run-b", "run-c")
+    )
+    approve_in_store(gateway.store, unexecuted)
+    assert gateway.approve(unknown) == "unknown"
+    assert change_state(gateway.settings, "UPDATE operations SET tool_name = 'file_ticket'") == 3
+
+    gateway.now += timedelta(minutes=3)
+    gateway.sweep()
+
+    told = {
+        approval_id: text.splitlines()[0]
+        for text in gateway.receiver.texts
+        for approval_id in (waiting, unexecuted, unknown)
+        if f"Proposal {approval_id}" in text
+    }
+    assert len(gateway.receiver.texts) == 3
+    states = {
+        waiting: "awaits a decision",
+        unexecuted: "was approved and has not been carried out",
+        unknown: "has an outcome nobody knows",
+    }
+    for approval_id, state in states.items():
+        assert told[approval_id] == (
+            "Linear gateway: An operation of a kind this gateway does not carry out "
+            f"(file_ticket) {state}. This gateway neither decides, carries out nor settles it, "
+            "and does not try it again; only a gateway that carries out that kind can."
+        )
+
+
+@pytest.mark.named_runs
 def test_an_approval_that_expired_unexecuted_is_told_as_lost(tmp_path: Path) -> None:
     """Approves a proposal nothing executes, and first looks once it has expired.
 
@@ -454,9 +501,10 @@ def test_a_slow_start_does_not_hold_up_the_other_alerts(tmp_path: Path) -> None:
 def test_the_running_gateway_tells_the_operator_and_still_stops_promptly(tmp_path: Path) -> None:
     """Leaves a proposal waiting in the state database, then starts the gateway on it.
 
-    Checks the gateway's own sweep tells the operator about it without anyone asking, and that
-    stopping the gateway does not wait out the sweep interval. The gateway runs on a thread of
-    its own, so one that never stops fails the test instead of hanging it.
+    Checks the gateway's own sweep tells the operator about it without anyone asking, as a
+    proposal of a kind it carries out, and that stopping the gateway does not wait out the sweep
+    interval. The gateway runs on a thread of its own, so one that never stops fails the test
+    instead of hanging it.
     """
     before = Gateway(tmp_path)
     approval_id = before.propose()
@@ -476,6 +524,7 @@ def test_the_running_gateway_tells_the_operator_and_still_stops_promptly(tmp_pat
 
     assert stopped.wait(15), "the gateway did not stop"
     assert len(receiver.texts) == 1 and f"Proposal {approval_id}" in receiver.texts[0]
+    assert receiver.texts[0].startswith(f"Linear gateway: A proposal by caller {AGENT_ID} awaits")
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/webhook-secret", "not a url"])

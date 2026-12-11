@@ -11,7 +11,7 @@ record repeats it, so delivery is at least once.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 
@@ -116,16 +116,34 @@ def _concerns_one_message(error: Exception) -> bool:
     )
 
 
-def notification_text(attention: Attention, settings: ProxySettings) -> str:
+# How an operation of a kind this gateway does not carry out waits, by why it is told.
+_WAITING = {
+    AttentionReason.awaiting_decision: "awaits a decision",
+    AttentionReason.not_executed: "was approved and has not been carried out",
+    AttentionReason.needs_reconciliation: "has an outcome nobody knows",
+}
+
+
+def notification_text(
+    attention: Attention, settings: ProxySettings, *, kinds: Collection[str]
+) -> str:
     """What the operator reads: what waits on them, until when, and where to act.
 
-    Built only from what the gateway itself controls: ids, times, its own address. A title,
-    description or source case is the agent's text, and in a chat channel it could mention
-    everyone or show a link that is not what it says; the operator reads those after signing in.
+    Built only from what the gateway itself controls: ids, times, its own address, and the name of
+    the operation's kind. A title, description or source case is the agent's text, and in a chat
+    channel it could mention everyone or show a link that is not what it says; the operator reads
+    those after signing in. An operation of a kind not among `kinds`, which this gateway carries
+    out, is told as one it does nothing with: no retry, decision or settlement here would reach it.
     """
     approval_id = attention.approval_request_id
     until = attention.expires_at.isoformat() if attention.expires_at else "its expiry"
-    if attention.reason is AttentionReason.awaiting_decision:
+    if attention.kind not in kinds:
+        what = (
+            f"An operation of a kind this gateway does not carry out ({attention.kind}) "
+            f"{_WAITING[attention.reason]}. This gateway neither decides, carries out nor settles "
+            "it, and does not try it again; only a gateway that carries out that kind can."
+        )
+    elif attention.reason is AttentionReason.awaiting_decision:
         what = f"A proposal by caller {attention.caller_id} awaits a decision until {until}."
     elif attention.reason is AttentionReason.not_executed:
         what = "An approved proposal has not been carried out, and no issue was created. "
@@ -159,13 +177,14 @@ class AttentionMonitor:
         *,
         store: ProxyStore,
         notifier: WebhookNotifier,
-        settings: ProxySettings,
+        wording: Callable[[Attention], str],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         post_gap: float = POST_GAP_SECONDS,
     ) -> None:
         self._store = store
         self._notifier = notifier
-        self._settings = settings
+        # What the operator reads about one operation: `notification_text`, for this gateway.
+        self._wording = wording
         self._clock = clock
         self._post_gap = post_gap
         # While the gateway carries out what its last stop cut off, an old approval is not one that
@@ -192,7 +211,7 @@ class AttentionMonitor:
         if attention not in self.due(only=attention.approval_request_id):
             return Delivery.outdated
         try:
-            self._notifier.send(notification_text(attention, self._settings))
+            self._notifier.send(self._wording(attention))
         except Exception as exc:  # noqa: BLE001 - a failed webhook is logged, not raised
             # The type and the status say what went wrong. The exception's own text is withheld:
             # an HTTP error quotes the URL, and the URL is the webhook's credential.

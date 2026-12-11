@@ -134,6 +134,8 @@ class Attention:
     """One operation an operator has to act on, and why."""
 
     approval_request_id: str
+    # The name of its kind of operation, which it is stored under.
+    kind: str
     reason: AttentionReason
     caller_id: str
     expires_at: datetime | None

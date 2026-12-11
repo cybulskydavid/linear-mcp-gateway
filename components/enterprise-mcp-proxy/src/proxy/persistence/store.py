@@ -328,7 +328,7 @@ class ProxyStore:
         """
         rows = self._fetch(
             """
-            SELECT approval_request_id, caller_id, expires_at,
+            SELECT approval_request_id, tool_name, caller_id, expires_at,
                 expires_at <= now() AS past_expiry, reason FROM (
                 SELECT *, 'awaiting_decision' AS reason FROM operations
                 WHERE state = 'pending_approval' AND expires_at > now()
@@ -363,6 +363,7 @@ class ProxyStore:
         return [
             Attention(
                 approval_request_id=row["approval_request_id"],
+                kind=row["tool_name"],
                 reason=AttentionReason(row["reason"]),
                 caller_id=row["caller_id"],
                 expires_at=row["expires_at"],
