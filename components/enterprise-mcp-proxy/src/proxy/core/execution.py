@@ -376,9 +376,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         It runs under the key and hash the proposal was stored with: the stored operation is what
         the operator approved. Deriving them again from the request would tie every approval to
         the request's shape at the time, and one approved before a field was added would never be
-        found. A proposal approved for a target this gateway no longer serves, or whose stored
-        request cannot be read, is not carried out. The stored state says what happened, so nothing
-        else is reported.
+        found. A proposal of another kind, one approved for a target this gateway no longer serves,
+        or one whose stored request cannot be read, is not carried out. The stored state says what
+        happened, so nothing else is reported.
         """
         proposal = self._store.get_proposal(approval_request_id)
         if (
@@ -391,8 +391,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         request = readable_request(proposal, self._kind)
         if request is None or not is_served(request, self._kind.served_target):
             _logger.warning(
-                "An approval is for a target this gateway does not serve, or its request cannot "
-                "be read; it is not carried out approval_request_id=%s",
+                "An approval is of another kind of operation, for a target this gateway does not "
+                "serve, or its request cannot be read; it is not carried out "
+                "approval_request_id=%s",
                 approval_request_id,
             )
             return None
@@ -426,9 +427,10 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         return None
 
     def resumable(self, *, approved_before: datetime | None = None) -> list[str]:
-        """Approvals nothing has executed, if Linear can be called now; otherwise none.
+        """Approvals of this kind nothing has executed, if Linear can be called now; otherwise none.
 
-        A stop cut them off, or Linear could not be called when they were given. None holds a
+        Another kind's approvals are not listed: they ask nothing of this kind's integration. A stop
+        cut them off, or Linear could not be called when they were given. None holds a
         claim, so Linear acted on nothing for any of them and carrying them out cannot repeat a
         creation. Asking for a credential once, here, keeps an outage of that to one attempt per
         pass however many approvals wait on it. After Linear refused one, or its rate limit was
@@ -436,7 +438,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         """
         if self._waits_for() is not None:
             return []
-        waiting = self._store.list_unexecuted_approvals(approved_before=approved_before)
+        waiting = self._store.list_unexecuted_approvals(
+            tool_name=self._kind.tool_name, approved_before=approved_before
+        )
         if not waiting:
             return []
         try:
