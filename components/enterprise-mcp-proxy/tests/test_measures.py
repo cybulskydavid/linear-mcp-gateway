@@ -99,11 +99,11 @@ def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_pa
     trail.add(CREATION.executed, "case", MIDNIGHT + timedelta(minutes=2))
 
     new_day = trail.summary(MIDNIGHT)
-    assert (new_day.proposals, new_day.approved, new_day.issues_created) == (0, 0, 0)
+    assert (new_day.proposals, new_day.approved, new_day.carried_out) == (0, 0, 0)
     assert new_day.decision_seconds_median is None
 
     whole = trail.summary(MIDNIGHT - timedelta(minutes=5))
-    assert (whole.proposals, whole.approved, whole.issues_created) == (1, 1, 1)
+    assert (whole.proposals, whole.approved, whole.carried_out) == (1, 1, 1)
     assert whole.decision_seconds_median == 240
 
 
@@ -123,7 +123,7 @@ def test_an_issue_created_through_reconciliation_counts_as_created(tmp_path: Pat
             trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
         summary = trail.summary(MIDNIGHT)
 
-    assert summary.issues_created == 2
+    assert summary.carried_out == 2
 
 
 @pytest.mark.named_runs
@@ -244,7 +244,7 @@ def test_the_summary_counts_each_proposal_with_its_own_decision() -> None:
     assert (summary.open, summary.expired_undecided) == (1, 1)
     assert summary.rejection_rate == pytest.approx(1 / 3)
     assert (summary.decision_seconds_median, summary.decision_seconds_p90) == (120, 600)
-    assert (summary.duplicates_prevented, summary.issues_created) == (1, 2)
+    assert (summary.duplicates_prevented, summary.carried_out) == (1, 2)
 
 
 @pytest.mark.named_runs
@@ -289,7 +289,7 @@ def test_the_decision_summary_reports_what_operators_did(
     assert summary.expired_undecided == 1
     assert summary.rejection_rate == 0.5
     assert summary.decision_seconds_median is not None and summary.decision_seconds_median >= 0
-    assert (summary.duplicates_prevented, summary.issues_created) == (1, 1)
+    assert (summary.duplicates_prevented, summary.carried_out) == (1, 1)
     assert (
         decisions.decision_summary(since=datetime.now(UTC), kind="create_linear_issue").proposals
         == 0

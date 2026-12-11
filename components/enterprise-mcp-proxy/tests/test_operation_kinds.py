@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,13 +17,16 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from proxy.background.resumption import ApprovalResumer
+from proxy.core.audit import OperationEvents
 from proxy.core.decisions import Decisions, OperatorDecisions
+from proxy.core.execution import OperationExecution
 from proxy.core.kinds import ByKind
 from proxy.core.operation import OTHER_KIND, identify
 from proxy.core.settlement import OperationSettlement
 from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.interfaces import mcp_layer
+from proxy.interfaces.operator_web import views
 from proxy.models import ApprovalDecision, ClosingDecision, ReconciliationDecision
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
 from proxy.persistence import StoredOperation
@@ -31,6 +35,7 @@ from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
     OPERATOR_ID,
+    add_event,
     agent_client,
     approve_without_executing,
     call_tool,
@@ -39,12 +44,14 @@ from support.gateway_helpers import (
     decide,
     for_source,
     gateway_settings,
+    operator_approve,
     proposal_payload,
     propose,
     read_state,
     reconcile,
     rpc,
     service_of,
+    sign_in,
     stored,
     wait_for_state,
 )
@@ -342,17 +349,12 @@ class _OtherKindsDecisions:
     """Another kind's decisions, as the operators' decisions see them: what each was asked, and a
     plain answer to it."""
 
-    title = "Filing tickets"
-
     def __init__(self) -> None:
         self.asked: list[tuple[str, str]] = []
 
     def queued(self, operation: StoredOperation) -> _Ticket:
         self.asked.append(("queued", operation.approval_request_id))
         return _Ticket(ticket_for=operation.approval_request_id)
-
-    def decision_summary(self, *, since: datetime) -> str:
-        return "tickets report"
 
     def reject(self, *, approval_request_id: str, **_: object) -> None:
         self.asked.append(("reject", approval_request_id))
@@ -369,9 +371,9 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
     """Proposes three creations, files the second under another kind of operation, and puts the
     operators' decisions together for both kinds.
 
-    Checks the queue lists the three in the order they were proposed, each by its own kind; that
-    a rejection and a status of the other kind's proposal reach that kind alone, and a creation's
-    status the creation's; and that the reports come one for each kind, under its title.
+    Checks the queue lists the three in the order they were proposed, each by its own kind; and
+    that a rejection and a status of the other kind's proposal reach that kind alone, and a
+    creation's status the creation's.
     """
     first = propose(client, run_id="run-one")
     second = propose(client, run_id="run-two")
@@ -397,15 +399,98 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
         approver_id=OPERATOR_ID,
     )
     status = decisions.approval_status(second)
-    reports = decisions.decision_summaries(since=datetime.now(UTC) - timedelta(days=1))
 
     assert queue.proposals[1] == _Ticket(ticket_for=second)
     assert [queue.proposals[i].approval_request_id for i in (0, 2)] == [first, third]
     assert status == "ticket status"
     assert other.asked == [("queued", second), ("reject", second), ("status", second)]
     assert decisions.approval_status(first).status == "pending_approval"
-    assert [title for title, _ in reports] == ["Creating Linear issues", "Filing tickets"]
-    assert reports[1][1] == "tickets report"
+
+
+class _FilingTickets(CreateLinearIssue):
+    """Another kind of operation, made as the creation is, under names of its own."""
+
+    name = ANOTHER_KIND
+    title = "Filing tickets"
+    carried_out_label = "Tickets filed"
+
+
+@pytest.mark.named_runs
+def test_each_kind_reports_what_it_carried_out_under_its_own_names(client: TestClient) -> None:
+    """Carries a creation out through the gateway, and stores another kind's events: two
+    proposals, one carried out. Then puts the operators' decisions together for both kinds,
+    reports them, and renders the summary page's sections.
+
+    Checks each kind's report counts its own proposals and what it carried out, and that the page
+    shows each under its title, with the kind's own name for what it carried out.
+    """
+    created = propose(client, run_id="run-created")
+    operator_approve(client, created)
+    service = service_of(client)
+    tickets = OperationEvents(ANOTHER_KIND)
+    for approval_id in ("ticket-a", "ticket-b"):
+        add_event(service.store, "run-tickets", tickets.proposed, approval_request_id=approval_id)
+    add_event(service.store, "run-tickets", tickets.executed, approval_request_id="ticket-a")
+    other = _FilingTickets(adapter=MockLinearAdapter(), team_id=service.settings.linear.team_id)
+    parts = {
+        kind.name: OperatorDecisions(
+            settings=service.settings,
+            store=service.store,
+            execution=OperationExecution(settings=service.settings, store=service.store, kind=kind),
+            queue=kind,
+        )
+        for kind in (service.execution.kind, other)
+    }
+    decisions = Decisions(store=service.store, decisions=ByKind(parts))
+
+    reports = decisions.decision_summaries(since=datetime.now(UTC) - timedelta(days=1))
+    page = views.summaries(reports)
+
+    assert [(r.title, r.summary.proposals, r.summary.carried_out) for r in reports] == [
+        ("Creating Linear issues", 1, 1),
+        ("Filing tickets", 2, 1),
+    ]
+    creation, filing = page.split("<h2>Filing tickets</h2>")
+    assert "<h2>Creating Linear issues</h2>" in creation
+    assert "<tr><th>Issues created</th><td>1</td></tr>" in creation
+    assert "<tr><th>Proposals</th><td>2</td></tr>" in filing
+    assert "<tr><th>Tickets filed</th><td>1</td></tr>" in filing
+    assert "Issues created" not in filing
+
+
+@pytest.mark.named_runs
+def test_a_queue_page_with_nothing_to_list_leads_on_to_what_follows(tmp_path: Path) -> None:
+    """Proposes three creations, files the two oldest under another kind of operation, and opens
+    the operators' queue two proposals to a page.
+
+    Checks the first page says nothing on it can be listed, not that nothing waits, and leads to
+    the next page, which lists the third.
+    """
+    settings = gateway_settings(tmp_path)
+    with (
+        patch("proxy.interfaces.operator_web.PENDING_QUEUE_DEFAULT", 2),
+        agent_client(settings) as client,
+    ):
+        made = [propose(client, run_id=f"run-{number}") for number in range(3)]
+        for age, approval_id in enumerate(made):
+            change_state(
+                settings,
+                "UPDATE operations SET created_at = :at WHERE approval_request_id = :id",
+                at=datetime.now(UTC) - timedelta(minutes=10 - age),
+                id=approval_id,
+            )
+        for approval_id in made[:2]:
+            _of_another_kind(tmp_path, approval_id)
+        sign_in(client)
+
+        first = client.get("/operator").text
+        following = re.search(r'href="(/operator\?after=[^"]+)">Next page', first)
+        assert following is not None
+        second = client.get(html.unescape(following[1])).text
+
+    assert "<p>No proposal on this page can be listed; more follow on the next page.</p>" in first
+    assert "No proposals are waiting" not in first
+    assert made[2] in second
 
 
 class _Execution:
@@ -612,4 +697,4 @@ def test_a_renamed_tool_keeps_its_approvals_and_its_report(tmp_path: Path) -> No
     assert told.count("file_linear_issue") == 2 and "create_linear_issue" not in told
     assert retried["status"] == "ok" and retried["idempotent_replay"] is True
     assert _stored_kind(settings, approval_id) == "create_linear_issue"
-    assert (summary.proposals, summary.approved, summary.issues_created) == (1, 1, 1)
+    assert (summary.proposals, summary.approved, summary.carried_out) == (1, 1, 1)

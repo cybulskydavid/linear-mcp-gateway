@@ -106,6 +106,7 @@ class CreateLinearIssue:
     integration = "linear"
     integration_name = "Linear"
     title = "Creating Linear issues"
+    carried_out_label = "Issues created"
 
     def __init__(self, *, adapter: LinearAdapter, team_id: str) -> None:
         self._adapter = adapter

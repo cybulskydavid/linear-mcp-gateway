@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Generic, Literal
+from typing import Any, Generic, Literal, NamedTuple
 
 from opentelemetry import trace
 
@@ -99,6 +99,14 @@ _NOT_CARRIED_OUT: dict[type, str] = {
 }
 
 
+class KindReport(NamedTuple):
+    """One kind's report, with what operators call the kind and what it carries out."""
+
+    title: str
+    carried_out_label: str
+    summary: DecisionSummary
+
+
 def _as_utc(moment: datetime) -> datetime:
     """The moment in UTC; one that names no zone is already meant as UTC."""
     return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
@@ -122,10 +130,10 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         self.execution = execution
         self._queue = queue
 
-    @property
-    def title(self) -> str:
-        """What operators call the kind."""
-        return self.execution.kind.title
+    def report(self, *, since: datetime) -> KindReport:
+        """The kind's report on its proposals made from `since` until now, with its names."""
+        kind = self.execution.kind
+        return KindReport(kind.title, kind.carried_out_label, self.decision_summary(since=since))
 
     def queued(self, operation: StoredOperation) -> QueuedT | None:
         """The operation as the queue lists it; None if its stored request cannot be read."""
@@ -328,10 +336,9 @@ class Decisions(Generic[MadeT, QueuedT]):
         until now."""
         return self._decisions.named(kind).decision_summary(since=since)
 
-    def decision_summaries(self, *, since: datetime) -> list[tuple[str, DecisionSummary]]:
-        """Each kind's report on its proposals made from `since` until now, under what operators
-        call the kind."""
-        return [(part.title, part.decision_summary(since=since)) for part in self._decisions]
+    def decision_summaries(self, *, since: datetime) -> list[KindReport]:
+        """Each kind's report on its proposals made from `since` until now, with its names."""
+        return [part.report(since=since) for part in self._decisions]
 
     def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
         """One page of the operators' queue: every kind's proposals still open to a decision,

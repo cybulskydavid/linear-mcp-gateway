@@ -73,6 +73,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
         report."""
 
     @property
+    def carried_out_label(self) -> str:
+        """What its report calls the kind's operations carried out, such as `Issues created`."""
+
+    @property
     def integration_name(self) -> str:
         """That service as people know it, such as `Linear`: what the agent and operators are told
         could not be reached."""
