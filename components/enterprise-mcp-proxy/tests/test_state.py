@@ -582,6 +582,44 @@ def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> 
     ) == [("credential_refused", until, 4)]
 
 
+def test_an_integration_held_for_the_first_time_gets_a_hold_of_its_own(tmp_path: Path) -> None:
+    """Reads the hold on an integration nothing has held, then holds it for a rate limit and again
+    for a shorter one. Then counts a refusal of a third integration's credential, its first hold,
+    and forgets the refusals as a start does.
+
+    Checks the first integration reads as never held, then as held until the longer limit ends;
+    that the third's first refusal is counted and holds it for the first wait until a start lifts
+    it; and that Linear is held by none of it.
+    """
+    settings = gateway_settings(tmp_path)
+    store = gateway_store(settings)
+    try:
+        never = store.backoff("tracker")
+        assert (never.refusal, never.retry_at, never.credential_refusals) == (None, None, 0)
+        now = datetime.now(UTC)
+        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=30), now=now)
+        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=5), now=now)
+        held = store.backoff("tracker")
+        assert (held.refusal, held.retry_at) == ("rate_limited", now + timedelta(seconds=30))
+
+        waits = {"first_wait": 60.0, "longest": 900.0}
+        assert store.hold_for_credential("desk", "credential_refused", now=now, **waits) == 1
+        held = store.backoff("desk")
+        assert (held.refusal, held.retry_at, held.credential_refusals) == (
+            "credential_refused",
+            now + timedelta(seconds=60),
+            1,
+        )
+        store.forget_credential_refusals("desk")
+        held = store.backoff("desk")
+        assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
+
+        linear = store.backoff("linear")
+        assert (linear.refusal, linear.retry_at, linear.credential_refusals) == (None, None, 0)
+    finally:
+        store.close()
+
+
 def _stored_before_target_names(engine: Engine, until: datetime) -> None:
     """Migrates to the revision before the renames and stores, the way it did, an operation
     without naming its tool, a set-aside proposal, a source case and a hold on Linear."""
