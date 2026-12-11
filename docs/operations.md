@@ -574,7 +574,8 @@ Linear search, read `details.query` in the matching `tool.search_linear_issues` 
 
 Signed in, an operator opens **How decisions went** from the queue, or
 `<MCP_PUBLIC_BASE_URL>/operator/summary?days=30`, for the proposals made in the last 7, 30 or 90
-days:
+days. Each kind of operation has a report of its own, under its title; today there is one,
+**Creating Linear issues**:
 
 | Line | Meaning |
 |---|---|

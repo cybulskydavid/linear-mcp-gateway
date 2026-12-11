@@ -163,7 +163,9 @@ def test_durable_claim_prevents_concurrent_and_uncertain_reexecution(tmp_path, c
         restarted.proposals.answer(request=request, caller=caller)
     assert adapter.create_issue.call_count == 2
     timed_out = identify(
-        operation_payload(request, settings.linear.team_id), caller_id=caller.user_id
+        operation_payload(request, settings.linear.team_id),
+        caller_id=caller.user_id,
+        kind_name=None,
     )
     assert store.get_operation(timed_out.key).state == "unknown"
 

@@ -27,6 +27,7 @@ from support.gateway_helpers import (
     ANOTHER_TEAM,
     TEAM_ID,
     agent_client,
+    approve_without_executing,
     call_tool,
     change_state,
     create_issue,
@@ -44,6 +45,35 @@ from support.gateway_helpers import (
 
 def _settings(tmp_path: Path, **overrides: Any) -> ProxySettings:
     return gateway_settings(tmp_path, **overrides)
+
+
+@pytest.mark.named_runs
+def test_an_approval_whose_stored_title_is_not_text_is_listed_as_one_that_cannot_be_read(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Approves a creation without carrying it out, then stores a number as its request's title.
+
+    Checks the operators' list of approvals not carried out names it as one that cannot be read,
+    as its page does, and not by the number.
+    """
+    approval_id = propose(client)
+    approve_without_executing(tmp_path, approval_id)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = jsonb_set(request, '{title}', '5') "
+            "WHERE approval_request_id = :approval_id",
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    sign_in(client)
+
+    page = client.get("/operator").text
+    link = re.search(rf'<a href="/operator/proposals/{re.escape(approval_id)}">([^<]*)</a>', page)
+
+    assert link is not None and link.group(1) == "(cannot be read)"
+    assert "cannot be read" in client.get(f"/operator/proposals/{approval_id}").text
 
 
 @contextmanager

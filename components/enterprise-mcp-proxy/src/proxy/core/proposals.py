@@ -183,8 +183,11 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
         self.runs.require(request.run_id, caller)
         # Hashed and stored as one value, so what an approval binds is what the operation holds.
         payload = self.execution.kind.payload(request)
-        identity = identify(payload, caller_id=caller.user_id)
-        with _tracer.start_as_current_span(f"governance.{self.execution.kind.tool_name}") as span:
+        kind = self.execution.kind
+        identity = identify(
+            payload, caller_id=caller.user_id, kind_name=kind.name if kind.keyed_by_name else None
+        )
+        with _tracer.start_as_current_span(f"governance.{self.execution.kind.name}") as span:
             span.set_attribute("mcp.run_id", request.run_id)
             span.set_attribute("linear.team_id", self.execution.kind.target_scope)
             span.set_attribute("approval.idempotency_key", identity.key)
@@ -241,7 +244,7 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
         """
         if existing is None:
             return None
-        if existing.tool_name != self.execution.kind.tool_name:
+        if existing.tool_name != self.execution.kind.name:
             raise IdempotencyConflict()
         if existing.state is OperationState.completed:
             return self._replay_completed_operation(
@@ -310,7 +313,7 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
                 # A case keeps the target id it was first given. Its earlier operation may have been
                 # closed while its request could still reach the integration, which then refuses one
                 # of the two, whichever comes second.
-                tool_name=self.execution.kind.tool_name,
+                tool_name=self.execution.kind.name,
                 target_id=(
                     bound.target_id if bound is not None else self.execution.kind.target_id(case)
                 ),
@@ -322,7 +325,7 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
             if (
                 proposal.caller_id != caller.user_id
                 or proposal.request_hash != identity.request_hash
-                or proposal.tool_name != self.execution.kind.tool_name
+                or proposal.tool_name != self.execution.kind.name
             ):
                 raise IdempotencyConflict()
             waiting = proposal.state is OperationState.pending_approval
@@ -439,7 +442,7 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
 
         if proposal.caller_id != caller.user_id:
             raise ApprovalError("approval caller mismatch")
-        if proposal.tool_name != self.execution.kind.tool_name:
+        if proposal.tool_name != self.execution.kind.name:
             raise ApprovalError("approval tool mismatch")
         if proposal.request_hash != request_hash:
             raise ApprovalError("approved arguments mismatch")

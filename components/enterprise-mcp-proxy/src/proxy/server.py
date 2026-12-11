@@ -169,7 +169,7 @@ def create_app(
     )
 
     resumer = ApprovalResumer(
-        execution=service.execution,
+        executions=service.executions,
         limiter=adapter_limiter,
         monitor=monitor,
         interval_seconds=RESUME_INTERVAL_SECONDS,
@@ -179,7 +179,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
-            await anyio.to_thread.run_sync(service.execution.starting)
+            for execution in service.executions:
+                await anyio.to_thread.run_sync(execution.starting)
             # Approvals nothing has executed are carried out in the background, at once and then
             # on a schedule, so a slow Linear delays them and never the gateway's startup. A stop
             # waits for the one in flight, like any other Linear call.

@@ -37,15 +37,27 @@ class OperationIdentity:
     key: str
 
 
-def identify(payload: dict[str, object], *, caller_id: str) -> OperationIdentity:
+def identify(
+    payload: dict[str, object], *, caller_id: str, kind_name: str | None
+) -> OperationIdentity:
     """The identity of the request whose stored form, as its kind gives it, is `payload`.
 
     One form for both storing and hashing, so a field added to the request is bound by the
     approval hash automatically instead of being stored but silently left out of it.
+
+    `kind_name` is part of the key, so two kinds' requests of the same form from one caller are
+    two operations. `None` keys a request as every operation was keyed before there were kinds,
+    for the one kind whose operations were stored then.
     """
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     request_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-    key = hashlib.sha256(f"{caller_id}\n{request_hash}".encode()).hexdigest()
+    if kind_name is None:
+        keyed = f"{caller_id}\n{request_hash}"
+    else:
+        # A JSON array holds no raw line break and the line above always does, so no key with a
+        # kind's name can be one without.
+        keyed = json.dumps([kind_name, caller_id, request_hash], separators=(",", ":"))
+    key = hashlib.sha256(keyed.encode()).hexdigest()
     return OperationIdentity(request_hash=request_hash, key=key)
 
 
@@ -69,13 +81,13 @@ class NamesItsOperations(Protocol):
     """What tells an operation's kind from the others: the name its operations are stored under."""
 
     @property
-    def tool_name(self) -> str: ...
+    def name(self) -> str: ...
 
 
 def of_kind(operation: StoredOperation, kind: NamesItsOperations) -> bool:
     """Whether the operation is of this kind. Only its own kind reads its request and its result,
     carries it out or settles it: another's fields can mean something else."""
-    return operation.tool_name == kind.tool_name
+    return operation.tool_name == kind.name
 
 
 class ReadsResults(NamesItsOperations, Protocol[MadeT_co]):
