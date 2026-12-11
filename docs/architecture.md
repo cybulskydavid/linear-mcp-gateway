@@ -152,6 +152,9 @@ proxy/
   reconciliation;
 - `made(response)` and `replayed(response)`, read back from the result a completed operation
   stored: what it made, and the result a retry of its request gets again.
+- `queued(operation)`, a proposal as the operator's queue lists it, or none if its request cannot
+  be read. It is a protocol of its own, `ListsProposals`, since only the queue reads it, and the
+  queue is generic in what it lists (`ProposalQueue[QueuedT]`).
 
 The core's answers are generic Pydantic models in what an operation made (`ApprovalOutcome[MadeT]`,
 `ExistingCaseAnswer[MadeT]`). A parametrized model is advertised under a name that carries its
@@ -404,7 +407,9 @@ released, and reconciliation.
 - **The operation key is derived, not supplied:** it is a hash of the caller and of the request
   hash, so an identical retry is the same operation by construction and no caller can ask for a
   second one by changing a key. At-most-once holds per key, and a control that held only while the
-  client cooperated would not be a control.
+  client cooperated would not be a control. The key does not name the operation's kind: an
+  operation of another kind found under it is refused as a conflict, so neither its approval nor its
+  result is read as this kind's.
 - Approval binds a hash of the exact request, including the team, so an approval issued for one
   team cannot execute against another, and a retry that changes one argument is refused before the
   adapter is called — it is a different proposal, needing its own decision.

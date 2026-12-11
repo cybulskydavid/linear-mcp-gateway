@@ -12,7 +12,7 @@ from typing import Any, Generic, Protocol, TypeVar
 from proxy.core.audit import record_event
 from proxy.core.decisions import OperatorDecisions
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import OperationKind
+from proxy.core.kinds import ListsProposals, OperationKind
 from proxy.core.policy import load_policy
 from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
@@ -24,6 +24,7 @@ from proxy.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
     MadeT,
+    PendingProposal,
     PolicyResourceResponse,
     SearchLinearIssuesRequest,
     SearchLinearIssuesResponse,
@@ -50,8 +51,8 @@ class ProxyService(Generic[MadeT]):
     """Answers the agents' read-only operations, and puts the gateway's parts together.
 
     `proposals`, `decisions`, `execution` and `settlement` share its state. `creation` is the kind
-    of operation an approval carries out, and `search` the search an agent runs; `proxy.server`
-    chooses both.
+    of operation an approval carries out, `queue` lists its proposals for operators, and `search` is
+    the search an agent runs; `proxy.server` chooses them.
     """
 
     def __init__(
@@ -61,6 +62,7 @@ class ProxyService(Generic[MadeT]):
         store: ProxyStore,
         search: IssueSearch,
         creation: OperationKind[CreateLinearIssueRequest, FoundT, MadeT, CreateLinearIssueSuccess],
+        queue: ListsProposals[PendingProposal],
     ) -> None:
         self.settings = settings
         self.store = store
@@ -71,7 +73,9 @@ class ProxyService(Generic[MadeT]):
         self.settlement: OperationSettlement[Any] = OperationSettlement(
             settings=settings, store=store, kind=creation
         )
-        self.decisions = OperatorDecisions(settings=settings, store=store, execution=self.execution)
+        self.decisions = OperatorDecisions(
+            settings=settings, store=store, execution=self.execution, queue=queue
+        )
         self.runs = Runs(store)
         self.proposals = ProposalIntake(
             settings=settings, store=store, execution=self.execution, runs=self.runs

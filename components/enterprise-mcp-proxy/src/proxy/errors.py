@@ -173,10 +173,12 @@ class OperationInFlight(OperationConflict):
 
 
 class IdempotencyConflict(OperationConflict):
-    """The operation key is bound to a different request than the one presented.
+    """The operation key is bound to a different request than the one presented, or to another
+    kind's operation.
 
-    Unreachable while the key is derived from the caller and the request; it fails closed
-    against a state database written under an older derivation.
+    Unreachable while the key is derived from the caller and the request and one kind is served; it
+    fails closed against a state database written under an older derivation, and against two kinds
+    whose requests come out the same.
     """
 
     def __init__(self) -> None:

@@ -323,12 +323,20 @@ class PendingProposal(BaseModel):
     expires_at: datetime
 
 
-class PendingProposalsResponse(BaseModel):
+# A proposal waiting for a decision, as the operator's queue lists one of its kind.
+QueuedT = TypeVar("QueuedT", bound=BaseModel)
+
+
+class ProposalQueue(BaseModel, Generic[QueuedT]):
     """One page of the proposals still open to a decision, oldest first."""
 
-    proposals: list[PendingProposal]
+    proposals: list[QueuedT]
     # Set while more are waiting: pass it back as `after` to read the next page.
     next_after: str | None = None
+
+
+# The queue of proposals to create an issue.
+PendingProposalsResponse = ProposalQueue[PendingProposal]
 
 
 class DecisionSummary(BaseModel):

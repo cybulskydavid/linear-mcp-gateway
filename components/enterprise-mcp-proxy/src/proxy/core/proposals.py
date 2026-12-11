@@ -234,9 +234,15 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
         identity: OperationIdentity,
     ) -> ProposalAnswer[ResultT, MadeT] | None:
         """What the state of this very operation already answers; None if it leaves the request to
-        be proposed, decided or carried out."""
+        be proposed, decided or carried out.
+
+        An operation of another kind under the key answers nothing about this request: its approval
+        and its result are another kind's.
+        """
         if existing is None:
             return None
+        if existing.tool_name != self.execution.kind.tool_name:
+            raise IdempotencyConflict()
         if existing.state is OperationState.completed:
             return self._replay_completed_operation(
                 existing=existing, request=request, identity=identity, caller=caller
@@ -311,10 +317,12 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
             )
             # The key may already hold a proposal, in which case the reservation kept it: this
             # run must report that one, not the id and expiry it would have minted. A key is derived
-            # from the caller and the request, so one holding anything else fails closed.
+            # from the caller and the request, so one holding anything else, or another kind's,
+            # fails closed.
             if (
                 proposal.caller_id != caller.user_id
                 or proposal.request_hash != identity.request_hash
+                or proposal.tool_name != self.execution.kind.tool_name
             ):
                 raise IdempotencyConflict()
             waiting = proposal.state is OperationState.pending_approval

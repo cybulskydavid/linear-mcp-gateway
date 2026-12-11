@@ -11,11 +11,11 @@ from datetime import UTC, datetime
 from typing import Any, Generic, Literal
 
 from opentelemetry import trace
-from pydantic import ValidationError
 
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
+from proxy.core.kinds import ListsProposals
 from proxy.core.operation import (
     created,
     is_served,
@@ -37,8 +37,8 @@ from proxy.models import (
     ApprovalOutcome,
     DecisionSummary,
     MadeT,
-    PendingProposal,
-    PendingProposalsResponse,
+    ProposalQueue,
+    QueuedT,
 )
 from proxy.persistence import OperationState, ProxyStore, StoredOperation, Unfinished
 from proxy.settings import ProxySettings
@@ -104,8 +104,8 @@ def _as_utc(moment: datetime) -> datetime:
     return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-class OperatorDecisions(Generic[MadeT]):
-    """The operator's queue, report and decisions."""
+class OperatorDecisions(Generic[MadeT, QueuedT]):
+    """The operator's queue, report and decisions. `queue` lists a proposal of its kind."""
 
     def __init__(
         self,
@@ -114,10 +114,12 @@ class OperatorDecisions(Generic[MadeT]):
         store: ProxyStore,
         # What it decides is the same whatever a request holds or its operation returns.
         execution: OperationExecution[Any, Any, MadeT, Any],
+        queue: ListsProposals[QueuedT],
     ) -> None:
         self.settings = settings
         self.store = store
         self.execution = execution
+        self._queue = queue
 
     def decision_summary(self, *, since: datetime) -> DecisionSummary:
         """The pilot's measures for proposals made from `since` until now."""
@@ -138,36 +140,25 @@ class OperatorDecisions(Generic[MadeT]):
             until=datetime.now(UTC),
         )
 
-    def pending_proposals(
-        self, *, limit: int, after: str | None = None
-    ) -> PendingProposalsResponse:
+    def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
         """One page of the operator's queue: proposals still open to a decision, oldest first."""
         position = parse_queue_cursor(after) if after is not None else None
         # One more than the page tells whether another page follows.
         waiting = self.store.list_pending_proposals(limit=limit + 1, after=position)
         proposals = []
         for operation in waiting[:limit]:
-            try:
-                proposals.append(
-                    PendingProposal.model_validate(
-                        {
-                            **(operation.request or {}),
-                            "approval_request_id": operation.approval_request_id,
-                            "caller_id": operation.caller_id,
-                            "created_at": operation.created_at,
-                            "expires_at": operation.expires_at,
-                        }
-                    )
-                )
-            except ValidationError:
+            queued = self._queue.queued(operation)
+            if queued is None:
                 # One that cannot be read cannot be decided either, and must not hide the others.
                 _logger.error(
                     "A waiting proposal cannot be read approval_request_id=%s",
                     operation.approval_request_id,
                 )
+                continue
+            proposals.append(queued)
         # From what was read and not from what is shown, so a page of unreadable ones leads on.
         last = waiting[limit - 1] if len(waiting) > limit else None
-        return PendingProposalsResponse(
+        return ProposalQueue[QueuedT](
             proposals=proposals,
             next_after=(
                 queue_cursor(last.created_at, str(last.approval_request_id)) if last else None

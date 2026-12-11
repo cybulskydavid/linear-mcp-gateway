@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core.operation import identify
+from proxy.errors import IDEMPOTENCY_CONFLICT_DETAIL
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
 from proxy.operations.create_linear_issue import kind
@@ -117,8 +119,10 @@ def test_an_approval_filed_under_another_tool_is_refused(
     """Has an operator approve a proposal without carrying it out, then files the proposal under
     another tool, as an approval of another kind of operation is filed.
 
-    Checks a retry of `create_linear_issue` naming that approval is refused, and nothing executes
-    it.
+    Checks a retry of `create_linear_issue` that names that approval with another request, whose
+    key holds nothing, is refused for the tool, and nothing executes it. The same request finds the
+    other kind's operation under its key first, which
+    `test_an_operation_of_another_kind_under_the_same_key_is_refused` covers.
     """
     approval_id = propose(client)
     approve_without_executing(tmp_path, approval_id)
@@ -127,8 +131,56 @@ def test_an_approval_filed_under_another_tool_is_refused(
         "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
         approval_id=approval_id,
     )
-    create_issue(client, approval_id, error="approval tool mismatch")
+    create_issue(client, approval_id, title="Safety test, reworded", error="approval tool mismatch")
     assert stored(client, approval_id).used_at is None
+
+
+@pytest.mark.parametrize("carried_out", [False, True])
+@pytest.mark.named_runs
+def test_an_operation_of_another_kind_under_the_same_key_is_refused(
+    client: TestClient, tmp_path: Path, carried_out: bool
+) -> None:
+    """Proposes a creation, carried out or not, then files its operation under another tool: how an
+    operation of another kind, whose request and caller came out the same, would share its key.
+
+    Checks the same request is refused as a conflict, and is given neither that operation's
+    approval nor its result, which it leaves as they were.
+    """
+    approval_id = propose(client)
+    if carried_out:
+        operator_approve(client, approval_id)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    before = stored(client, approval_id)
+
+    create_issue(client, error=IDEMPOTENCY_CONFLICT_DETAIL)
+    assert stored(client, approval_id) == before
+
+
+@pytest.mark.named_runs
+def test_a_reservation_that_finds_another_kinds_operation_is_refused(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation and files its operation under another tool, then has the same request
+    find no operation under its key and reserve one: another kind's operation was stored under the
+    key between the two.
+
+    Checks the reservation, which keeps the stored operation, is refused as a conflict.
+    """
+    approval_id = propose(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    before = stored(client, approval_id)
+
+    with patch.object(ProxyStore, "get_operation", return_value=None):
+        create_issue(client, error=IDEMPOTENCY_CONFLICT_DETAIL)
+    assert stored(client, approval_id) == before
 
 
 @pytest.mark.named_runs
@@ -522,6 +574,52 @@ def test_a_stored_request_with_one_field_of_the_wrong_type_cannot_be_decided(
 
     assert refused.status_code == 409 and "no stored request" in refused.text
     assert stored(client, approval_id).state.value == "pending_approval"
+
+
+@pytest.mark.named_runs
+def test_the_queue_lists_each_proposal_as_it_is_stored(client: TestClient) -> None:
+    """Leaves two proposals waiting, of different priorities, and reads the operator's queue.
+
+    Checks each entry carries the stored proposal's approval id, caller, creation time and expiry,
+    and the run, title and priority the agent proposed.
+    """
+    proposed = {"run-queue-1": "urgent", "run-queue-2": "low"}
+    made = [propose(client, run_id=run_id, priority=level) for run_id, level in proposed.items()]
+
+    queue = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
+
+    assert [entry.approval_request_id for entry in queue] == made
+    for entry, approval_id, (run_id, level) in zip(queue, made, proposed.items(), strict=True):
+        kept = stored(client, approval_id)
+        assert (entry.caller_id, entry.created_at, entry.expires_at) == (
+            kept.caller_id,
+            kept.created_at,
+            kept.expires_at,
+        )
+        assert (entry.run_id, entry.title, entry.priority) == (run_id, "Safety test issue", level)
+
+
+@pytest.mark.named_runs
+def test_an_unreadable_proposal_in_the_queue_is_logged(
+    client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Leaves a proposal waiting with a stored request that lacks what every proposal has, and
+    reads the operator's queue.
+
+    Checks the queue leaves it out and logs which proposal cannot be read.
+    """
+    approval_id = propose(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET request = '{}' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="proxy.core.decisions"):
+        queue = service_of(client).decisions.pending_proposals(limit=10, after=None).proposals
+
+    assert queue == []
+    assert f"A waiting proposal cannot be read approval_request_id={approval_id}" in caplog.messages
 
 
 @pytest.mark.named_runs

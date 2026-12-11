@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from opentelemetry import trace
+from pydantic import ValidationError
 
 from proxy.core.audit import trace_id
 from proxy.core.integration_errors import (
@@ -36,6 +37,7 @@ from proxy.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
     LinearIssue,
+    PendingProposal,
     priority_name,
 )
 from proxy.persistence import SourceCaseKey, StoredOperation
@@ -169,6 +171,20 @@ class CreateLinearIssue:
 
     def replayed(self, response: Mapping[str, Any]) -> CreateLinearIssueSuccess:
         return CreateLinearIssueSuccess.model_validate({**response, "idempotent_replay": True})
+
+    def queued(self, operation: StoredOperation) -> PendingProposal | None:
+        try:
+            return PendingProposal.model_validate(
+                {
+                    **(operation.request or {}),
+                    "approval_request_id": operation.approval_request_id,
+                    "caller_id": operation.caller_id,
+                    "created_at": operation.created_at,
+                    "expires_at": operation.expires_at,
+                }
+            )
+        except ValidationError:
+            return None
 
     def find(self, target_id: str) -> AdapterIssue | None:
         try:
