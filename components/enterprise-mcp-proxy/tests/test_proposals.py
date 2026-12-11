@@ -164,16 +164,25 @@ def test_an_operation_of_another_kind_under_the_same_key_is_refused(
 def test_a_reservation_that_finds_another_kinds_operation_is_refused(
     client: TestClient, tmp_path: Path
 ) -> None:
-    """Proposes a creation and files its operation under another tool, then has the same request
-    find no operation under its key and reserve one: another kind's operation was stored under the
-    key between the two.
+    """Proposes a creation, files its operation under another tool and lets its source case go,
+    then has the same request find no operation under its key and reserve one: another kind's
+    operation was stored under the key between the two.
 
-    Checks the reservation, which keeps the stored operation, is refused as a conflict.
+    Checks the reservation, which keeps the stored operation, is refused as a conflict. The case is
+    let go so the reservation is what refuses: a case bound to another kind's operation is refused
+    before it.
     """
     approval_id = propose(client)
+    settings = gateway_settings(tmp_path)
     change_state(
-        gateway_settings(tmp_path),
+        settings,
         "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    change_state(
+        settings,
+        "DELETE FROM source_cases WHERE idempotency_key = "
+        "(SELECT idempotency_key FROM operations WHERE approval_request_id = :approval_id)",
         approval_id=approval_id,
     )
     before = stored(client, approval_id)
