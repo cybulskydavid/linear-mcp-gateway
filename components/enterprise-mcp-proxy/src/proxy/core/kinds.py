@@ -68,6 +68,11 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
         """The service it reaches, whose hold every replica shares."""
 
     @property
+    def title(self) -> str:
+        """What operators call the kind, such as `Creating Linear issues`: the heading of its
+        report."""
+
+    @property
     def integration_name(self) -> str:
         """That service as people know it, such as `Linear`: what the agent and operators are told
         could not be reached."""
@@ -185,10 +190,19 @@ class ByKind(Generic[PartT]):
 
     def of(self, operation: StoredOperation) -> PartT:
         """The part of the operation's own kind; refuses an operation of any other."""
-        part = self._parts.get(operation.tool_name)
+        part = self.get(operation)
         if part is None:
             raise OperationConflict(OTHER_KIND)
         return part
+
+    def get(self, operation: StoredOperation) -> PartT | None:
+        """The part of the operation's own kind; None if no kind here has the name it is filed
+        under."""
+        return self._parts.get(operation.tool_name)
+
+    def named(self, name: str) -> PartT:
+        """The part of the kind with this name, which must be one of them."""
+        return self._parts[name]
 
     def __iter__(self) -> Iterator[PartT]:
         return iter(self._parts.values())

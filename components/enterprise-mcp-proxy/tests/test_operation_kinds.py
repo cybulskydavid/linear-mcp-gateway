@@ -13,20 +13,24 @@ from unittest.mock import patch
 import anyio
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from proxy.background.resumption import ApprovalResumer
+from proxy.core.decisions import Decisions, OperatorDecisions
 from proxy.core.kinds import ByKind
 from proxy.core.operation import OTHER_KIND, identify
 from proxy.core.settlement import OperationSettlement
-from proxy.errors import OperationConflict
+from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.interfaces import mcp_layer
-from proxy.models import ClosingDecision, ReconciliationDecision
+from proxy.models import ApprovalDecision, ClosingDecision, ReconciliationDecision
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
+from proxy.persistence import StoredOperation
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
+    OPERATOR_ID,
     agent_client,
     approve_without_executing,
     call_tool,
@@ -262,6 +266,133 @@ def test_a_kind_keyed_by_its_name_stores_its_operations_under_such_keys(client: 
     assert (operation.idempotency_key, operation.request_hash) == (named.key, named.request_hash)
 
 
+@pytest.mark.named_runs
+def test_the_queue_lists_no_proposal_of_a_kind_this_gateway_does_not_have(
+    client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Proposes two creations and files the first under another kind of operation, which this
+    gateway does not have.
+
+    Checks the operators' queue lists only the second, and the log says why the first is missing.
+    """
+    first = propose(client, run_id="run-first")
+    second = propose(client, run_id="run-second")
+    _of_another_kind(tmp_path, first)
+
+    with caplog.at_level(logging.ERROR, logger="proxy.core.decisions"):
+        queue = service_of(client).decisions.pending_proposals(limit=50)
+
+    assert [waiting.approval_request_id for waiting in queue.proposals] == [second]
+    assert (
+        "A waiting proposal is of a kind of operation this gateway does not have "
+        f"approval_request_id={first}"
+    ) in caplog.messages
+
+
+@pytest.mark.named_runs
+def test_ones_own_proposal_of_another_kind_is_refused_as_ones_own(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation, files it under another kind of operation, and has the person whose
+    agent proposed it approve it.
+
+    Checks the approval is refused because the proposal is their own, the reason every kind gives
+    first, that the objection a page would show is the same, and the proposal still waits.
+    """
+    approval_id = propose(client)
+    _of_another_kind(tmp_path, approval_id)
+    decisions = service_of(client).decisions
+    proposal = stored(client, approval_id)
+
+    with pytest.raises(OwnProposal):
+        decisions.approve(
+            approval_request_id=approval_id,
+            decision=ApprovalDecision(
+                request_hash=proposal.request_hash, justification="Looks right to me."
+            ),
+            approver_id=AGENT_ID,
+        )
+
+    assert isinstance(decisions.objection_to_approval(proposal, AGENT_ID), OwnProposal)
+    assert stored(client, approval_id).state.value == "pending_approval"
+
+
+class _Ticket(BaseModel):
+    """Another kind's entry in the operators' queue."""
+
+    ticket_for: str
+
+
+class _OtherKindsDecisions:
+    """Another kind's decisions, as the operators' decisions see them: what each was asked, and a
+    plain answer to it."""
+
+    title = "Filing tickets"
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str]] = []
+
+    def queued(self, operation: StoredOperation) -> _Ticket:
+        self.asked.append(("queued", operation.approval_request_id))
+        return _Ticket(ticket_for=operation.approval_request_id)
+
+    def decision_summary(self, *, since: datetime) -> str:
+        return "tickets report"
+
+    def reject(self, *, approval_request_id: str, **_: object) -> None:
+        self.asked.append(("reject", approval_request_id))
+
+    def approval_status(self, approval_request_id: str) -> str:
+        self.asked.append(("status", approval_request_id))
+        return "ticket status"
+
+
+@pytest.mark.named_runs
+def test_two_kinds_share_one_queue_and_each_decides_its_own(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes three creations, files the second under another kind of operation, and puts the
+    operators' decisions together for both kinds.
+
+    Checks the queue lists the three in the order they were proposed, each by its own kind; that
+    a rejection and a status of the other kind's proposal reach that kind alone, and a creation's
+    status the creation's; and that the reports come one for each kind, under its title.
+    """
+    first = propose(client, run_id="run-one")
+    second = propose(client, run_id="run-two")
+    third = propose(client, run_id="run-three")
+    _of_another_kind(tmp_path, second)
+    service = service_of(client)
+    other = _OtherKindsDecisions()
+    creation = OperatorDecisions(
+        settings=service.settings,
+        store=service.store,
+        execution=service.execution,
+        queue=service.execution.kind,
+    )
+    decisions = Decisions(
+        store=service.store,
+        decisions=ByKind({"create_linear_issue": creation, ANOTHER_KIND: other}),
+    )
+
+    queue = decisions.pending_proposals(limit=50)
+    decisions.reject(
+        approval_request_id=second,
+        decision=ApprovalDecision(request_hash="0" * 64, justification="Not to be filed."),
+        approver_id=OPERATOR_ID,
+    )
+    status = decisions.approval_status(second)
+    reports = decisions.decision_summaries(since=datetime.now(UTC) - timedelta(days=1))
+
+    assert queue.proposals[1] == _Ticket(ticket_for=second)
+    assert [queue.proposals[i].approval_request_id for i in (0, 2)] == [first, third]
+    assert status == "ticket status"
+    assert other.asked == [("queued", second), ("reject", second), ("status", second)]
+    assert decisions.approval_status(first).status == "pending_approval"
+    assert [title for title, _ in reports] == ["Creating Linear issues", "Filing tickets"]
+    assert reports[1][1] == "tickets report"
+
+
 class _Execution:
     """A kind's execution as the resumption sees it: the approvals waiting, and whether its
     integration can be called."""
@@ -457,7 +588,9 @@ def test_a_renamed_tool_keeps_its_approvals_and_its_report(tmp_path: Path) -> No
             "file_linear_issue",
             {**arguments, "approval": {"approval_request_id": approval_id}},
         )
-        summary = service_of(after).decisions.decision_summary(since=since)
+        summary = service_of(after).decisions.decision_summary(
+            since=since, kind="create_linear_issue"
+        )
 
     assert "file_linear_issue" in names and "create_linear_issue" not in names
     told = prompt["messages"][0]["content"]["text"]

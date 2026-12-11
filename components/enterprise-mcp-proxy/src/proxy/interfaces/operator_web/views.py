@@ -157,8 +157,17 @@ def _duration(seconds: float | None) -> str:
     return "-" if seconds is None else f"{seconds / 60:.1f} min"
 
 
+def summaries(reports: list[tuple[str, DecisionSummary]]) -> str:
+    """How decisions went on each kind's proposals made in one window, a section for each."""
+    sections = "".join(f"<h2>{escape(title)}</h2>{summary(result)}" for title, result in reports)
+    windows = " ".join(
+        f'<a href="/operator/summary?days={days}">{days} days</a>' for days in SUMMARY_WINDOWS
+    )
+    return f"{sections}<p>Other windows: {windows}</p>"
+
+
 def summary(result: DecisionSummary) -> str:
-    """How decisions went on the proposals made in one window."""
+    """How decisions went on one kind's proposals made in one window."""
     rows = (
         ("Proposals", str(result.proposals)),
         ("Approved", str(result.approved)),
@@ -172,13 +181,9 @@ def summary(result: DecisionSummary) -> str:
         ("Issues created", str(result.issues_created)),
     )
     table = "".join(f"<tr><th>{name}</th><td>{escape(value)}</td></tr>" for name, value in rows)
-    windows = " ".join(
-        f'<a href="/operator/summary?days={days}">{days} days</a>' for days in SUMMARY_WINDOWS
-    )
     return (
         f"<p>Proposals made from {escape(result.since.isoformat())} "
         f"to {escape(result.until.isoformat())}.</p><table>{table}</table>"
-        f"<p>Other windows: {windows}</p>"
     )
 
 

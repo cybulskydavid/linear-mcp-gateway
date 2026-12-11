@@ -180,7 +180,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
         since = datetime.now(UTC) - timedelta(days=days)
         return views.page(
             "How decisions went",
-            views.summary(service.decisions.decision_summary(since=since))
+            views.summaries(service.decisions.decision_summaries(since=since))
             + views.BACK_TO_QUEUE
             + views.sign_out(principal),
             who=principal.name,
