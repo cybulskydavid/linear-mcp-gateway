@@ -100,10 +100,9 @@ _NOT_CARRIED_OUT: dict[type, str] = {
 
 
 class KindReport(NamedTuple):
-    """One kind's report, with what operators call the kind and what it carries out."""
+    """One kind's report, under the kind's name."""
 
-    title: str
-    carried_out_label: str
+    kind: str
     summary: DecisionSummary
 
 
@@ -131,9 +130,8 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         self._queue = queue
 
     def report(self, *, since: datetime) -> KindReport:
-        """The kind's report on its proposals made from `since` until now, with its names."""
-        kind = self.execution.kind
-        return KindReport(kind.title, kind.carried_out_label, self.decision_summary(since=since))
+        """The kind's report on its proposals made from `since` until now."""
+        return KindReport(self.execution.kind.name, self.decision_summary(since=since))
 
     def queued(self, operation: StoredOperation) -> QueuedT | None:
         """The operation as the queue lists it; None if its stored request cannot be read."""
@@ -337,7 +335,7 @@ class Decisions(Generic[MadeT, QueuedT]):
         return self._decisions.named(kind).decision_summary(since=since)
 
     def decision_summaries(self, *, since: datetime) -> list[KindReport]:
-        """Each kind's report on its proposals made from `since` until now, with its names."""
+        """Each kind's report on its proposals made from `since` until now."""
         return [part.report(since=since) for part in self._decisions]
 
     def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
