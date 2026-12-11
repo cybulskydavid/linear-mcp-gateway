@@ -28,8 +28,10 @@ jobs:
           POSTGRES_PASSWORD: test
         ports:
           - 127.0.0.1:55432:5432
+        # Over TCP: while the image initialises, a temporary server answers on the socket only, so
+        # a check there can pass before the server the tests connect to is listening.
         options: >-
-          --health-cmd "pg_isready -U proxy"
+          --health-cmd "pg_isready -h 127.0.0.1 -U proxy -d postgres"
           --health-interval 2s
           --health-timeout 2s
           --health-retries 30
