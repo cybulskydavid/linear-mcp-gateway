@@ -802,7 +802,9 @@ State them rather than let them be discovered.
   gateway assumes it, for the exact refusal Linear documents. Were it wrong, the next attempt would
   carry the same issue id.
 - **A proposal whose stored request cannot be read** stops only itself. It is not executed, cannot
-  be decided, and is left out of the queue of proposals.
+  be decided, and is left out of the queue of proposals. The lists of approvals not carried out and
+  of operations to settle name it `(cannot be read)`, as they name an operation of a kind this
+  gateway does not have.
 - **An approval is tried again only until its proposal expires,** ten minutes after it was made by
   default. If that passes, the agent has to propose again. With a webhook set, the operator is told
   once the approval has waited two minutes.

@@ -6,6 +6,7 @@ the agent's text.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from html import escape
 from typing import Any
 
@@ -130,17 +131,25 @@ def queue(waiting: PendingProposalsResponse) -> str:
     return body
 
 
-def unfinished(which: Unfinished, operations: list[StoredOperation], next_after: str | None) -> str:
-    """A page of one of these lists, with a link to its next; nothing if it is empty."""
+def unfinished(
+    which: Unfinished,
+    operations: list[tuple[StoredOperation, Mapping[str, Any] | None]],
+    next_after: str | None,
+) -> str:
+    """A page of one of these lists, with a link to its next; nothing if it is empty.
+
+    Each operation comes with its stored request if its own kind can read it, as its page reads
+    it: one that cannot be read is named so.
+    """
     if not operations:
         return ""
     heading, column = _UNFINISHED[which]
     rows = "".join(
         f'<tr><td><a href="{_proposal_path(str(o.approval_request_id))}">'
-        f"{escape(str((o.request or {}).get('title', '(cannot be read)')))}</a></td>"
+        f"{escape(str(request['title']) if request is not None else '(cannot be read)')}</a></td>"
         f"<td>{escape(o.status)}</td>"
         f"<td>{escape(str(o.expires_at if which == 'approved' else o.used_at))}</td></tr>"
-        for o in operations
+        for o, request in operations
     )
     more = (
         f'<p><a href="/operator/unfinished/{which}?after={escape(next_after)}">'

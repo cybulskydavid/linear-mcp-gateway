@@ -103,6 +103,30 @@ def test_an_operator_can_neither_approve_nor_reject_another_kinds_proposal(
     assert "cannot be read" in page.text and 'name="decision"' not in page.text
 
 
+def _listed_as(page: str, approval_id: str) -> str:
+    """What an operator's list calls the operation: the text of its link."""
+    found = re.search(rf'<a href="/operator/proposals/{re.escape(approval_id)}">([^<]*)</a>', page)
+    assert found is not None
+    return found.group(1)
+
+
+@pytest.mark.named_runs
+def test_an_operation_of_another_kind_is_listed_as_one_that_cannot_be_read(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Approves a creation without carrying it out, then files it under another kind of operation.
+
+    Checks the operators' list of approvals not carried out names it as one that cannot be read,
+    as its page does, and not by the title its request holds.
+    """
+    approval_id = propose(client)
+    approve_without_executing(tmp_path, approval_id)
+    _of_another_kind(tmp_path, approval_id)
+    sign_in(client)
+
+    assert _listed_as(client.get("/operator").text, approval_id) == "(cannot be read)"
+
+
 @pytest.mark.named_runs
 def test_an_approval_of_another_kind_is_not_carried_out(
     client: TestClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
