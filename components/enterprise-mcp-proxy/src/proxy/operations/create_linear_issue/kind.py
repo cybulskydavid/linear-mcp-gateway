@@ -98,7 +98,9 @@ def describe_target(request: Mapping[str, Any]) -> str:
 class CreateLinearIssue:
     """An issue in the served team, created under the operation's id."""
 
-    tool_name = "create_linear_issue"
+    # Its operations are stored, and its events named, under this name, which never changes; the
+    # tool that proposes it is published under a name of the interface's.
+    name = "create_linear_issue"
     integration = "linear"
     integration_name = "Linear"
 

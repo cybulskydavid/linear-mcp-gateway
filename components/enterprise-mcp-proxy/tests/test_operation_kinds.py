@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,8 +14,12 @@ from fastapi.testclient import TestClient
 
 from proxy.core.operation import OTHER_KIND
 from proxy.errors import OperationConflict
+from proxy.integrations.linear.errors import LinearUnavailable
+from proxy.interfaces import mcp_layer
+from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
+    agent_client,
     approve_without_executing,
     call_tool,
     change_state,
@@ -22,11 +27,14 @@ from support.gateway_helpers import (
     decide,
     for_source,
     gateway_settings,
+    proposal_payload,
     propose,
     read_state,
     reconcile,
+    rpc,
     service_of,
     stored,
+    wait_for_state,
 )
 
 # The name another kind of operation stores its operations under.
@@ -226,3 +234,57 @@ def test_only_another_kinds_approval_waiting_asks_nothing_of_the_integration(
 
     assert waiting == []
     ready.assert_not_called()
+
+
+def _stored_kind(settings: ProxySettings, approval_id: str) -> str:
+    """The kind an operation is stored under."""
+    ((kind,),) = read_state(
+        settings,
+        "SELECT tool_name FROM operations WHERE approval_request_id = :id",
+        id=approval_id,
+    )
+    return kind
+
+
+@pytest.mark.named_runs
+def test_a_renamed_tool_keeps_its_approvals_and_its_report(tmp_path: Path) -> None:
+    """Proposes a creation and has an operator approve it while Linear cannot be called, then
+    publishes the creation tool under another name, restarts the gateway, and retries the approval
+    through the new name.
+
+    Checks the catalog and the escalation prompt name only the new tool, the gateway carries the
+    stored approval out as a creation, the retry gets its result, and the report counts the
+    proposal and the approval from before the rename with the issue created after it. The kind's
+    name, under which operations are stored and events named, did not follow the tool's.
+    """
+    settings = gateway_settings(tmp_path)
+    since = datetime.now(UTC)
+    arguments = proposal_payload(run_id="run-renamed")
+    with agent_client(settings) as before:
+        approval_id = call_tool(before, "create_linear_issue", arguments)["approval_request_id"]
+        with patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()):
+            decide(before, approval_id)
+        assert stored(before, approval_id).state.value == "approved"
+
+    with (
+        patch.object(mcp_layer, "CREATE_LINEAR_ISSUE", "file_linear_issue"),
+        agent_client(settings) as after,
+    ):
+        names = [tool["name"] for tool in rpc(after, "tools/list", {})["tools"]]
+        prompt = rpc(
+            after, "prompts/get", {"name": "incident_escalation", "arguments": {"incident": "X"}}
+        )
+        wait_for_state(after, approval_id, "completed")
+        retried = call_tool(
+            after,
+            "file_linear_issue",
+            {**arguments, "approval": {"approval_request_id": approval_id}},
+        )
+        summary = service_of(after).decisions.decision_summary(since=since)
+
+    assert "file_linear_issue" in names and "create_linear_issue" not in names
+    told = prompt["messages"][0]["content"]["text"]
+    assert told.count("file_linear_issue") == 2 and "create_linear_issue" not in told
+    assert retried["status"] == "ok" and retried["idempotent_replay"] is True
+    assert _stored_kind(settings, approval_id) == "create_linear_issue"
+    assert (summary.proposals, summary.approved, summary.issues_created) == (1, 1, 1)

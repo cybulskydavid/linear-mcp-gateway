@@ -69,13 +69,13 @@ class NamesItsOperations(Protocol):
     """What tells an operation's kind from the others: the name its operations are stored under."""
 
     @property
-    def tool_name(self) -> str: ...
+    def name(self) -> str: ...
 
 
 def of_kind(operation: StoredOperation, kind: NamesItsOperations) -> bool:
     """Whether the operation is of this kind. Only its own kind reads its request and its result,
     carries it out or settles it: another's fields can mean something else."""
-    return operation.tool_name == kind.tool_name
+    return operation.tool_name == kind.name
 
 
 class ReadsResults(NamesItsOperations, Protocol[MadeT_co]):

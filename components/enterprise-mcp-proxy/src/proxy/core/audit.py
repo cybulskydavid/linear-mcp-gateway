@@ -24,16 +24,17 @@ _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
 @dataclass(frozen=True)
 class OperationEvents:
-    """What can happen to an operation of one tool, each named `tool.<tool name>.<what>`.
+    """What can happen to an operation of one kind, each named `tool.<kind's name>.<what>`.
 
     A stored event keeps the name it was recorded under, and `measures` reports on some of these by
-    name, so a name here never changes.
+    name, so a name here never changes: it follows the kind's name, which does not change, and not
+    the name its tool is published under.
     """
 
-    tool_name: str
+    kind_name: str
 
     def _named(self, what: str) -> str:
-        return f"tool.{self.tool_name}.{what}"
+        return f"tool.{self.kind_name}.{what}"
 
     @property
     def proposed(self) -> str:

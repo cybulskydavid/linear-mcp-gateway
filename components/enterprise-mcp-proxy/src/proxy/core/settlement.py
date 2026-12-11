@@ -70,7 +70,7 @@ class OperationSettlement(Generic[FoundT]):
         self._settings = settings
         self._store = store
         self._kind = kind
-        self._events = audit.OperationEvents(kind.tool_name)
+        self._events = audit.OperationEvents(kind.name)
 
     def reconcile(
         self,
