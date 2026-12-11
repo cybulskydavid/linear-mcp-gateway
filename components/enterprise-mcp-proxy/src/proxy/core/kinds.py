@@ -8,12 +8,15 @@ says how it came to be. A kind translates its integration's errors into those of
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
+from proxy.core.operation import OTHER_KIND
+from proxy.errors import OperationConflict
 from proxy.models import ApprovalPayload, SourceCase
 from proxy.persistence import SourceCaseKey, StoredOperation
 
@@ -156,3 +159,29 @@ class ListsProposals(Protocol[QueuedT_co]):
     def queued(self, operation: StoredOperation) -> QueuedT_co | None:
         """A proposal waiting for a decision, as the operator's queue lists it; None if its stored
         request cannot be read."""
+
+
+# A part of the core that acts on one kind's operations, such as its execution or its settlement.
+PartT = TypeVar("PartT")
+
+
+class ByKind(Generic[PartT]):
+    """One part of the core for each kind of operation, by the kind's name.
+
+    A stored operation reaches its own kind's part, chosen by the name it is filed under, and one
+    of a kind there is no part for is refused. Put together once, from the kinds `proxy.server`
+    gives the service, and read-only after.
+    """
+
+    def __init__(self, parts: Mapping[str, PartT]) -> None:
+        self._parts: Mapping[str, PartT] = MappingProxyType(dict(parts))
+
+    def of(self, operation: StoredOperation) -> PartT:
+        """The part of the operation's own kind; refuses an operation of any other."""
+        part = self._parts.get(operation.tool_name)
+        if part is None:
+            raise OperationConflict(OTHER_KIND)
+        return part
+
+    def __iter__(self) -> Iterator[PartT]:
+        return iter(self._parts.values())
