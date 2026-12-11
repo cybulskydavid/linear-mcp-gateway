@@ -161,7 +161,7 @@ def create_app(
             wording=partial(
                 notification_text,
                 settings=resolved_settings,
-                kinds={service.execution.kind.tool_name},
+                kinds={execution.kind.name for execution in service.executions},
             ),
         )
         if resolved_settings.notify_webhook_url is not None

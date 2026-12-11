@@ -123,6 +123,9 @@ _WAITING = {
     AttentionReason.needs_reconciliation: "has an outcome nobody knows",
 }
 
+# An approval that expired before anything carried it out, whatever its kind.
+_EXPIRED = "It expired at {until} and never will be; the agent has to propose it again."
+
 
 def notification_text(
     attention: Attention, settings: ProxySettings, *, kinds: Collection[str]
@@ -134,21 +137,28 @@ def notification_text(
     channel it could mention everyone or show a link that is not what it says; the operator reads
     those after signing in. An operation of a kind not among `kinds`, which this gateway carries
     out, is told as one it does nothing with: no retry, decision or settlement here would reach it.
+    An approval of one that expired is told as expired, as any is: nothing will carry it out.
     """
     approval_id = attention.approval_request_id
     until = attention.expires_at.isoformat() if attention.expires_at else "its expiry"
     if attention.kind not in kinds:
         what = (
             f"An operation of a kind this gateway does not carry out ({attention.kind}) "
-            f"{_WAITING[attention.reason]}. This gateway neither decides, carries out nor settles "
-            "it, and does not try it again; only a gateway that carries out that kind can."
+            f"{_WAITING[attention.reason]}. "
         )
+        if attention.reason is AttentionReason.not_executed and attention.expired:
+            what += _EXPIRED.format(until=until)
+        else:
+            what += (
+                "This gateway neither decides, carries out nor settles it, and does not try it "
+                "again; only a gateway that carries out that kind can."
+            )
     elif attention.reason is AttentionReason.awaiting_decision:
         what = f"A proposal by caller {attention.caller_id} awaits a decision until {until}."
     elif attention.reason is AttentionReason.not_executed:
         what = "An approved proposal has not been carried out, and no issue was created. "
         if attention.expired:
-            what += f"It expired at {until} and never will be; the agent has to propose it again."
+            what += _EXPIRED.format(until=until)
         else:
             what += (
                 "Linear could not be called, or the proposal no longer matches this gateway's "

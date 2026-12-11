@@ -121,7 +121,7 @@ class Gateway:
             wording=partial(
                 notification_text,
                 settings=self.settings,
-                kinds={self.service.execution.kind.tool_name},
+                kinds={execution.kind.name for execution in self.service.executions},
             ),
             clock=lambda: self.now,
             post_gap=0,
@@ -342,10 +342,11 @@ def test_blocked_operations_are_told_with_what_to_do(tmp_path: Path) -> None:
 @pytest.mark.named_runs
 def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_path: Path) -> None:
     """Leaves one proposal awaiting a decision, one approval unexecuted and one outcome unknown,
-    then files all three under another kind of operation.
+    past its expiry, then files all three under another kind of operation.
 
     Checks the operator is told about each that this gateway does not carry out its kind and does
     nothing with it, and is promised neither a retry, a decision, a withdrawal nor a reconciliation.
+    The unknown outcome is not told as an expired approval: it still has to be settled.
     """
     failing = Mock(name="adapter")
     failing.name = "MOCK"
@@ -357,6 +358,11 @@ def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_p
     approve_in_store(gateway.store, unexecuted)
     assert gateway.approve(unknown) == "unknown"
     assert change_state(gateway.settings, "UPDATE operations SET tool_name = 'file_ticket'") == 3
+    change_state(
+        gateway.settings,
+        "UPDATE operations SET expires_at = now() WHERE approval_request_id = :approval_id",
+        approval_id=unknown,
+    )
 
     gateway.now += timedelta(minutes=3)
     gateway.sweep()
@@ -379,6 +385,40 @@ def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_p
             f"(file_ticket) {state}. This gateway neither decides, carries out nor settles it, "
             "and does not try it again; only a gateway that carries out that kind can."
         )
+
+
+@pytest.mark.named_runs
+def test_an_expired_approval_of_a_kind_this_gateway_does_not_have_is_told_as_lost(
+    tmp_path: Path,
+) -> None:
+    """Approves a proposal nothing executes, files it under another kind of operation, and first
+    looks once it has expired.
+
+    Checks the operator is told its kind and that it expired and never will be carried out, and is
+    not told that a gateway carrying out that kind still could.
+    """
+    gateway = Gateway(tmp_path)
+    approval_id = gateway.propose()
+    approve_in_store(gateway.store, approval_id)
+    gateway.now += timedelta(minutes=10)
+    change_state(
+        gateway.settings,
+        "UPDATE operations SET expires_at = now(), tool_name = 'file_ticket' "
+        "WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    proposal = gateway.store.get_proposal(approval_id)
+    assert proposal is not None and proposal.expires_at is not None
+
+    gateway.sweep()
+
+    (text,) = gateway.receiver.texts
+    assert text.splitlines()[0] == (
+        "Linear gateway: An operation of a kind this gateway does not carry out (file_ticket) "
+        "was approved and has not been carried out. "
+        f"It expired at {proposal.expires_at.isoformat()} and never will be; the agent has to "
+        "propose it again."
+    )
 
 
 @pytest.mark.named_runs
