@@ -183,7 +183,10 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
         self.runs.require(request.run_id, caller)
         # Hashed and stored as one value, so what an approval binds is what the operation holds.
         payload = self.execution.kind.payload(request)
-        identity = identify(payload, caller_id=caller.user_id)
+        kind = self.execution.kind
+        identity = identify(
+            payload, caller_id=caller.user_id, kind_name=kind.name if kind.keyed_by_name else None
+        )
         with _tracer.start_as_current_span(f"governance.{self.execution.kind.name}") as span:
             span.set_attribute("mcp.run_id", request.run_id)
             span.set_attribute("linear.team_id", self.execution.kind.target_scope)
