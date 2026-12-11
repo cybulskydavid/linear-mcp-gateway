@@ -70,15 +70,17 @@ class StoreTransaction:
     ) -> StoredOperation:
         """Store a proposal open for `lifetime` from now, or keep the one the key already holds."""
         # An expired proposal that never started executing authorizes nothing, so the same
-        # caller and exact request may replace it with a fresh one for the operator to review.
-        # Without this the idempotency key would stay bound to a dead proposal forever. What an
-        # operator read, and perhaps approved, stays readable under its own approval id.
+        # caller and exact request, of the same kind, may replace it with a fresh one for the
+        # operator to review. Without this the idempotency key would stay bound to a dead proposal
+        # forever. What an operator read, and perhaps approved, stays readable under its own
+        # approval id. Another kind's is kept, for the caller to be refused: what it means is that
+        # kind's to say.
         now = datetime.now(UTC)
         self._set_aside(
             "FROM operations WHERE idempotency_key = :key AND caller_id = :caller "
-            "AND request_hash = :hash AND state IN ('pending_approval', 'approved') "
-            "AND expires_at <= now()",
-            {"key": idempotency_key, "caller": caller_id, "hash": request_hash},
+            "AND request_hash = :hash AND tool_name = :tool "
+            "AND state IN ('pending_approval', 'approved') AND expires_at <= now()",
+            {"key": idempotency_key, "caller": caller_id, "hash": request_hash, "tool": tool_name},
         )
         self._run(
             "INSERT INTO operations (idempotency_key, approval_request_id, caller_id, tool_name, "

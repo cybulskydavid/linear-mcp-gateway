@@ -160,23 +160,26 @@ def test_an_operation_of_another_kind_under_the_same_key_is_refused(
     assert stored(client, approval_id) == before
 
 
+@pytest.mark.parametrize("expired", [False, True])
 @pytest.mark.named_runs
 def test_a_reservation_that_finds_another_kinds_operation_is_refused(
-    client: TestClient, tmp_path: Path
+    client: TestClient, tmp_path: Path, expired: bool
 ) -> None:
-    """Proposes a creation, files its operation under another tool and lets its source case go,
-    then has the same request find no operation under its key and reserve one: another kind's
-    operation was stored under the key between the two.
+    """Proposes a creation, files its operation under another tool, expired or not, and lets its
+    source case go, then has the same request find no operation under its key and reserve one:
+    another kind's operation was stored under the key between the two.
 
-    Checks the reservation, which keeps the stored operation, is refused as a conflict. The case is
-    let go so the reservation is what refuses: a case bound to another kind's operation is refused
-    before it.
+    Checks the reservation, which keeps the stored operation where it is, is refused as a conflict:
+    an expired proposal is replaced only by a request of its own kind. The case is let go so the
+    reservation is what refuses: a case bound to another kind's operation is refused before it.
     """
     approval_id = propose(client)
     settings = gateway_settings(tmp_path)
     change_state(
         settings,
-        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        "UPDATE operations SET tool_name = 'another_tool'"
+        + (", expires_at = now() - interval '1 minute'" if expired else "")
+        + " WHERE approval_request_id = :approval_id",
         approval_id=approval_id,
     )
     change_state(
