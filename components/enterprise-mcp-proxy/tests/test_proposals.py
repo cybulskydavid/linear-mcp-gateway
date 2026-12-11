@@ -345,7 +345,31 @@ def test_request_hash_is_stable(tmp_path: Path, team_id: str, expected: str) -> 
     )
 
     payload = operation_payload(request, settings.linear.team_id)
-    assert identify(payload, caller_id=AGENT_ID).request_hash == expected
+    assert identify(payload, caller_id=AGENT_ID, kind_name=None).request_hash == expected
+
+
+@pytest.mark.named_runs
+def test_a_creation_is_stored_under_the_key_creations_always_had(client: TestClient) -> None:
+    """Proposes the golden request as the agent, through the gateway, and reads the key its
+    operation is stored under.
+
+    Checks it is the pinned value: a creation is keyed as creations were before a kind's name could
+    be part of a key, so the retry of an operation an earlier release stored finds it instead of
+    making a second proposal.
+    """
+    approval_id = propose(
+        client,
+        run_id="run-golden",
+        title="Golden hash title",
+        description="Golden hash description",
+        priority="high",
+        source={"system": "pagerduty", "case_id": "INC-1001"},
+    )
+
+    # SHA-256 of the caller's id and the request's pinned hash (`test_request_hash_is_stable`), one
+    # line apart: how every creation has been keyed.
+    pinned = "a352f142e9d0b9f0d183c9327df3d94bf8387fd4e3bff2c3ee92a689b57dd3e6"
+    assert stored(client, approval_id).idempotency_key == pinned
 
 
 def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
@@ -363,12 +387,16 @@ def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
     arguments = proposal_payload()
     team_id = settings.linear.team_id
     before = identify(
-        operation_payload(CreateLinearIssueRequest(**arguments), team_id), caller_id=AGENT_ID
+        operation_payload(CreateLinearIssueRequest(**arguments), team_id),
+        caller_id=AGENT_ID,
+        kind_name=None,
     )
 
-    assert identify(operation_payload(Labelled(**arguments), team_id), caller_id=AGENT_ID) == before
+    unlabelled = operation_payload(Labelled(**arguments), team_id)
+    assert identify(unlabelled, caller_id=AGENT_ID, kind_name=None) == before
     labelled = Labelled(**arguments, labels=("payments",))
-    assert identify(operation_payload(labelled, team_id), caller_id=AGENT_ID) != before
+    after = identify(operation_payload(labelled, team_id), caller_id=AGENT_ID, kind_name=None)
+    assert after != before
 
 
 @pytest.mark.named_runs

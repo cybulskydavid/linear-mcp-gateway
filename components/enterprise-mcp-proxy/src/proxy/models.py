@@ -362,7 +362,9 @@ class DecisionSummary(BaseModel):
     # Runs told of the operation that already answers their source case, instead of proposing
     # another. A run that asks again is counted once.
     duplicates_prevented: int
-    issues_created: int
+    # Proposals whose operation was carried out, executed or reconciled: issues created, for the
+    # creation. Each kind's report names them.
+    carried_out: int
 
 
 class ProxyMetaResponse(BaseModel):

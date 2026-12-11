@@ -81,7 +81,9 @@ class Trail:
         _backdate_last_event(self._settings, at)
 
     def summary(self, since: datetime) -> DecisionSummary:
-        return gateway_service(self._settings, self._store).decisions.decision_summary(since=since)
+        return gateway_service(self._settings, self._store).decisions.decision_summary(
+            since=since, kind="create_linear_issue"
+        )
 
 
 def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_path: Path) -> None:
@@ -97,11 +99,11 @@ def test_a_retry_after_midnight_does_not_move_a_proposal_into_the_new_day(tmp_pa
     trail.add(CREATION.executed, "case", MIDNIGHT + timedelta(minutes=2))
 
     new_day = trail.summary(MIDNIGHT)
-    assert (new_day.proposals, new_day.approved, new_day.issues_created) == (0, 0, 0)
+    assert (new_day.proposals, new_day.approved, new_day.carried_out) == (0, 0, 0)
     assert new_day.decision_seconds_median is None
 
     whole = trail.summary(MIDNIGHT - timedelta(minutes=5))
-    assert (whole.proposals, whole.approved, whole.issues_created) == (1, 1, 1)
+    assert (whole.proposals, whole.approved, whole.carried_out) == (1, 1, 1)
     assert whole.decision_seconds_median == 240
 
 
@@ -121,7 +123,7 @@ def test_an_issue_created_through_reconciliation_counts_as_created(tmp_path: Pat
             trail.add(created, approval_id, MIDNIGHT + timedelta(minutes=3))
         summary = trail.summary(MIDNIGHT)
 
-    assert summary.issues_created == 2
+    assert summary.carried_out == 2
 
 
 @pytest.mark.named_runs
@@ -155,9 +157,9 @@ def test_a_decision_during_the_report_does_not_make_a_proposal_expired(tmp_path:
 
     since = datetime.now(UTC) - timedelta(hours=1)
     with patch.object(service.store, "list_events_of_types", approved_right_after):
-        during = service.decisions.decision_summary(since=since)
+        during = service.decisions.decision_summary(since=since, kind="create_linear_issue")
     assert (during.proposals, during.open, during.expired_undecided) == (1, 1, 0)
-    after = service.decisions.decision_summary(since=since)
+    after = service.decisions.decision_summary(since=since, kind="create_linear_issue")
     assert (after.approved, after.open, after.expired_undecided) == (1, 0, 0)
 
 
@@ -242,7 +244,7 @@ def test_the_summary_counts_each_proposal_with_its_own_decision() -> None:
     assert (summary.open, summary.expired_undecided) == (1, 1)
     assert summary.rejection_rate == pytest.approx(1 / 3)
     assert (summary.decision_seconds_median, summary.decision_seconds_p90) == (120, 600)
-    assert (summary.duplicates_prevented, summary.issues_created) == (1, 2)
+    assert (summary.duplicates_prevented, summary.carried_out) == (1, 2)
 
 
 @pytest.mark.named_runs
@@ -280,13 +282,18 @@ def test_the_decision_summary_reports_what_operators_did(
     )
 
     decisions = service_of(client).decisions
-    summary = decisions.decision_summary(since=datetime.now(UTC) - timedelta(days=30))
+    summary = decisions.decision_summary(
+        since=datetime.now(UTC) - timedelta(days=30), kind="create_linear_issue"
+    )
     assert (summary.proposals, summary.approved, summary.rejected, summary.open) == (4, 1, 1, 1)
     assert summary.expired_undecided == 1
     assert summary.rejection_rate == 0.5
     assert summary.decision_seconds_median is not None and summary.decision_seconds_median >= 0
-    assert (summary.duplicates_prevented, summary.issues_created) == (1, 1)
-    assert decisions.decision_summary(since=datetime.now(UTC)).proposals == 0
+    assert (summary.duplicates_prevented, summary.carried_out) == (1, 1)
+    assert (
+        decisions.decision_summary(since=datetime.now(UTC), kind="create_linear_issue").proposals
+        == 0
+    )
 
     page = client.get("/operator/summary").text
     assert "<tr><th>Proposals</th><td>4</td></tr>" in page
@@ -312,6 +319,21 @@ def test_the_summary_page_is_for_signed_in_operators_and_known_windows(
     assert odd.status_code == 303 and odd.headers["location"] == "/operator/summary"
 
 
+def test_the_summary_page_reports_each_kind_under_its_title(client: TestClient) -> None:
+    """Opens the summary page as an operator.
+
+    Checks it holds one report, for the one kind of operation there is, under the kind's title,
+    and offers the other windows once.
+    """
+    sign_in(client)
+
+    page = client.get("/operator/summary").text
+
+    assert page.count("<h2>") == 1
+    assert "<h2>Creating Linear issues</h2><p>Proposals made from " in page
+    assert page.count("Other windows:") == 1
+
+
 @pytest.mark.named_runs
 def test_a_run_that_asks_again_is_one_prevented_duplicate(client: TestClient) -> None:
     """Has one run raise a case that already has an operation three times, and another run once.
@@ -323,7 +345,7 @@ def test_a_run_that_asks_again_is_one_prevented_duplicate(client: TestClient) ->
         raised = call_tool(client, "create_linear_issue", for_source(run_id, "Payments down"))
         assert raised["status"] == "existing_case"
     since = datetime.now(UTC) - timedelta(days=1)
-    summary = service_of(client).decisions.decision_summary(since=since)
+    summary = service_of(client).decisions.decision_summary(since=since, kind="create_linear_issue")
     assert summary.duplicates_prevented == 2
 
 

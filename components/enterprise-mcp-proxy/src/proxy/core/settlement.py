@@ -21,7 +21,7 @@ from proxy.core import audit
 from proxy.core.audit import record_event
 from proxy.core.execution import CHANGED_MEANWHILE, record_outcome
 from proxy.core.integration_errors import LookupUnsupported
-from proxy.core.kinds import OperationKind
+from proxy.core.kinds import ByKind, OperationKind
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     LONGEST_CALL,
@@ -51,6 +51,7 @@ _NO_SUCH_ISSUE = (
     "{integration} has no issue under that id that the gateway can see; operation remains blocked. "
     "If you have made sure there is none, close the operation without an issue."
 )
+_ONLY_IN_FLIGHT = "Only executing or unknown operations can be {}"
 _NOT_OURS = (
     "Issue does not match the approved operation: it does not have the id the gateway gave its "
     "own, and anything else about it can have been copied. Operation remains blocked"
@@ -70,7 +71,7 @@ class OperationSettlement(Generic[FoundT]):
         self._settings = settings
         self._store = store
         self._kind = kind
-        self._events = audit.OperationEvents(kind.tool_name)
+        self._events = audit.OperationEvents(kind.name)
 
     def reconcile(
         self,
@@ -178,7 +179,7 @@ class OperationSettlement(Generic[FoundT]):
         """The operation of this kind whose outcome is still open, which alone can be settled."""
         proposal = self._store.get_proposal(approval_request_id)
         if proposal is None or proposal.state not in IN_FLIGHT_STATES:
-            raise OperationConflict(f"Only executing or unknown operations can be {to_be}")
+            raise OperationConflict(_ONLY_IN_FLIGHT.format(to_be))
         if not of_kind(proposal, self._kind):
             raise OperationConflict(OTHER_KIND)
         return proposal
@@ -219,3 +220,52 @@ class OperationSettlement(Generic[FoundT]):
             raise OperationConflict(
                 _UNVERIFIABLE_ISSUE.format(integration=self._kind.integration_name)
             ) from None
+
+
+class Settlements:
+    """The operator's ways to end an operation whose outcome is unknown, each through the
+    settlement of the operation's own kind."""
+
+    def __init__(self, *, store: ProxyStore, settlements: ByKind[OperationSettlement[Any]]) -> None:
+        self._store = store
+        self._settlements = settlements
+
+    def reconcile(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ReconciliationDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> ReconciliationOutcome:
+        """`OperationSettlement.reconcile`, by the operation's kind."""
+        return self._of(approval_request_id, "reconciled").reconcile(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def close(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ClosingDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> None:
+        """`OperationSettlement.close`, by the operation's kind."""
+        self._of(approval_request_id, "closed").close(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def _of(self, approval_request_id: str, to_be: str) -> OperationSettlement[Any]:
+        """The settlement of the operation's kind, refusing first what none could settle, as each
+        does: an operation whose outcome is not open."""
+        proposal = self._store.get_proposal(approval_request_id)
+        if proposal is None or proposal.state not in IN_FLIGHT_STATES:
+            raise OperationConflict(_ONLY_IN_FLIGHT.format(to_be))
+        return self._settlements.of(proposal)
