@@ -40,10 +40,21 @@ jobs:
           docker run -d --name postgres --network e2e \
             -e POSTGRES_DB=proxy -e POSTGRES_USER=proxy -e POSTGRES_PASSWORD="$database_password" \
             postgres:17
+          # Over TCP: while the image initializes the database, a temporary server answers on the
+          # Unix socket alone, before the database `proxy` exists.
+          ready=""
           for attempt in $(seq 1 30); do
-            docker exec postgres pg_isready -U proxy -d proxy && break
+            if docker exec postgres pg_isready -h 127.0.0.1 -p 5432 -U proxy -d proxy -t 2; then
+              ready=yes
+              break
+            fi
             sleep 1
           done
+          if [ -z "$ready" ]; then
+            echo "PostgreSQL did not accept connections over TCP in time" >&2
+            docker logs postgres >&2
+            exit 1
+          fi
           docker exec postgres psql -v ON_ERROR_STOP=1 -U proxy -d proxy \
             -c "CREATE ROLE gateway LOGIN PASSWORD '${gateway_password}'"
 
