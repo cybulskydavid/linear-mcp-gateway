@@ -249,6 +249,21 @@ def test_two_kinds_requests_of_one_form_from_one_caller_are_two_operations() -> 
     assert len({first.key, second.key, unnamed.key}) == 3
 
 
+def test_no_caller_s_unnamed_key_is_a_named_kind_s() -> None:
+    """Identifies one stored form for a kind keyed by its name, and for the kind keyed without one
+    from a caller whose id is that name and the first caller's id, one line apart.
+
+    Checks the two keys differ: written as lines, the kind's name, the caller and the request hash
+    would make the same text for both, and a retry of one would find the other's operation.
+    """
+    payload: dict[str, object] = {"title": "One form", "team_id": "team"}
+
+    named = identify(payload, caller_id="agent", kind_name=ANOTHER_KIND)
+    unnamed = identify(payload, caller_id=f"{ANOTHER_KIND}\nagent", kind_name=None)
+
+    assert named.key != unnamed.key
+
+
 @pytest.mark.named_runs
 def test_a_kind_keyed_by_its_name_stores_its_operations_under_such_keys(client: TestClient) -> None:
     """Has the creation's kind key its operations by its name, as a kind added later does, and
