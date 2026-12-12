@@ -139,7 +139,7 @@ proxy/
 ```
 
 **`OperationKind`** is what a slice that changes something gives the core:
-- its tool name, and its request, of which the core reads only the run, the source case and, on a
+- its name, and its request, of which the core reads only the run, the source case and, on a
   retry, the approval (`GovernedRequest`);
 - the id of its target, derived from the source case;
 - `execute(operation)`, which returns the outcome or raises one of three errors:
@@ -162,10 +162,14 @@ parameter, so a tool publishes such an answer as a subclass of its own:
 `ExistingSourceCaseResponse` is `ExistingCaseAnswer[LinearIssue]`, and the schema clients see keeps
 its name.
 
-`server.py` registers the kinds. Audit events are named `tool.<tool name>.<event>`, which for
-creating an issue are the names stored today, so no stored event changes.
+`server.py` registers the kinds. A kind's name never changes: its operations are stored under it
+(in the column `tool_name`), its audit events are named `tool.<kind's name>.<event>`, and its
+reports read them by it. For creating an issue it is `create_linear_issue`, the names stored today,
+so no stored event changes. The tool that proposes a kind is published under a name of the MCP
+layer's (`CREATE_LINEAR_ISSUE`), which can change without touching what is stored: an approval
+given before a rename is carried out after it, and the report counts both sides.
 
-Every operation is stored under its kind's tool name, and only that kind acts on it: another kind's
+Every operation is stored under its kind's name, and only that kind acts on it: another kind's
 request and result can mean something else. A decision, a resumption, a reconciliation, a closing
 or an answer from a source case refuses an operation of another kind (`of_kind` in
 `core/operation.py`), and its page offers nothing. A source case another kind's operation is bound

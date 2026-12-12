@@ -123,7 +123,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         self._settings = settings
         self._store = store
         self._kind = kind
-        self._events = audit.OperationEvents(kind.tool_name)
+        self._events = audit.OperationEvents(kind.name)
         self.clock = clock
 
     @property
@@ -439,7 +439,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         if self._waits_for() is not None:
             return []
         waiting = self._store.list_unexecuted_approvals(
-            tool_name=self._kind.tool_name, approved_before=approved_before
+            tool_name=self._kind.name, approved_before=approved_before
         )
         if not waiting:
             return []

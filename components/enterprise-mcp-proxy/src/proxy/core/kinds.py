@@ -55,8 +55,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     """One kind of operation that changes something outside the gateway."""
 
     @property
-    def tool_name(self) -> str:
-        """The tool that proposes it, under which its operations are stored."""
+    def name(self) -> str:
+        """The kind's name, which never changes: its operations are stored under it (in the column
+        `tool_name`), its audit events are named by it, and its reports read them by it. The tool
+        that proposes it is published under a name of the interface's, which can change."""
 
     @property
     def integration(self) -> str:
