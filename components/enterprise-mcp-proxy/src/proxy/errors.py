@@ -3,7 +3,7 @@
 These are domain facts, not transport outcomes. `proxy.core` raises them without knowing
 whether the caller arrived over REST or MCP, and each boundary renders them in its own
 vocabulary: an HTTP status in `proxy.interfaces.http_errors`, a tool or resource error in
-`proxy.interfaces.mcp_layer`.
+`proxy.interfaces.mcp`.
 
 Every message here is written for the caller and is safe to return unredacted. Anything the
 proxy did not anticipate is deliberately not a `ProxyError`, so a boundary can tell the two
