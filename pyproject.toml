@@ -124,6 +124,7 @@ source_modules = [
   "proxy.observability",
   "proxy.operations",
   "proxy.persistence",
+  "proxy.shared",
 ]
 forbidden_modules = ["proxy.migrations"]
 
