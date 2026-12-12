@@ -170,6 +170,16 @@ class ListsProposals(Protocol[QueuedT_co]):
 
 # A part of the core that acts on one kind's operations, such as its execution or its settlement.
 PartT = TypeVar("PartT")
+RoutedT_co = TypeVar("RoutedT_co", covariant=True)
+
+
+@dataclass(frozen=True)
+class Routed(Generic[RoutedT_co]):
+    """What the part of an operation's own kind returned, with the name of that kind, which chose
+    the part: whoever shows the result knows its kind without reading the operation again."""
+
+    kind: str
+    result: RoutedT_co
 
 
 class ByKind(Generic[PartT]):

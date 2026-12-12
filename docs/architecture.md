@@ -186,7 +186,9 @@ have, which is logged instead. A decision reaches the decisions of the operation
 the refusal every kind gives first, of a person's own proposal. Each kind has a report of its own.
 What the operator's pages show of a kind is the interface's, not the core's: each kind has its
 pages in `interfaces/operator_web/kinds/`, chosen by the name an operation is stored under. They
-show its request, what it made, how it is settled, and the names of its report. Every kind's
+show its request, what it made, how it is settled, and the names of its report. What an action led
+to comes back from the core with the name of the kind it was routed to (`Routed`), so its page
+reads nothing once the action is recorded. Every kind's
 pages still render the one outcome and queue entry the kinds share, and the agent's tools propose
 one kind.
 

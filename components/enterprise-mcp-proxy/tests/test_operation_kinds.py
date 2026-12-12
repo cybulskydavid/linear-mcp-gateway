@@ -22,9 +22,9 @@ from proxy.background.resumption import ApprovalResumer
 from proxy.core.audit import OperationEvents
 from proxy.core.decisions import Decisions, OperatorDecisions
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind
+from proxy.core.kinds import ByKind, Routed
 from proxy.core.operation import OTHER_KIND, identify
-from proxy.core.settlement import OperationSettlement
+from proxy.core.settlement import OperationSettlement, Settlements
 from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.integrations.linear.models import AdapterIssue
@@ -42,7 +42,7 @@ from proxy.models import (
     ReconciliationOutcome,
 )
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
-from proxy.persistence import StoredOperation
+from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -402,6 +402,22 @@ class _OtherKindsDecisions:
         self.asked.append(("status", approval_request_id))
         return "ticket status"
 
+    def carry_out(self, approval_request_id: str) -> str:
+        self.asked.append(("carry_out", approval_request_id))
+        return "ticket carried out"
+
+
+class _OtherKindsSettlement:
+    """Another kind's settlement, as the operators' settlements see it: what it was asked, and a
+    plain answer to it."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str]] = []
+
+    def reconcile(self, *, approval_request_id: str, **_: object) -> str:
+        self.asked.append(("reconcile", approval_request_id))
+        return "ticket settled"
+
 
 @pytest.mark.named_runs
 def test_two_kinds_share_one_queue_and_each_decides_its_own(
@@ -444,6 +460,55 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
     assert status == "ticket status"
     assert other.asked == [("queued", second), ("reject", second), ("status", second)]
     assert decisions.approval_status(first).status == "pending_approval"
+
+
+@pytest.mark.named_runs
+def test_what_an_action_led_to_is_named_by_the_kind_that_acted(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes two creations, loses Linear's answer to the second once approved, and files the
+    second under another kind of operation. Then puts the operators' decisions and settlements
+    together for both kinds, and carries out, tells and settles through them.
+
+    Checks each answer comes from the operation's own kind and is named by it: the other kind's
+    carrying out, status and settlement by the other kind, and the creation's status by the
+    creation. A page shows each answer by the kind it is named by.
+    """
+    first = propose(client, run_id="run-one")
+    second = propose(client, run_id="run-two")
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        decide(client, second)
+    _of_another_kind(tmp_path, second)
+    service = service_of(client)
+    other = _OtherKindsDecisions()
+    creation = OperatorDecisions(
+        settings=service.settings,
+        store=service.store,
+        execution=service.execution,
+        queue=service.execution.kind,
+    )
+    decisions = Decisions(
+        store=service.store,
+        decisions=ByKind({"create_linear_issue": creation, ANOTHER_KIND: other}),
+    )
+    settling = _OtherKindsSettlement()
+    settlements = Settlements(store=service.store, settlements=ByKind({ANOTHER_KIND: settling}))
+
+    carried = decisions.carry_out_routed(second)
+    status = decisions.approval_status_routed(second)
+    settled = settlements.reconcile_routed(
+        approval_request_id=second,
+        decision=ReconciliationDecision(issue_id=None),
+        approver_id=OPERATOR_ID,
+    )
+    own = decisions.approval_status_routed(first)
+
+    assert carried == Routed(ANOTHER_KIND, "ticket carried out")
+    assert status == Routed(ANOTHER_KIND, "ticket status")
+    assert settled == Routed(ANOTHER_KIND, "ticket settled")
+    assert own.kind == "create_linear_issue" and own.result.status == "pending_approval"
+    assert other.asked == [("carry_out", second), ("status", second)]
+    assert settling.asked == [("reconcile", second)]
 
 
 class _FilingTickets(CreateLinearIssue):
@@ -782,15 +847,15 @@ class _MarkedPages(CreationPages):
 
 @pytest.mark.named_runs
 def test_each_page_shows_what_is_the_kinds_own_as_its_pages_do(tmp_path: Path) -> None:
-    """Gives the creation marked operator pages. Then proposes three creations: approves the first
-    from its page, leaves the second approved and not carried out, and the third with an unknown
-    outcome, which it settles.
+    """Gives the creation marked operator pages, after another kind's. Then proposes three
+    creations: approves the first from its page, leaves the second approved and not carried out,
+    and the third with an unknown outcome, which it settles.
 
     Checks each page takes what is the kind's own from the kind's pages: a proposal's details and
     approval button, what an approval made, what the lists call an operation, the report's names,
     the ways to settle an operation, and what settling led to.
     """
-    marked = ByKind({"create_linear_issue": _MarkedPages()})
+    marked = ByKind({ANOTHER_KIND: _FilingTicketsPages(), "create_linear_issue": _MarkedPages()})
     with (
         patch.object(operator_kinds, "KIND_PAGES", marked),
         agent_client(gateway_settings(tmp_path)) as client,
@@ -844,8 +909,8 @@ def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is
     client: TestClient, tmp_path: Path, action: str
 ) -> None:
     """Approves or rejects a proposal from its page, or loses Linear's answer to an approved one,
-    claimed long enough ago, and settles it against its issue or closes it. The operator pages'
-    read of an operation fails once the action on it is recorded.
+    claimed long enough ago, and settles it against its issue or closes it. Reading an operation
+    fails once the action has returned what it led to.
 
     Checks the page shows what the action led to, and the operation is left so. A page that read
     the operation once the action was recorded would report a failure for a decision that stands,
@@ -872,13 +937,13 @@ def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is
         ),
     )
     recorded: list[str] = []
-    read = OperatorActions.stored
+    read = ProxyStore.get_proposal
     act = getattr(OperatorActions, action)
 
-    async def read_until_recorded(self: Any, approval_request_id: str) -> StoredOperation:
+    def read_until_recorded(self: Any, approval_request_id: str) -> StoredOperation | None:
         if recorded:
             raise RuntimeError("the operation was read once the action on it was recorded")
-        return await read(self, approval_request_id)
+        return read(self, approval_request_id)
 
     async def act_and_note(self: Any, *args: Any, **kwargs: Any) -> Any:
         result = await act(self, *args, **kwargs)
@@ -886,7 +951,7 @@ def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is
         return result
 
     with (
-        patch.object(OperatorActions, "stored", read_until_recorded),
+        patch.object(ProxyStore, "get_proposal", read_until_recorded),
         patch.object(OperatorActions, action, act_and_note),
         patch.object(
             MockLinearAdapter, "get_issue", linear_holding(*([ours] if action != "close" else []))
