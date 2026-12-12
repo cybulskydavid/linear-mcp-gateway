@@ -89,3 +89,7 @@ deployment of an earlier build stops every replica, and then:
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
+- **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or
+  the operator's pages, still gets FastAPI's `{"detail": [...]}` with each parameter's `type`,
+  `loc` and `msg`, but without `input` or `ctx`, and with the gateway's own `msg` where Pydantic's
+  could quote the value: a malformed approval id is "Input should be a valid UUID".

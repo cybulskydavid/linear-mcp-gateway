@@ -1,10 +1,15 @@
-"""How governance failures become HTTP, for the REST routes and the MCP mount's guard."""
+"""How governance failures, and requests the routes cannot parse, become HTTP.
+
+For the REST routes, the operator's pages and the MCP mount's guard.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from proxy.core.errors import (
@@ -59,3 +64,48 @@ def error_response(error: Exception, challenge: Challenge) -> JSONResponse:
 def handle_proxy_error(challenge: Challenge, _: Request, error: Exception) -> JSONResponse:
     """`error_response` in the shape of a Starlette exception handler."""
     return error_response(error, challenge)
+
+
+# The error types the routes' parameters can fail with whose Pydantic message says only what the
+# route expected, from its declaration: a limit, a type, a missing field. Any other message can
+# quote what was sent, as a UUID's does ("found `s` at 1"), and is replaced.
+_MESSAGE_FROM_DECLARATION = frozenset(
+    {
+        "missing",
+        "int_parsing",
+        "int_type",
+        "less_than",
+        "less_than_equal",
+        "greater_than",
+        "greater_than_equal",
+        "string_type",
+        "string_too_short",
+        "string_too_long",
+    }
+)
+_MESSAGE_REPLACED = {"uuid_parsing": "Input should be a valid UUID"}
+_MESSAGE_OTHERWISE = "Input is not valid here"
+
+
+def handle_validation_error(_: Request, error: Exception) -> JSONResponse:
+    """Answer a request the routes cannot parse with FastAPI's 422, without what was sent.
+
+    FastAPI's own answer repeats each value it refused (`input`, and `ctx`), and some of
+    Pydantic's messages quote it. Each refusal keeps its type, where it is, and a message that
+    the gateway controls.
+    """
+    if not isinstance(error, RequestValidationError):
+        raise error
+    return JSONResponse(
+        {"detail": [_refusal(refused) for refused in error.errors()]},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+    )
+
+
+def _refusal(refused: Mapping[str, Any]) -> dict[str, Any]:
+    kind = str(refused["type"])
+    if kind in _MESSAGE_FROM_DECLARATION:
+        message = str(refused["msg"])
+    else:
+        message = _MESSAGE_REPLACED.get(kind, _MESSAGE_OTHERWISE)
+    return {"type": kind, "loc": list(refused["loc"]), "msg": message}
