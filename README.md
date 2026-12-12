@@ -65,7 +65,7 @@ attestation of the workflow and commit that built it ([how to check
 it](docs/operations.md#deploy-the-gateway)). Then, for each release:
 
 ```shell
-# the release's image by its digest, once its attestation is checked (docs/operations.md)
+# the release's image by its digest, once gh verified it as that release's (docs/operations.md)
 image='ghcr.io/cybulskydavid/enterprise-mcp-proxy@sha256:<digest>'
 # fails when the release changes the schema: then stop every replica of the earlier version first
 docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check

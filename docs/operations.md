@@ -18,24 +18,30 @@ How to deploy, configure and run the gateway. [`README.md`](../README.md) says w
 The gateway is one container image. Each release is published as
 `ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version>`, with an attestation of the workflow and
 commit that built it. Ask the registry once which image the version's tag names, have `gh` check
-that image's attestation, and from then on name the image by its digest: in every command below,
-and in the replicas' configuration. A tag can be served from a local cache, or name another image
-later; a digest names only the image that was checked.
+that the release workflow built that image from the version's own tag, and from then on name the
+image by its digest: in every command below, and in the replicas' configuration. A tag can be
+served from a local cache, or name another image later; a digest names only the image that was
+checked.
 
 ```shell
 version='<version>'  # the release to deploy, such as 1.0.0
 repository=ghcr.io/cybulskydavid/enterprise-mcp-proxy
 digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$repository:$version")"
-image="$repository@$digest"
-gh attestation verify "oci://$image" \
+gh attestation verify "oci://$repository@$digest" \
   --repo cybulskydavid/linear-mcp-gateway \
-  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml
+  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml \
+  --source-ref "refs/tags/v$version" &&
+  image="$repository@$digest"
 ```
 
-`imagetools` is part of Docker's buildx plugin. Without it, take the reference the pull recorded,
+`$image` is set only when `gh` verifies the attestation. If it does not, run nothing below: not
+`check`, not `migrate`, and no replica. An image another release built, or one built anywhere but
+the release workflow, fails this check.
+
+`imagetools` is part of Docker's buildx plugin. Without it, take the digest the pull recorded,
 `docker pull "$repository:$version"` and then
-`image="$(docker inspect --format '{{index .RepoDigests 0}}' "$repository:$version")"`, and check
-that `$image` with the same `gh attestation verify`.
+`digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$repository:$version")"` and
+`digest="${digest#*@}"`, and run the same `gh attestation verify`.
 
 If the registry refuses the image, the package is still private: GitHub makes a package private
 when it is first published, until its owner makes it public. Until then, sign in to `ghcr.io` with

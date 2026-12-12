@@ -15,7 +15,8 @@ shows how to check it and deploy that very image by its digest; in short:
 ```shell
 gh attestation verify oci://ghcr.io/cybulskydavid/enterprise-mcp-proxy:1.0.0 \
   --repo cybulskydavid/linear-mcp-gateway \
-  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml
+  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.0.0
 ```
 
 ### For a deployment of an earlier build
