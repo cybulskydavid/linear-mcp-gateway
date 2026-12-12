@@ -23,6 +23,13 @@ from pydantic import BaseModel
 
 from proxy.core import audit
 from proxy.core.audit import record_event
+from proxy.core.errors import (
+    NotSent,
+    NotSentCredentialRefused,
+    NotSentRateLimited,
+    OperationConflict,
+    OperationInFlight,
+)
 from proxy.core.integration_errors import (
     CREDENTIAL_REFUSED,
     RATE_LIMITED,
@@ -37,13 +44,6 @@ from proxy.core.operation import (
     is_served,
     readable_request,
     stored_request,
-)
-from proxy.errors import (
-    NotSent,
-    NotSentCredentialRefused,
-    NotSentRateLimited,
-    OperationConflict,
-    OperationInFlight,
 )
 from proxy.identity.persons import CallerIdentity
 from proxy.persistence import OperationState, ProxyStore, StoredOperation

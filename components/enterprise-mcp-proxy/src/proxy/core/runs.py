@@ -13,7 +13,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from proxy.errors import RunNotFound
+from proxy.core.errors import RunNotFound
 from proxy.identity.persons import CallerIdentity
 from proxy.persistence import ProxyStore, StoreTransaction
 

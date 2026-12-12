@@ -6,8 +6,8 @@ from dataclasses import replace
 
 from mcp.server.mcpserver.context import Context
 
-from proxy.errors import AuthenticationError
 from proxy.identity.auth import AgentAuthenticator
+from proxy.identity.errors import AuthenticationError
 from proxy.identity.persons import CallerIdentity
 from proxy.interfaces.bearer import verified_caller
 

@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from proxy.core.audit import record_event, trace_id
 from proxy.core.integration_errors import CREDENTIAL_REFUSED, RATE_LIMITED, IntegrationHold
 from proxy.core.runs import Runs
-from proxy.errors import NotSearched, NotSearchedCredentialRefused, NotSearchedRateLimited
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.base import INTEGRATION, INTEGRATION_NAME, LinearAdapter
 from proxy.integrations.linear.errors import (
@@ -23,6 +22,11 @@ from proxy.integrations.linear.errors import (
     LinearUnavailable,
 )
 from proxy.integrations.linear.models import AdapterIssue, LinearIssue
+from proxy.operations.search_linear_issues.errors import (
+    NotSearched,
+    NotSearchedCredentialRefused,
+    NotSearchedRateLimited,
+)
 from proxy.operations.search_linear_issues.models import (
     SearchLinearIssuesRequest,
     SearchLinearIssuesResponse,

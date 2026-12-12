@@ -18,12 +18,13 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from proxy.core.decisions import PENDING_QUEUE_DEFAULT, ApprovalDecision
+from proxy.core.errors import ProposalNotFound
 from proxy.core.kinds import ByKind, MadeT
 from proxy.core.operation import readable_request
 from proxy.core.paging import parse_queue_cursor
 from proxy.core.service import ProxyService
 from proxy.core.settlement import ClosingDecision, ReconciliationDecision
-from proxy.errors import AuthorizationError, ProposalNotFound, ProxyError
+from proxy.identity.errors import AuthorizationError
 from proxy.identity.oidc import OidcClient, OidcError, OperatorPrincipal, pkce_pair
 from proxy.interfaces.operator_web import kinds, views
 from proxy.interfaces.operator_web.actions import OperatorActions
@@ -36,6 +37,7 @@ from proxy.interfaces.operator_web.session import (
 from proxy.operations.create_linear_issue.models import PendingProposal
 from proxy.persistence import StoredOperation, Unfinished
 from proxy.settings import ProxySettings
+from proxy.shared.errors import ProxyError
 
 __all__ = ["register_operator_pages"]
 

@@ -20,9 +20,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core.decisions import ApprovalDecision
+from proxy.core.errors import NotSent, NotSentCredentialRefused
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
-from proxy.errors import NotSent, NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.integrations.linear.linear import LinearGraphQLAdapter

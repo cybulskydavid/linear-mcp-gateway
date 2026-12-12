@@ -13,8 +13,12 @@ from starlette.authentication import AuthCredentials
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from proxy.errors import AuthenticationError, AuthorizationError, IdentityProviderUnavailable
 from proxy.identity.auth import AgentAuthenticator, bearer_token
+from proxy.identity.errors import (
+    AuthenticationError,
+    AuthorizationError,
+    IdentityProviderUnavailable,
+)
 from proxy.identity.persons import CallerIdentity, person_of
 from proxy.interfaces.http_errors import error_response
 

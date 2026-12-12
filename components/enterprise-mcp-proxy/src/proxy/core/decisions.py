@@ -15,6 +15,14 @@ from pydantic import BaseModel, Field
 
 from proxy.core import measures
 from proxy.core.audit import record_event
+from proxy.core.errors import (
+    NotSentCredentialRefused,
+    NotSentRateLimited,
+    NotServed,
+    OperationConflict,
+    OwnProposal,
+    ProposalNotFound,
+)
 from proxy.core.execution import OperationExecution
 from proxy.core.kinds import ByKind, ListsProposals, MadeT, Routed
 from proxy.core.measures import DecisionSummary
@@ -25,18 +33,10 @@ from proxy.core.operation import (
     stored_request,
 )
 from proxy.core.paging import parse_queue_cursor, queue_cursor
-from proxy.errors import (
-    NotSentCredentialRefused,
-    NotSentRateLimited,
-    NotServed,
-    OperationConflict,
-    OwnProposal,
-    ProposalNotFound,
-    ProxyError,
-)
 from proxy.identity.persons import same_person
 from proxy.persistence import OperationState, ProxyStore, StoredOperation, Unfinished
 from proxy.settings import ProxySettings
+from proxy.shared.errors import ProxyError
 
 
 class ApprovalDecision(BaseModel):

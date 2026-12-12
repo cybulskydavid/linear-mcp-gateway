@@ -27,7 +27,6 @@ from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
 from proxy.core.service import ProxyService
 from proxy.core.settlement import OperationSettlement, Settlements
-from proxy.errors import ProxyError
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.oidc import OidcClient
 from proxy.integrations.linear.base import LinearAdapter
@@ -45,6 +44,7 @@ from proxy.operations.create_linear_issue import CreateLinearIssue
 from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings, load_settings
+from proxy.shared.errors import ProxyError
 
 # FastAPI reads a request body before it resolves the dependencies that check the credential, so
 # without a limit in front of the routes an unauthenticated caller decides how much the gateway

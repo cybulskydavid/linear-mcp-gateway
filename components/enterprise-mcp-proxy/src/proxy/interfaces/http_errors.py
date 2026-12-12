@@ -7,19 +7,21 @@ from collections.abc import Callable
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
-from proxy.errors import (
+from proxy.core.errors import (
     ApprovalError,
+    OperationConflict,
+    ProposalNotFound,
+    RateLimited,
+    RunNotFound,
+)
+from proxy.identity.errors import (
     AuthenticationError,
     AuthorizationError,
     IdentityProviderUnavailable,
     InsufficientScope,
-    NotSearched,
-    OperationConflict,
-    ProposalNotFound,
-    ProxyError,
-    RateLimited,
-    RunNotFound,
 )
+from proxy.operations.search_linear_issues.errors import NotSearched
+from proxy.shared.errors import ProxyError
 
 # Builds the `WWW-Authenticate` value, which depends on how the gateway is configured.
 Challenge = Callable[[AuthenticationError | InsufficientScope], str]

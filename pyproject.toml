@@ -92,7 +92,6 @@ type = "forbidden"
 source_modules = ["proxy.shared"]
 forbidden_modules = [
   "proxy.admin",
-  "proxy.errors",
   "proxy.linear_check",
   "proxy.server",
   "proxy.settings",

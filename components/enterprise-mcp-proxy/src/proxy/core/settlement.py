@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from proxy.core import audit
 from proxy.core.audit import record_event
+from proxy.core.errors import OperationConflict
 from proxy.core.execution import CHANGED_MEANWHILE, record_outcome
 from proxy.core.integration_errors import LookupUnsupported
 from proxy.core.kinds import ByKind, OperationKind, Routed
@@ -32,7 +33,6 @@ from proxy.core.operation import (
     of_kind,
     stored_request,
 )
-from proxy.errors import OperationConflict
 from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 

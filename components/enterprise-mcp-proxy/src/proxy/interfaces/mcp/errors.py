@@ -14,7 +14,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import INTERNAL_ERROR, INVALID_PARAMS
 from pydantic import ValidationError
 
-from proxy.errors import ProxyError
+from proxy.shared.errors import ProxyError
 
 _logger = logging.getLogger(__name__)
 

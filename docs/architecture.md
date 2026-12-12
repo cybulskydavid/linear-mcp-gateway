@@ -74,21 +74,22 @@ The code is in packages, by what they are responsible for:
 | Package | Responsibility |
 |---|---|
 | `interfaces/` | the boundaries: MCP (`mcp/`: `server.py` authenticates, meters and redacts every call and puts the surface together, `caller.py` who is calling, `errors.py` how a refusal becomes an MCP error, `pause.py` the pause before a creation, and one module for each tool, resource and prompt under `tools/`, `resources/` and `prompts/`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
-| `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing, and keeps the hold Linear's refusals put on every call to it. Each holds what an agent asks of it and gets (`models.py`) |
-| `core/` | the core, which speaks neither HTTP nor MCP: the parts an agent's requests reach, and its reads of the policy and the audit trail (`service.py`, which holds the parts `server.py` puts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the hold an integration's refusal puts on every call to it (`integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
-| `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
+| `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing, and keeps the hold Linear's refusals put on every call to it, with the failures that say why nothing was searched (`errors.py`). Each holds what an agent asks of it and gets (`models.py`) |
+| `core/` | the core, which speaks neither HTTP nor MCP: the parts an agent's requests reach, and its reads of the policy and the audit trail (`service.py`, which holds the parts `server.py` puts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the hold an integration's refusal puts on every call to it (`integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events, and the failures its rules define (`errors.py`) |
+| `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`), and the failures of telling who is calling (`errors.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
 | `integrations/linear/` | Linear: the GraphQL adapter, its application token, how an operation is known there, and an issue as an agent or an operator reads it (`models.py`) |
 | `persistence/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
 | `observability/` | traces, and every call to another service: a client that follows no redirect, and a trace that carries no URL, credential or payload |
-| `shared/` | what has no business meaning and imports nothing of the gateway: the rules for the text the gateway takes in (`validation.py`) |
-| top level | `server.py` puts the application together, chooses the kinds of operation and builds each part of the core for them, `settings.py` reads the environment, `admin.py` administers the database, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
+| `shared/` | what has no business meaning and imports nothing of the gateway: the rules for the text the gateway takes in (`validation.py`), and `ProxyError`, the base of every failure a caller can provoke (`errors.py`) |
+| top level | `server.py` puts the application together, chooses the kinds of operation and builds each part of the core for them, `settings.py` reads the environment, `admin.py` administers the database, and `linear_check.py` checks a real Linear team |
 
-At the top are what composes and configures the gateway (`server.py`, `settings.py`), the failures
-the packages share (`errors.py`), and the two commands: `admin.py`, the operator's commands on the
-database, and `linear_check.py`. A contract lives with what owns it: a slice's request and answer in
-the slice, the core's answers and the operators' decisions in the core module that gives them, the
-MCP layer's `_meta` keys and the REST metadata in those interfaces.
+At the top are what composes and configures the gateway (`server.py`, `settings.py`), and the two
+commands: `admin.py`, the operator's commands on the database, and `linear_check.py`. A contract
+lives with what owns it: a slice's request and answer in the slice, the core's answers and the
+operators' decisions in the core module that gives them, the MCP layer's `_meta` keys and the REST
+metadata in those interfaces. So does a failure: each package defines those it raises, under
+`ProxyError` in `shared/`, and each interface renders them.
 
 The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
 what is below it, `core` on `identity`, `persistence` and `observability`, and none of those on
@@ -142,11 +143,12 @@ proxy/
   migrations/     the Alembic revisions; a released revision never moves, so they stay here
   identity/       who is calling
   observability/  traces and outbound calls; part of the evidence, so not in shared
-  shared/         base errors and types with no business meaning
+  shared/         the base error, and the rules for text taken in; no business meaning
   background/     the gateway's own work beside requests: resuming approvals, notifying operators
   interfaces/     mcp/ (a module per tool), operator_web/, rest_api.py, and what MCP and REST
                   share: bearer.py, http_errors.py
-  server.py, settings.py, admin.py    what composes and configures the gateway
+  server.py, settings.py            what composes and configures the gateway
+  admin.py, linear_check.py         its two commands: the database's, and a check of Linear
 ```
 
 **`OperationKind`** is what a slice that changes something gives the core:
