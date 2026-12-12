@@ -799,9 +799,6 @@ State them rather than let them be discovered.
   mypy a `# type: ignore` without a code, and CI refuses a change to a released migration. A new
   exemption, a rule taken out, a weaker import contract or a workflow that checks less is visible
   in the diff, and the pull request template asks about it, but nothing refuses it.
-- **No dependency update is proposed before 1.0.0 is released.** GitHub reads
-  `.github/dependabot.yml` from the default branch only, and `main` has none until then; a
-  vulnerable dependency is noticed only by whoever looks.
 - **A restore is safe only with the step after it.** Nothing in the database tells the gateway
   that it was restored, so `retire-open-proposals` has to run before the first replica starts on
   it, and what happened after the backup is lost with the database it replaced, unless that is kept.
