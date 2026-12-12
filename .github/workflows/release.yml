@@ -4,7 +4,8 @@ name: Release
 # provenance attestation. The image is pushed first as `candidate-<commit>`, attested, and only
 # then given its version's tag, so no version is ever published without its attestation: a run
 # that fails before that last step leaves only a candidate tag, which no deployment names, and can
-# simply be run again.
+# simply be run again. GitHub makes the package private when it is first published: after the first
+# release its owner makes it public in the package's settings, or every deployment signs in to pull.
 #
 # Every other event, a manual run of a tag included, runs the same build, push and promotion
 # against a registry on the runner, without signing in or attesting, so the steps are tried
