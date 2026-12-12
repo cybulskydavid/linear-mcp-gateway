@@ -7,9 +7,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -618,6 +620,61 @@ def test_an_integration_held_for_the_first_time_gets_a_hold_of_its_own(tmp_path:
         assert (linear.refusal, linear.retry_at, linear.credential_refusals) == (None, None, 0)
     finally:
         store.close()
+
+
+def test_two_replicas_holding_a_new_integration_at_once_leave_one_hold(tmp_path: Path) -> None:
+    """Two replicas, each on connections of its own, hold integrations nothing has held at the same
+    moment, ten rounds over: both for the same refusal of the credential, and both for a rate
+    limit, one ending later than the other, in turn first.
+
+    Checks each pair of credential refusals is counted once and holds the integration for the
+    first wait, and each pair of rate limits leaves the one that ends later, whichever came first.
+    """
+    settings = gateway_settings(tmp_path)
+    replicas = [gateway_store(settings), gateway_store(settings)]
+    now = datetime.now(UTC)
+    later, sooner = now + timedelta(seconds=30), now + timedelta(seconds=5)
+    try:
+        for round_ in range(10):
+            desk, tracker = f"desk-{round_}", f"tracker-{round_}"
+            counted = _at_once(
+                lambda store, desk=desk: store.hold_for_credential(
+                    desk, "credential_refused", now=now, first_wait=60.0, longest=900.0
+                ),
+                replicas,
+            )
+            ends = (later, sooner) if round_ % 2 == 0 else (sooner, later)
+            _at_once(
+                lambda pair, tracker=tracker: pair[0].hold(
+                    tracker, "rate_limited", until=pair[1], now=now
+                ),
+                list(zip(replicas, ends, strict=True)),
+            )
+
+            assert counted == [1, 1]
+            held = replicas[0].backoff(desk)
+            assert (held.refusal, held.retry_at, held.credential_refusals) == (
+                "credential_refused",
+                now + timedelta(seconds=60),
+                1,
+            )
+            assert replicas[1].backoff(tracker).retry_at == later
+    finally:
+        for store in replicas:
+            store.close()
+
+
+def _at_once(call: Callable[[Any], Any], arguments: list[Any]) -> list[Any]:
+    """Calls `call` with each argument in a thread of its own, all released at the same moment,
+    and returns what each returned, in order."""
+    start = threading.Barrier(len(arguments))
+
+    def run(argument: Any) -> Any:
+        start.wait()
+        return call(argument)
+
+    with ThreadPoolExecutor(max_workers=len(arguments)) as pool:
+        return list(pool.map(run, arguments))
 
 
 def _stored_before_target_names(engine: Engine, until: datetime) -> None:
