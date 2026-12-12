@@ -118,7 +118,10 @@ describe the code.
   core.
 - **The interfaces stay technical packages.** MCP, the REST endpoints and the operator's pages each
   have one way to authenticate and one way to turn a refusal into a response. Within `mcp/`,
-  each tool has a module of its own.
+  each tool has a module of its own. The REST endpoints are four routes in one module,
+  `rest_api.py`. The bearer guard (`bearer.py`) stands in front of MCP too, and answers with the
+  HTTP form of a refusal (`http_errors.py`), so both stay in `interfaces/`, beside `rest_api.py`
+  and `mcp/`: in a `rest/` package, MCP would import from REST.
 - **`shared` holds only what has no business meaning.** It imports nothing from the gateway. An
   operation, an approval or an issue never goes there: code that names one belongs to the core or
   to a slice.
@@ -135,11 +138,14 @@ proxy/
   operations/     one package per kind: create_linear_issue/ (changes Linear),
                   search_linear_issues/ (reads it)
   integrations/   linear/: client, credential, responses, errors; later sentry/
-  persistence/    engine, transactions, store, records, schema, migrations
+  persistence/    engine, transactions, store, records, schema
+  migrations/     the Alembic revisions; a released revision never moves, so they stay here
   identity/       who is calling
   observability/  traces and outbound calls; part of the evidence, so not in shared
   shared/         base errors and types with no business meaning
-  interfaces/     mcp/ (a module per tool), rest/, operator_web/
+  background/     the gateway's own work beside requests: resuming approvals, notifying operators
+  interfaces/     mcp/ (a module per tool), operator_web/, rest_api.py, and what MCP and REST
+                  share: bearer.py, http_errors.py
   server.py, settings.py, admin.py    what composes and configures the gateway
 ```
 
