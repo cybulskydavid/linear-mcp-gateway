@@ -1,0 +1,124 @@
+name: Release
+
+# A tag `v<version>` publishes the gateway's image to GitHub Container Registry, with a signed
+# provenance attestation. The same build runs without publishing on a pull request that changes
+# this workflow or the image, and on demand, so its steps are tried before a tag needs them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - components/enterprise-mcp-proxy/Dockerfile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/cybulskydavid/enterprise-mcp-proxy
+  PYPROJECT: components/enterprise-mcp-proxy/pyproject.toml
+  # Prints the version of the pyproject.toml it is given.
+  READ_VERSION: >-
+    import sys, tomllib;
+    print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])
+
+jobs:
+  # Everything but the publication, with no permission to write anything.
+  dry-run:
+    name: Image builds with its labels, unpublished
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the image as a release would
+        run: |
+          version="$(python3 -c "$READ_VERSION" "$PYPROJECT")"
+          docker build -f components/enterprise-mcp-proxy/Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${version}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${IMAGE}:${version}" .
+          labels="$(docker inspect --format '{{json .Config.Labels}}' "${IMAGE}:${version}")"
+          echo "$labels"
+          for expected in \
+            "\"org.opencontainers.image.source\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}\"" \
+            "\"org.opencontainers.image.version\":\"${version}\"" \
+            "\"org.opencontainers.image.revision\":\"${GITHUB_SHA}\"" \
+            "\"org.opencontainers.image.licenses\":\"MIT\""; do
+            case "$labels" in
+              *"$expected"*) ;;
+              *) echo "::error::The image lacks the label ${expected}"; exit 1 ;;
+            esac
+          done
+
+  publish:
+    name: Publish the image of the tagged version
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # The whole history, to tell whether the tagged commit is on main.
+          fetch-depth: 0
+      - name: The tag names the package's version, on a commit of main
+        id: version
+        run: |
+          version="$(python3 -c "$READ_VERSION" "$PYPROJECT")"
+          if [ "$GITHUB_REF_NAME" != "v${version}" ]; then
+            echo "::error::The tag ${GITHUB_REF_NAME} does not name version ${version} of ${PYPROJECT}"
+            exit 1
+          fi
+          # Otherwise a tag on an unmerged branch would publish unreviewed code.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit is not on main"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Sign in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push the image
+        id: push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # A published version is never replaced: a deployment that pinned it keeps what it tested.
+          if docker manifest inspect "${IMAGE}:${VERSION}" > /dev/null 2>&1; then
+            echo "::error::${IMAGE}:${VERSION} is already published"
+            exit 1
+          fi
+          docker build -f components/enterprise-mcp-proxy/Dockerfile \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "${IMAGE}:${VERSION}" .
+          docker push "${IMAGE}:${VERSION}"
+          reference="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")"
+          echo "digest=${reference#*@}" >> "$GITHUB_OUTPUT"
+      - name: Attest where the image was built
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          # Storage records are for repositories an organization owns; this one is a user's.
+          create-storage-record: false
+      - name: Sign out of the registry
+        if: always()
+        run: docker logout ghcr.io
