@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -25,6 +25,7 @@ from proxy.core.operation import identify
 from proxy.core.service import ProxyService
 from proxy.core.settlement import ClosingDecision, ReconciliationDecision
 from proxy.identity.persons import CallerIdentity
+from proxy.integrations.linear.errors import LinearRateLimited
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.integrations.linear.models import LINEAR_PRIORITY, AdapterIssue
 from proxy.integrations.linear.operation_identity import operation_description
@@ -61,6 +62,7 @@ from support.gateway_helpers import (
     proposal_payload,
     propose,
     reconcile,
+    service_of,
     shown,
     stored,
 )
@@ -330,6 +332,47 @@ def test_operator_reconciles_only_matching_existing_issue(client):
 
     assert replay["idempotent_replay"] and replay["issue"]["issue_id"] == "MOCK-123"
     assert create.call_count == 1
+
+
+@pytest.mark.named_runs
+def test_reconciliation_asks_linear_while_a_hold_keeps_agents_from_it(client: TestClient) -> None:
+    """Leaves a creation `unknown`, holds Linear on a rate limit, and has the operator reconcile
+    while Linear refuses the lookup, then while it finds the issue.
+
+    Checks each attempt asks Linear despite the hold, the refusal leaves the operation blocked and
+    the hold as it was, and the issue found settles the operation.
+    """
+    payload = proposal_payload()
+    approval_id = propose(client)
+    operation = stored(client, approval_id)
+    ours = AdapterIssue(
+        issue_id="MOCK-123",
+        title=payload["title"],
+        priority=1,
+        uuid=operation.target_id,
+        url="https://linear.app/example/issue/MOCK-123",
+        team_id=TEAM_ID,
+        description=operation_description(payload["description"], operation.idempotency_key),
+    )
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        operator_approve(client, approval_id)
+        create_issue(client, approval_id, error="unknown")
+    service = service_of(client)
+    now = datetime.now(UTC)
+    service.store.hold("linear", "rate_limited", until=now + timedelta(minutes=5), now=now)
+    held = service.store.backoff("linear")
+
+    refused = LinearRateLimited(retry_after=600)
+    with patch.object(MockLinearAdapter, "get_issue", side_effect=refused) as lookup:
+        assert reconcile(client, approval_id, issue_id="MOCK-123").status_code == 409
+    assert lookup.call_count == 1
+    assert service.store.backoff("linear") == held
+    assert service.decisions.approval_status(approval_id).status == "unknown"
+
+    with patch.object(MockLinearAdapter, "get_issue", return_value=ours) as lookup:
+        assert reconcile(client, approval_id, issue_id="MOCK-123").status_code == 200
+    assert lookup.call_count == 1
+    assert service.decisions.approval_status(approval_id).status == "completed"
 
 
 @pytest.mark.named_runs

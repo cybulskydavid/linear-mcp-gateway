@@ -363,10 +363,16 @@ forgets the refusals and carries out what is still approved.
 
 **A search waits too.** While a rate limit or a refused credential holds Linear,
 `search_linear_issues` does not ask it, and the agent is told why nothing was searched. A rate
-limit or a refused credential that a search meets holds every call to Linear, creations' included,
-as one that a creation met does, and a search Linear answers resets the count of refusals. A search
+limit or a refused credential that a search meets holds creations and searches alike, as one that
+a creation met does, and a search Linear answers resets the count of refusals. A search
 that could not reach Linear holds nothing and can be repeated at once. A search that was not made
 records nothing under the run; the gateway's log says why.
+
+**Reconciling and closing do not wait.** Each is an operator's own request with one lookup in
+Linear, so it asks Linear even while a rate limit or a refused credential holds it, and an outcome
+can be settled without waiting. A refusal it meets changes neither the hold nor the operation: the
+page says the issue could not be verified, the operation stays blocked, and the operator tries
+again later.
 
 **Until when.** A decision is valid until the proposal's `expires_at`. That is
 `MCP_APPROVAL_TTL_SECONDS` (600 by default) after the proposal was first made, not after the
