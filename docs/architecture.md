@@ -88,8 +88,9 @@ At the top are what composes and configures the gateway (`server.py`, `settings.
 commands: `admin.py`, the operator's commands on the database, and `linear_check.py`. A contract
 lives with what owns it: a slice's request and answer in the slice, the core's answers and the
 operators' decisions in the core module that gives them, the MCP layer's `_meta` keys and the REST
-metadata in those interfaces. So does a failure: each package defines those it raises, under
-`ProxyError` in `shared/`, and each interface renders them.
+metadata in those interfaces. So does a refusal: each package defines those it returns to a
+caller, under `ProxyError` in `shared/`, and each interface renders their messages as written.
+Any other failure stays out of that hierarchy, and no interface shows its message.
 
 The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
 what is below it, `core` on `identity`, `persistence` and `observability`, and none of those on
