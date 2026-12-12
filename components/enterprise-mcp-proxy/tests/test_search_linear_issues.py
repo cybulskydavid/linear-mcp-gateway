@@ -11,14 +11,16 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from proxy.core.errors import NotSentRateLimited
 from proxy.core.service import ProxyService
-from proxy.errors import NotSearched, NotSentRateLimited, ProxyError
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.interfaces.http_errors import error_response
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.operations.search_linear_issues import SearchLinearIssues
+from proxy.operations.search_linear_issues.errors import NotSearched
 from proxy.operations.search_linear_issues.models import SearchLinearIssuesRequest
+from proxy.shared.errors import ProxyError
 from support.gateway_helpers import (
     agent_client,
     approve_in_store,

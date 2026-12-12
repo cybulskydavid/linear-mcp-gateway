@@ -7,9 +7,9 @@ from mcp.server.mcpserver.context import Context
 from mcp.types import ElicitRequest, ElicitRequestURLParams, InputRequiredResult
 from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 
+from proxy.core.errors import OperationConflict
 from proxy.core.kinds import ApprovalPayload
 from proxy.core.proposals import InputRequiredResponse
-from proxy.errors import OperationConflict
 from proxy.settings import ProxySettings
 
 # Carried on the native `input_required` result so a client can resume without parsing a URL.

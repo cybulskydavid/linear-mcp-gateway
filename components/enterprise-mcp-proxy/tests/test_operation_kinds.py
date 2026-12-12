@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.audit import OperationEvents
 from proxy.core.decisions import ApprovalDecision, Decisions, OperatorDecisions
+from proxy.core.errors import OperationConflict, OwnProposal
 from proxy.core.execution import OperationExecution
 from proxy.core.kinds import ByKind, Routed
 from proxy.core.operation import OTHER_KIND, identify
@@ -31,7 +32,6 @@ from proxy.core.settlement import (
     ReconciliationOutcome,
     Settlements,
 )
-from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.integrations.linear.models import AdapterIssue, LinearIssue
 from proxy.integrations.linear.operation_identity import operation_description

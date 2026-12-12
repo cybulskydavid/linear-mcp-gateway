@@ -11,7 +11,7 @@ from typing import Annotated, Any, Protocol, TypeVar
 
 from pydantic import Field
 
-from proxy.errors import OperationConflict
+from proxy.core.errors import OperationConflict
 from proxy.persistence import OperationState, StoredOperation
 from proxy.shared.validation import READABLE, STORABLE
 

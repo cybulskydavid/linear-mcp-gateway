@@ -16,6 +16,13 @@ from opentelemetry import trace
 from pydantic import BaseModel
 
 from proxy.core.audit import record_event, trace_id
+from proxy.core.errors import (
+    ApprovalError,
+    ApprovalPending,
+    IdempotencyConflict,
+    OperationConflict,
+    OperationInFlight,
+)
 from proxy.core.execution import OperationExecution
 from proxy.core.kinds import GovernedRequest, MadeT, SourceCase
 from proxy.core.operation import (
@@ -27,14 +34,7 @@ from proxy.core.operation import (
     of_kind,
 )
 from proxy.core.runs import Runs
-from proxy.errors import (
-    ApprovalError,
-    ApprovalPending,
-    AuthorizationError,
-    IdempotencyConflict,
-    OperationConflict,
-    OperationInFlight,
-)
+from proxy.identity.errors import AuthorizationError
 from proxy.identity.persons import CallerIdentity
 from proxy.persistence import (
     OperationState,

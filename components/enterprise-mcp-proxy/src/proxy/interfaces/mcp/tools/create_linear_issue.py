@@ -11,6 +11,7 @@ from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import InputRequiredResult, ToolAnnotations
 
+from proxy.core.errors import ApprovalPending, OperationConflict
 from proxy.core.kinds import ApprovalPayload, SourceCase
 from proxy.core.proposals import (
     ApprovedResponse,
@@ -21,7 +22,6 @@ from proxy.core.proposals import (
     RejectedResponse,
 )
 from proxy.core.runs import RunId
-from proxy.errors import ApprovalPending, OperationConflict
 from proxy.identity.auth import AgentAuthenticator
 from proxy.integrations.linear.models import LinearIssue
 from proxy.interfaces import LinearGateway

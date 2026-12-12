@@ -15,8 +15,8 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from proxy.core.errors import OperationConflict
 from proxy.core.operation import OTHER_KIND, ReferenceId
-from proxy.errors import OperationConflict
 from proxy.persistence import SourceCaseKey, StoredOperation
 
 
