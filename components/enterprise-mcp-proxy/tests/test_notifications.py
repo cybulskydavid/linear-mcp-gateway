@@ -10,8 +10,8 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -22,9 +22,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from proxy.background.notifications import AttentionMonitor, WebhookNotifier, notification_text
+from proxy.background.notifications import AttentionMonitor, WebhookNotifier, Wording
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.persistence import AttentionWindow
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -110,19 +111,18 @@ class Gateway:
         )
         return self.service.decisions.carry_out(approval_id).status
 
-    def sweep(self) -> int:
-        """One sweep of a monitor that remembers nothing but what is in the state database."""
+    def sweep(self, kinds: Collection[str] | None = None) -> int:
+        """One sweep of a monitor that remembers nothing but what is in the state database, from a
+        gateway that carries out `kinds`, by default this one's."""
+        if kinds is None:
+            kinds = [execution.kind.name for execution in self.service.executions]
         monitor = AttentionMonitor(
             store=self.store,
             notifier=WebhookNotifier(
                 self.settings.notify_webhook_url,
                 transport=httpx2.MockTransport(self.receiver.handle),
             ),
-            wording=partial(
-                notification_text,
-                settings=self.settings,
-                kinds={execution.kind.name for execution in self.service.executions},
-            ),
+            wording=Wording(settings=self.settings, kinds=frozenset(kinds)),
             clock=lambda: self.now,
             post_gap=0,
         )
@@ -387,6 +387,71 @@ def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_p
         )
 
 
+# What a gateway that carries out the creation tells about an outcome nobody knows.
+_RECONCILE = (
+    "Linear gateway: An approved proposal is blocked: whether Linear created its issue is "
+    "unknown. Nothing retries it. An operator reconciles it with Linear, or closes it."
+)
+
+
+def _lost_and_filed_elsewhere(gateway: Gateway) -> str:
+    """Loses Linear's answer to an approved creation, and files the operation under another kind."""
+    approval_id = gateway.propose()
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        assert gateway.approve(approval_id) == "unknown"
+    assert change_state(gateway.settings, "UPDATE operations SET tool_name = 'file_ticket'") == 1
+    return approval_id
+
+
+@pytest.mark.named_runs
+def test_a_gateway_that_carries_out_a_kind_tells_what_another_told_as_not_its_own(
+    tmp_path: Path,
+) -> None:
+    """Loses Linear's answer to an approved creation and files the operation under another kind.
+    A gateway that does not carry out that kind sweeps twice; then one that does, as after a
+    restart with it, sweeps twice; then the first again.
+
+    Checks each tells it once: the first as of a kind it does not carry out, the second telling the
+    operator to reconcile it.
+    """
+    gateway = Gateway(tmp_path)
+    _lost_and_filed_elsewhere(gateway)
+
+    told = [gateway.sweep(), gateway.sweep()]
+    told += [gateway.sweep(kinds={"file_ticket"}), gateway.sweep(kinds={"file_ticket"})]
+    told.append(gateway.sweep())
+
+    assert told == [1, 0, 1, 0, 0]
+    first, second = (text.splitlines()[0] for text in gateway.receiver.texts)
+    assert first.startswith(
+        "Linear gateway: An operation of a kind this gateway does not carry out (file_ticket) "
+        "has an outcome nobody knows."
+    )
+    assert second == _RECONCILE
+
+
+@pytest.mark.named_runs
+def test_a_refused_notice_of_a_kind_not_carried_out_holds_back_no_gateway_that_carries_it_out(
+    tmp_path: Path,
+) -> None:
+    """Loses Linear's answer to an approved creation and files the operation under another kind.
+    The receiver refuses the notice of a gateway that does not carry out that kind; that gateway
+    sweeps again at once, and then one that carries the kind out does.
+
+    Checks the refused notice waits to be tried again, and the operator is told to reconcile the
+    operation at once all the same.
+    """
+    gateway = Gateway(tmp_path, 400)
+    _lost_and_filed_elsewhere(gateway)
+
+    told = [gateway.sweep(), gateway.sweep()]
+    attempts = gateway.receiver.attempts
+    told.append(gateway.sweep(kinds={"file_ticket"}))
+
+    assert (told, attempts) == ([0, 0, 1], 1)
+    assert [text.splitlines()[0] for text in gateway.receiver.texts] == [_RECONCILE]
+
+
 @pytest.mark.named_runs
 def test_an_expired_approval_of_a_kind_this_gateway_does_not_have_is_told_as_lost(
     tmp_path: Path,
@@ -492,7 +557,9 @@ def test_what_was_settled_before_its_turn_is_not_told(tmp_path: Path) -> None:
     # Made within one tick of the clock, any of them may be told first.
     now = gateway.now
     first = gateway.store.list_needing_attention(
-        now=now, unexecuted_before=now, stuck_before=now, limit=1
+        AttentionWindow(now=now, unexecuted_before=now, stuck_before=now),
+        limit=1,
+        kinds=["create_linear_issue"],
     )[0].approval_request_id
     second = next(one for one in made if one != first)
     gateway.receiver.handle = decided_meanwhile  # type: ignore[method-assign]

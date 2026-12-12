@@ -16,7 +16,7 @@ from proxy import __version__
 from proxy.background.notifications import (
     AttentionMonitor,
     WebhookNotifier,
-    notification_text,
+    Wording,
 )
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.service import ProxyService
@@ -158,10 +158,9 @@ def create_app(
             notifier=WebhookNotifier(
                 resolved_settings.notify_webhook_url, transport=notification_transport
             ),
-            wording=partial(
-                notification_text,
+            wording=Wording(
                 settings=resolved_settings,
-                kinds={execution.kind.name for execution in service.executions},
+                kinds=frozenset(execution.kind.name for execution in service.executions),
             ),
         )
         if resolved_settings.notify_webhook_url is not None

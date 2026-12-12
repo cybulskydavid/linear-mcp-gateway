@@ -415,7 +415,9 @@ Each post is `{"text": "..."}`, which Slack incoming webhooks, Mattermost and Go
 is. It names the proposal, the deadline where there is one, and the operator page that acts on it.
 An operation of a kind this gateway does not carry out is told as such, with its kind's name: this
 gateway neither decides, carries out nor settles it, and does not try it again. If it is an
-approval that has expired, the post says it never will be carried out, as for any other.
+approval that has expired, the post says it never will be carried out, as for any other. Such a
+post is recorded, and postponed when refused, apart from the one a gateway that carries out the
+kind sends: that gateway still tells the operator what to do, whatever became of the other post.
 
 **What it leaves out.** Nothing the agent wrote reaches the channel: no title, description or
 source case. There, that text could mention everyone or show a link that is not what it says.

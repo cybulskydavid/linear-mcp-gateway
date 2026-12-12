@@ -130,13 +130,30 @@ class AttentionReason(StrEnum):
 
 
 @dataclass(frozen=True)
+class AttentionWindow:
+    """What counts as waiting on an operator, by the monitor's clock: an approval given before
+    `unexecuted_before` that nothing has claimed, and an execution claimed before `stuck_before`
+    that never finished. A notice its receiver refused waits until after `now`."""
+
+    now: datetime
+    unexecuted_before: datetime
+    stuck_before: datetime
+
+
+@dataclass(frozen=True)
 class Attention:
     """One operation an operator has to act on, and why."""
 
     approval_request_id: str
     # The name of its kind of operation, which it is stored under.
     kind: str
+    # Whether the gateway that read it carries out that kind.
+    served: bool
     reason: AttentionReason
+    # What a notification about it is recorded and postponed under: its reason, or for a kind the
+    # gateway does not carry out, a notice of its own. A gateway that carries out that kind still
+    # owes the operator its own notice, and is not held back by the other's.
+    delivery_key: str
     caller_id: str
     expires_at: datetime | None
     # Whether that expiry had passed when it was read, by the database's clock.
