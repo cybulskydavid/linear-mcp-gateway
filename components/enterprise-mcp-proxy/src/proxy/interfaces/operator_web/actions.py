@@ -16,7 +16,7 @@ import anyio
 
 from proxy.core.kinds import Routed
 from proxy.core.service import ProxyService
-from proxy.models import ApprovalOutcome, MadeT, ReconciliationOutcome
+from proxy.models import ApprovalOutcome, MadeT, PendingProposal, ReconciliationOutcome
 
 
 class OperatorActions(Generic[MadeT]):
@@ -27,7 +27,9 @@ class OperatorActions(Generic[MadeT]):
     """
 
     def __init__(
-        self, service: ProxyService[MadeT], adapter_limiter: anyio.CapacityLimiter
+        self,
+        service: ProxyService[Any, MadeT, Any, PendingProposal],
+        adapter_limiter: anyio.CapacityLimiter,
     ) -> None:
         self._decisions = service.decisions
         self._settlement = service.settlement

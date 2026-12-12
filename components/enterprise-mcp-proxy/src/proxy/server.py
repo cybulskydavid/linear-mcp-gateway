@@ -19,19 +19,26 @@ from proxy.background.notifications import (
     Wording,
 )
 from proxy.background.resumption import ApprovalResumer
+from proxy.core.decisions import Decisions, OperatorDecisions
+from proxy.core.execution import OperationExecution
+from proxy.core.kinds import ByKind
+from proxy.core.policy import load_policy
+from proxy.core.proposals import ProposalIntake
+from proxy.core.runs import Runs
 from proxy.core.service import ProxyService
+from proxy.core.settlement import OperationSettlement, Settlements
 from proxy.errors import ProxyError
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.oidc import OidcClient
 from proxy.integrations.linear.base import LinearAdapter
 from proxy.integrations.linear.factory import build_linear_adapter
+from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import BearerAuthMiddleware, build_auth_dependency
 from proxy.interfaces.http_errors import handle_proxy_error
 from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY, create_mcp_server
 from proxy.interfaces.operator_web import register_operator_pages
 from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.rest_api import register_pending_page, register_runtime_routes
-from proxy.models import LinearIssue
 from proxy.observability.access_log import redact_access_log
 from proxy.observability.telemetry import configure_telemetry
 from proxy.operations.create_linear_issue import CreateLinearIssue
@@ -101,15 +108,41 @@ def _register_resource_metadata(app: FastAPI, settings: ProxySettings) -> None:
 
 def build_service(
     settings: ProxySettings, store: ProxyStore, adapter: LinearAdapter
-) -> ProxyService[LinearIssue]:
+) -> LinearGateway:
     """The gateway's rules over `store` and `adapter`, with the kinds of operation it carries out.
 
-    The one place that knows every kind: the core carries them out without importing any.
+    The one place that knows every kind: the core carries them out without importing any. Each
+    part of the core is put together here for each kind, and the service only holds them.
     """
     creation = CreateLinearIssue(adapter=adapter, team_id=settings.linear.team_id)
-    search = SearchLinearIssues(adapter=adapter, store=store)
+    # Bound to the creation here, so a kind whose `execute` returns what its `outcome` does not
+    # take is refused by the type checker.
+    execution = OperationExecution(settings=settings, store=store, kind=creation)
+    runs = Runs(store)
     return ProxyService(
-        settings=settings, store=store, search=search, creation=creation, queue=creation
+        settings=settings,
+        store=store,
+        runs=runs,
+        policy=load_policy(settings.policy_file),
+        execution=execution,
+        proposals=ProposalIntake(settings=settings, store=store, execution=execution, runs=runs),
+        executions=ByKind({creation.name: execution}),
+        settlement=Settlements(
+            store=store,
+            settlements=ByKind(
+                {creation.name: OperationSettlement(settings=settings, store=store, kind=creation)}
+            ),
+        ),
+        decisions=Decisions(
+            store=store,
+            decisions=ByKind(
+                {
+                    creation.name: OperatorDecisions(
+                        settings=settings, store=store, execution=execution, queue=creation
+                    )
+                }
+            ),
+        ),
     )
 
 
@@ -148,6 +181,7 @@ def create_app(
     mcp_server = create_mcp_server(
         service=service,
         settings=resolved_settings,
+        search=SearchLinearIssues(adapter=adapter, store=store),
         adapter_limiter=adapter_limiter,
         authenticator=authenticator,
     )

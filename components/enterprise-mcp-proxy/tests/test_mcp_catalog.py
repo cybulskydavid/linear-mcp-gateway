@@ -202,7 +202,9 @@ def test_invalid_tool_arguments_are_redacted(
     """
     with (
         patch("proxy.core.service.ProxyService.read_policy") as read_policy,
-        patch("proxy.core.service.ProxyService.search_linear_issues") as search,
+        patch(
+            "proxy.operations.search_linear_issues.SearchLinearIssues.search_linear_issues"
+        ) as search,
         patch("proxy.core.proposals.ProposalIntake.answer_or_prepare") as create,
     ):
         result = call_tool(client, name, arguments, error="Invalid arguments")

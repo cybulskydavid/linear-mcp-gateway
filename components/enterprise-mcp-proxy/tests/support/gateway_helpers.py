@@ -32,6 +32,7 @@ from proxy.integrations.linear.models import AdapterIssue
 from proxy.interfaces.mcp_layer import create_mcp_server
 from proxy.models import RUN_ID_META_KEY
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
+from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.persistence import ProxyStore, StoredOperation, database_engine
 from proxy.server import build_service, create_app
 from proxy.settings import ProxySettings
@@ -564,7 +565,9 @@ def propose(client: TestClient, **changes: Any) -> str:
 def catalog_server(tmp_path: Path):
     """Builds the MCP server object directly, for inspecting its catalog without HTTP."""
     settings = gateway_settings(tmp_path)
-    return create_mcp_server(service=gateway_service(settings), settings=settings)
+    service = gateway_service(settings)
+    search = SearchLinearIssues(adapter=MockLinearAdapter(), store=service.store)
+    return create_mcp_server(service=service, settings=settings, search=search)
 
 
 def expire_all_proposals(tmp_path: Path) -> None:

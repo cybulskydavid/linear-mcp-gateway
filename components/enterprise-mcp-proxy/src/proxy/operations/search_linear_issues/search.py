@@ -18,12 +18,13 @@ class SearchLinearIssues:
         self._store = store
         self._runs = Runs(store)
 
-    def __call__(
+    def search_linear_issues(
         self,
         *,
         request: SearchLinearIssuesRequest,
         caller: CallerIdentity,
     ) -> SearchLinearIssuesResponse:
+        """A read-only search of Linear, filed under the run."""
         self._runs.require(request.run_id, caller)
         adapter_issues = self._adapter.search_issues(query=request.query, limit=request.limit)
         issues = [
