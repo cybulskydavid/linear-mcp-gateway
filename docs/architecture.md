@@ -73,7 +73,7 @@ The code is in packages, by what they are responsible for:
 
 | Package | Responsibility |
 |---|---|
-| `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `actions.py` what they do) |
+| `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
 | `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing |
 | `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together and is given the search), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
@@ -183,9 +183,14 @@ reaches the settlement of the operation's own kind; one stored under a name no k
 refused. The operators have one queue (`Decisions` in `core/decisions.py`): every kind's waiting
 proposals, oldest first, each listed by its own kind, and none of a kind this gateway does not
 have, which is logged instead. A decision reaches the decisions of the operation's own kind, after
-the refusal every kind gives first, of a person's own proposal. Each kind has a report of its own,
-under its `title`. The operator's pages still render one kind's proposals and outcomes, and the
-agent's tools propose one kind.
+the refusal every kind gives first, of a person's own proposal. Each kind has a report of its own.
+What the operator's pages show of a kind is the interface's, not the core's: each kind has its
+pages in `interfaces/operator_web/kinds/`, chosen by the name an operation is stored under. They
+show its request, what it made, how it is settled, and the names of its report. What an action led
+to comes back from the core with the name of the kind it was routed to (`Routed`), so its page
+reads nothing once the action is recorded. Every kind's
+pages still render the one outcome and queue entry the kinds share, and the agent's tools propose
+one kind.
 
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |

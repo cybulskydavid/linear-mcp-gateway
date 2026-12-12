@@ -1,6 +1,7 @@
 """The operator's pages: sign in with the organization's account, review, decide, see the outcome.
 
-This module routes requests. `session` knows who is asking, and `views` what they are shown. A
+This module routes requests. `session` knows who is asking, `views` what they are shown, and
+`kinds` what is shown of each kind of operation, chosen by the name an operation is stored under. A
 form is acted on only with the session's own token, so another site cannot submit a decision
 through the operator's browser.
 """
@@ -16,12 +17,13 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import Response
 from pydantic import ValidationError
 
+from proxy.core.kinds import ByKind
 from proxy.core.operation import readable_request
 from proxy.core.paging import parse_queue_cursor
 from proxy.core.service import ProxyService
 from proxy.errors import AuthorizationError, ProposalNotFound, ProxyError
 from proxy.identity.oidc import OidcClient, OidcError, OperatorPrincipal, pkce_pair
-from proxy.interfaces.operator_web import views
+from proxy.interfaces.operator_web import kinds, views
 from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.operator_web.session import (
     OperatorSessions,
@@ -33,7 +35,7 @@ from proxy.models import (
     PENDING_QUEUE_DEFAULT,
     ApprovalDecision,
     ClosingDecision,
-    LinearIssue,
+    MadeT,
     ReconciliationDecision,
 )
 from proxy.persistence import StoredOperation, Unfinished
@@ -71,16 +73,17 @@ def _unjustified(who: str) -> Response:
 def register_operator_pages(
     app: FastAPI,
     *,
-    service: ProxyService[LinearIssue],
+    service: ProxyService[MadeT],
     settings: ProxySettings,
     oidc: OidcClient,
-    actions: OperatorActions,
+    actions: OperatorActions[MadeT],
 ) -> None:
-    """Add the sign-in and decision pages, served under `/operator`."""
+    """Add the sign-in and decision pages, served under `/operator`, which show an operation of
+    each kind by that kind's pages."""
     sessions = OperatorSessions(settings)
     _register_sign_in(app, sessions, oidc)
-    _register_review(app, sessions, service)
-    _register_decisions(app, sessions, actions)
+    _register_review(app, sessions, service, kinds.KIND_PAGES)
+    _register_decisions(app, sessions, actions, kinds.KIND_PAGES)
 
 
 def _register_sign_in(app: FastAPI, sessions: OperatorSessions, oidc: OidcClient) -> None:
@@ -139,20 +142,38 @@ def _register_sign_in(app: FastAPI, sessions: OperatorSessions, oidc: OidcClient
 
 
 def _register_review(  # noqa: C901 - one branch per review page; to split in step 9
-    app: FastAPI, sessions: OperatorSessions, service: ProxyService[LinearIssue]
+    app: FastAPI,
+    sessions: OperatorSessions,
+    service: ProxyService[MadeT],
+    pages: ByKind[views.KindPages[Any]],
 ) -> None:
     """The pages that only show: the queue, the unfinished operations, and one proposal."""
+    # The services an operation may have reached, as people know them.
+    reached = " or ".join(
+        sorted({execution.kind.integration_name for execution in service.executions})
+    )
 
-    def readable(operation: StoredOperation) -> dict[str, Any] | None:
-        """The operation's stored request, if its own kind here can read it."""
-        execution = service.executions.get(operation)
-        return None if execution is None else readable_request(operation, execution.kind)
+    def shown(operation: StoredOperation) -> tuple[views.KindPages[Any], dict[str, Any]] | None:
+        """The pages of the operation's own kind, with its stored request, if that kind here can
+        read it."""
+        execution, kind_pages = service.executions.get(operation), pages.get(operation)
+        if execution is None or kind_pages is None:
+            return None
+        request = readable_request(operation, execution.kind)
+        return None if request is None else (kind_pages, request)
+
+    def listed(operation: StoredOperation) -> str | None:
+        """What a list calls the operation, by its own kind; None if that kind cannot read it."""
+        found = shown(operation)
+        return None if found is None else found[0].listed(found[1])
 
     def unfinished(which: Unfinished, after: str | None = None) -> str:
         operations, next_after = service.decisions.unfinished_operations(
             which, limit=PENDING_QUEUE_DEFAULT, after=after
         )
-        return views.unfinished(which, [(o, readable(o)) for o in operations], next_after)
+        return views.unfinished(
+            which, [(o, listed(o)) for o in operations], next_after, reached=reached
+        )
 
     @app.get("/operator", include_in_schema=False)
     def queue(request: Request, after: str | None = None) -> Response:
@@ -185,7 +206,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
         since = datetime.now(UTC) - timedelta(days=days)
         return views.page(
             "How decisions went",
-            views.summaries(service.decisions.decision_summaries(since=since))
+            views.summaries(service.decisions.decision_summaries(since=since), pages)
             + views.BACK_TO_QUEUE
             + views.sign_out(principal),
             who=principal.name,
@@ -214,8 +235,8 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
             proposal = service.decisions.inspect_approval(approval_request_id)
         except ProposalNotFound:
             return views.page("Proposal not found", "", status_code=404, who=principal.name)
-        stored = readable(proposal)
-        if stored is None:
+        found = shown(proposal)
+        if found is None:
             return views.page(
                 "Proposal",
                 "<p>The stored request cannot be read, so nothing can be done with this proposal: "
@@ -223,7 +244,8 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
                 + views.BACK_TO_QUEUE,
                 who=principal.name,
             )
-        details = views.proposal_details(proposal, stored)
+        kind_pages, stored = found
+        details = kind_pages.details(proposal, stored)
         # Read once: it changes by itself when the proposal expires.
         status = proposal.status
         standing, objection = None, None
@@ -236,6 +258,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
         forms = views.decision_forms(
             proposal,
             principal,
+            pages=kind_pages,
             approval_request_id=approval_request_id,
             status=status,
             standing=standing,
@@ -246,8 +269,14 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
         )
 
 
-def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: OperatorActions) -> None:  # noqa: C901 - one branch per decision; to split in step 9
-    """The forms that change something."""
+def _register_decisions(  # noqa: C901 - one branch per decision; to split in step 9
+    app: FastAPI,
+    sessions: OperatorSessions,
+    actions: OperatorActions[MadeT],
+    pages: ByKind[views.KindPages[Any]],
+) -> None:
+    """The forms that change something, and what each led to, as the pages of the kind the action
+    was routed to show it: every kind the gateway acts on has its pages."""
 
     def acting(principal: OperatorPrincipal) -> dict[str, str]:
         return {"approver_id": sessions.filed_under(principal), "approver_name": principal.name}
@@ -272,11 +301,12 @@ def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: Opera
             return _unjustified(principal.name)
         act = actions.approve if decision == "approve" else actions.reject
         try:
-            result = await act(approval_request_id, decision=verdict, **acting(principal))
+            routed = await act(approval_request_id, decision=verdict, **acting(principal))
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
         title = "Approved" if decision == "approve" else "Rejected"
-        return views.page(title, views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name)
+        shown = views.outcome(routed.result, pages.named(routed.kind))
+        return views.page(title, shown + views.BACK_TO_QUEUE, who=principal.name)
 
     @app.post("/operator/proposals/{approval_request_id}/reconcile", include_in_schema=False)
     async def reconcile(
@@ -298,14 +328,13 @@ def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: Opera
                 who=principal.name,
             )
         try:
-            result = await actions.reconcile(
+            settled = await actions.reconcile(
                 approval_request_id, decision=decision, **acting(principal)
             )
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
-        return views.page(
-            "Settled", views.settled(result) + views.BACK_TO_QUEUE, who=principal.name
-        )
+        shown = pages.named(settled.kind).settled(settled.result)
+        return views.page("Settled", shown + views.BACK_TO_QUEUE, who=principal.name)
 
     @app.post("/operator/proposals/{approval_request_id}/close", include_in_schema=False)
     async def close(
@@ -322,9 +351,10 @@ def _register_decisions(app: FastAPI, sessions: OperatorSessions, actions: Opera
         except ValidationError:
             return _unjustified(principal.name)
         try:
-            result = await actions.close(
+            closed = await actions.close(
                 approval_request_id, decision=decision, **acting(principal)
             )
         except ProxyError as exc:
             return _refused(exc, approval_request_id, principal.name)
-        return views.page("Closed", views.outcome(result) + views.BACK_TO_QUEUE, who=principal.name)
+        shown = views.outcome(closed.result, pages.named(closed.kind))
+        return views.page("Closed", shown + views.BACK_TO_QUEUE, who=principal.name)

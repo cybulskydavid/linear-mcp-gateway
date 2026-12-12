@@ -68,15 +68,6 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
         """The service it reaches, whose hold every replica shares."""
 
     @property
-    def title(self) -> str:
-        """What operators call the kind, such as `Creating Linear issues`: the heading of its
-        report."""
-
-    @property
-    def carried_out_label(self) -> str:
-        """What its report calls the kind's operations carried out, such as `Issues created`."""
-
-    @property
     def integration_name(self) -> str:
         """That service as people know it, such as `Linear`: what the agent and operators are told
         could not be reached."""
@@ -179,6 +170,16 @@ class ListsProposals(Protocol[QueuedT_co]):
 
 # A part of the core that acts on one kind's operations, such as its execution or its settlement.
 PartT = TypeVar("PartT")
+RoutedT_co = TypeVar("RoutedT_co", covariant=True)
+
+
+@dataclass(frozen=True)
+class Routed(Generic[RoutedT_co]):
+    """What the part of an operation's own kind returned, with the name of that kind, which chose
+    the part: whoever shows the result knows its kind without reading the operation again."""
+
+    kind: str
+    result: RoutedT_co
 
 
 class ByKind(Generic[PartT]):

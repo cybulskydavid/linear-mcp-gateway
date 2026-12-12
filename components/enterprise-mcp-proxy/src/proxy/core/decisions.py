@@ -15,7 +15,7 @@ from opentelemetry import trace
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind, ListsProposals
+from proxy.core.kinds import ByKind, ListsProposals, Routed
 from proxy.core.operation import (
     created,
     is_served,
@@ -100,10 +100,9 @@ _NOT_CARRIED_OUT: dict[type, str] = {
 
 
 class KindReport(NamedTuple):
-    """One kind's report, with what operators call the kind and what it carries out."""
+    """One kind's report, under the kind's name."""
 
-    title: str
-    carried_out_label: str
+    kind: str
     summary: DecisionSummary
 
 
@@ -131,9 +130,8 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         self._queue = queue
 
     def report(self, *, since: datetime) -> KindReport:
-        """The kind's report on its proposals made from `since` until now, with its names."""
-        kind = self.execution.kind
-        return KindReport(kind.title, kind.carried_out_label, self.decision_summary(since=since))
+        """The kind's report on its proposals made from `since` until now."""
+        return KindReport(self.execution.kind.name, self.decision_summary(since=since))
 
     def queued(self, operation: StoredOperation) -> QueuedT | None:
         """The operation as the queue lists it; None if its stored request cannot be read."""
@@ -337,7 +335,7 @@ class Decisions(Generic[MadeT, QueuedT]):
         return self._decisions.named(kind).decision_summary(since=since)
 
     def decision_summaries(self, *, since: datetime) -> list[KindReport]:
-        """Each kind's report on its proposals made from `since` until now, with its names."""
+        """Each kind's report on its proposals made from `since` until now."""
         return [part.report(since=since) for part in self._decisions]
 
     def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
@@ -423,7 +421,13 @@ class Decisions(Generic[MadeT, QueuedT]):
 
     def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.carry_out`, by the operation's kind."""
-        return self._of(approval_request_id).carry_out(approval_request_id)
+        return self.carry_out_routed(approval_request_id).result
+
+    def carry_out_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`carry_out`, with the name of the kind that carried it out."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).carry_out(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
 
     def reject(
         self,
@@ -443,7 +447,13 @@ class Decisions(Generic[MadeT, QueuedT]):
 
     def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.approval_status`, by the operation's kind."""
-        return self._of(approval_request_id).approval_status(approval_request_id)
+        return self.approval_status_routed(approval_request_id).result
+
+    def approval_status_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`approval_status`, with the name of the kind that told it."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).approval_status(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
 
     def _of(self, approval_request_id: str) -> OperatorDecisions[MadeT, QueuedT]:
         """The decisions of the operation's kind; refuses an unknown operation, then one of a kind

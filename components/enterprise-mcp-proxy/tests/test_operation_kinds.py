@@ -6,9 +6,11 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import anyio
@@ -20,21 +22,33 @@ from proxy.background.resumption import ApprovalResumer
 from proxy.core.audit import OperationEvents
 from proxy.core.decisions import Decisions, OperatorDecisions
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind
+from proxy.core.kinds import ByKind, Routed
 from proxy.core.operation import OTHER_KIND, identify
-from proxy.core.settlement import OperationSettlement
+from proxy.core.settlement import OperationSettlement, Settlements
 from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
+from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.operation_identity import operation_description
 from proxy.interfaces import mcp_layer
+from proxy.interfaces.operator_web import kinds as operator_kinds
 from proxy.interfaces.operator_web import views
-from proxy.models import ApprovalDecision, ClosingDecision, ReconciliationDecision
+from proxy.interfaces.operator_web.actions import OperatorActions
+from proxy.interfaces.operator_web.kinds.create_linear_issue import CreationPages
+from proxy.models import (
+    ApprovalDecision,
+    ClosingDecision,
+    LinearIssue,
+    ReconciliationDecision,
+    ReconciliationOutcome,
+)
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
-from proxy.persistence import StoredOperation
+from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
     OPERATOR_ID,
+    TEAM_ID,
     add_event,
     agent_client,
     approve_without_executing,
@@ -44,6 +58,7 @@ from support.gateway_helpers import (
     decide,
     for_source,
     gateway_settings,
+    linear_holding,
     operator_approve,
     proposal_payload,
     propose,
@@ -387,6 +402,22 @@ class _OtherKindsDecisions:
         self.asked.append(("status", approval_request_id))
         return "ticket status"
 
+    def carry_out(self, approval_request_id: str) -> str:
+        self.asked.append(("carry_out", approval_request_id))
+        return "ticket carried out"
+
+
+class _OtherKindsSettlement:
+    """Another kind's settlement, as the operators' settlements see it: what it was asked, and a
+    plain answer to it."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str]] = []
+
+    def reconcile(self, *, approval_request_id: str, **_: object) -> str:
+        self.asked.append(("reconcile", approval_request_id))
+        return "ticket settled"
+
 
 @pytest.mark.named_runs
 def test_two_kinds_share_one_queue_and_each_decides_its_own(
@@ -431,10 +462,65 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
     assert decisions.approval_status(first).status == "pending_approval"
 
 
+@pytest.mark.named_runs
+def test_what_an_action_led_to_is_named_by_the_kind_that_acted(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes two creations, loses Linear's answer to the second once approved, and files the
+    second under another kind of operation. Then puts the operators' decisions and settlements
+    together for both kinds, and carries out, tells and settles through them.
+
+    Checks each answer comes from the operation's own kind and is named by it: the other kind's
+    carrying out, status and settlement by the other kind, and the creation's status by the
+    creation. A page shows each answer by the kind it is named by.
+    """
+    first = propose(client, run_id="run-one")
+    second = propose(client, run_id="run-two")
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        decide(client, second)
+    _of_another_kind(tmp_path, second)
+    service = service_of(client)
+    other = _OtherKindsDecisions()
+    creation = OperatorDecisions(
+        settings=service.settings,
+        store=service.store,
+        execution=service.execution,
+        queue=service.execution.kind,
+    )
+    decisions = Decisions(
+        store=service.store,
+        decisions=ByKind({"create_linear_issue": creation, ANOTHER_KIND: other}),
+    )
+    settling = _OtherKindsSettlement()
+    settlements = Settlements(store=service.store, settlements=ByKind({ANOTHER_KIND: settling}))
+
+    carried = decisions.carry_out_routed(second)
+    status = decisions.approval_status_routed(second)
+    settled = settlements.reconcile_routed(
+        approval_request_id=second,
+        decision=ReconciliationDecision(issue_id=None),
+        approver_id=OPERATOR_ID,
+    )
+    own = decisions.approval_status_routed(first)
+
+    assert carried == Routed(ANOTHER_KIND, "ticket carried out")
+    assert status == Routed(ANOTHER_KIND, "ticket status")
+    assert settled == Routed(ANOTHER_KIND, "ticket settled")
+    assert own.kind == "create_linear_issue" and own.result.status == "pending_approval"
+    assert other.asked == [("carry_out", second), ("status", second)]
+    assert settling.asked == [("reconcile", second)]
+
+
 class _FilingTickets(CreateLinearIssue):
-    """Another kind of operation, made as the creation is, under names of its own."""
+    """Another kind of operation, made as the creation is, under a name of its own."""
 
     name = ANOTHER_KIND
+
+
+class _FilingTicketsPages(CreationPages):
+    """The other kind's operator pages, made as the creation's are, which call it by names of
+    their own."""
+
     title = "Filing tickets"
     carried_out_label = "Tickets filed"
 
@@ -443,7 +529,7 @@ class _FilingTickets(CreateLinearIssue):
 def test_each_kind_reports_what_it_carried_out_under_its_own_names(client: TestClient) -> None:
     """Carries a creation out through the gateway, and stores another kind's events: two
     proposals, one carried out. Then puts the operators' decisions together for both kinds,
-    reports them, and renders the summary page's sections.
+    reports them, and renders the summary page's sections with each kind's pages.
 
     Checks each kind's report counts its own proposals and what it carried out, and that the page
     shows each under its title, with the kind's own name for what it carried out.
@@ -468,11 +554,12 @@ def test_each_kind_reports_what_it_carried_out_under_its_own_names(client: TestC
     decisions = Decisions(store=service.store, decisions=ByKind(parts))
 
     reports = decisions.decision_summaries(since=datetime.now(UTC) - timedelta(days=1))
-    page = views.summaries(reports)
+    pages = ByKind({"create_linear_issue": CreationPages(), ANOTHER_KIND: _FilingTicketsPages()})
+    page = views.summaries(reports, pages)
 
-    assert [(r.title, r.summary.proposals, r.summary.carried_out) for r in reports] == [
-        ("Creating Linear issues", 1, 1),
-        ("Filing tickets", 2, 1),
+    assert [(r.kind, r.summary.proposals, r.summary.carried_out) for r in reports] == [
+        ("create_linear_issue", 1, 1),
+        (ANOTHER_KIND, 2, 1),
     ]
     creation, filing = page.split("<h2>Filing tickets</h2>")
     assert "<h2>Creating Linear issues</h2>" in creation
@@ -722,3 +809,211 @@ def test_a_renamed_tool_keeps_its_approvals_and_its_report(tmp_path: Path) -> No
     assert retried["status"] == "ok" and retried["idempotent_replay"] is True
     assert _stored_kind(settings, approval_id) == "create_linear_issue"
     assert (summary.proposals, summary.approved, summary.carried_out) == (1, 1, 1)
+
+
+def test_every_kind_the_gateway_carries_out_has_its_operator_pages(client: TestClient) -> None:
+    """Reads the kinds of operation the gateway carries out.
+
+    Checks the operator's pages have each kind's own, by its name.
+    """
+    names = [execution.kind.name for execution in service_of(client).executions]
+
+    assert names == ["create_linear_issue"]
+    assert all(isinstance(operator_kinds.KIND_PAGES.named(name), CreationPages) for name in names)
+
+
+class _MarkedPages(CreationPages):
+    """The creation's operator pages with each part marked, to show where a page took it from."""
+
+    title = "Marked kind"
+    carried_out_label = "Marked carried out"
+    approve_label = "Marked approval"
+
+    def listed(self, request: Mapping[str, Any]) -> str:
+        return "Marked listed"
+
+    def details(self, proposal: StoredOperation, request: Mapping[str, Any]) -> str:
+        return "<p>Marked details</p>"
+
+    def made(self, made: LinearIssue) -> str:
+        return f"<p>Marked made {made.issue_id}</p>"
+
+    def settled(self, result: ReconciliationOutcome) -> str:
+        return f"<p>Marked settled {result.issue_id}</p>"
+
+    def settling(self, form: views.FormFor) -> str:
+        return "<p>Marked settling</p>" + form("reconcile", "<button>Settle</button>")
+
+
+@pytest.mark.named_runs
+def test_each_page_shows_what_is_the_kinds_own_as_its_pages_do(tmp_path: Path) -> None:
+    """Gives the creation marked operator pages, after another kind's. Then proposes three
+    creations: approves the first from its page, leaves the second approved and not carried out,
+    and the third with an unknown outcome, which it settles.
+
+    Checks each page takes what is the kind's own from the kind's pages: a proposal's details and
+    approval button, what an approval made, what the lists call an operation, the report's names,
+    the ways to settle an operation, and what settling led to.
+    """
+    marked = ByKind({ANOTHER_KIND: _FilingTicketsPages(), "create_linear_issue": _MarkedPages()})
+    with (
+        patch.object(operator_kinds, "KIND_PAGES", marked),
+        agent_client(gateway_settings(tmp_path)) as client,
+    ):
+        created = propose(client, run_id="run-created")
+        waiting = propose(client, run_id="run-waiting")
+        unknown = propose(client, run_id="run-unknown")
+        approved = decide(client, created).text
+        proposal = client.get(f"/operator/proposals/{unknown}").text
+        approve_without_executing(tmp_path, waiting)
+        queue = client.get("/operator").text
+        summary = client.get("/operator/summary").text
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            operator_approve(client, unknown)
+        settling = client.get(f"/operator/proposals/{unknown}").text
+        operation = stored(client, unknown)
+        ours = AdapterIssue(
+            issue_id="MOCK-9",
+            title=proposal_payload()["title"],
+            priority=1,
+            uuid=operation.target_id,
+            url="https://linear.app/example/issue/MOCK-9",
+            team_id=TEAM_ID,
+            description=operation_description(
+                proposal_payload()["description"], operation.idempotency_key
+            ),
+        )
+        with patch.object(MockLinearAdapter, "get_issue", return_value=ours):
+            settled = reconcile(client, unknown, issue_id="MOCK-9")
+
+    assert "<p>Marked details</p>" in proposal and ">Marked approval</button>" in proposal
+    assert "<p>Marked made " in approved
+    assert _listed_as(queue, waiting) == "Marked listed"
+    assert "<h2>Marked kind</h2>" in summary and "<th>Marked carried out</th>" in summary
+    assert "<p>Marked settling</p>" in settling
+    assert settled.status_code == 200 and "<p>Marked settled MOCK-9</p>" in settled.text
+
+
+# What each action's page shows once it is recorded, and the state it leaves the operation in.
+_LED_TO = {
+    "approve": ("<p>State: <strong>completed</strong></p>", "completed"),
+    "reject": ("<p>State: <strong>rejected</strong></p>", "rejected"),
+    "reconcile": ("<p>The operation created MOCK-9, and is closed.</p>", "completed"),
+    "close": ("<p>State: <strong>closed</strong></p>", "closed"),
+}
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("action", list(_LED_TO))
+def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is_recorded(
+    client: TestClient, tmp_path: Path, action: str
+) -> None:
+    """Approves or rejects a proposal from its page, or loses Linear's answer to an approved one,
+    claimed long enough ago, and settles it against its issue or closes it. Reading an operation
+    fails once the action has returned what it led to.
+
+    Checks the page shows what the action led to, and the operation is left so. A page that read
+    the operation once the action was recorded would report a failure for a decision that stands,
+    and refuse its retry.
+    """
+    approval_id = propose(client)
+    if action in ("reconcile", "close"):
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            decide(client, approval_id)
+        change_state(
+            gateway_settings(tmp_path),
+            "UPDATE operations SET used_at = '2026-01-01T00:00:00+00:00'",
+        )
+    operation = stored(client, approval_id)
+    ours = AdapterIssue(
+        issue_id="MOCK-9",
+        title=proposal_payload()["title"],
+        priority=1,
+        uuid=operation.target_id,
+        url="https://linear.app/example/issue/MOCK-9",
+        team_id=TEAM_ID,
+        description=operation_description(
+            proposal_payload()["description"], operation.idempotency_key
+        ),
+    )
+    recorded: list[str] = []
+    read = ProxyStore.get_proposal
+    act = getattr(OperatorActions, action)
+
+    def read_until_recorded(self: Any, approval_request_id: str) -> StoredOperation | None:
+        if recorded:
+            raise RuntimeError("the operation was read once the action on it was recorded")
+        return read(self, approval_request_id)
+
+    async def act_and_note(self: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await act(self, *args, **kwargs)
+        recorded.append(action)
+        return result
+
+    with (
+        patch.object(ProxyStore, "get_proposal", read_until_recorded),
+        patch.object(OperatorActions, action, act_and_note),
+        patch.object(
+            MockLinearAdapter, "get_issue", linear_holding(*([ours] if action != "close" else []))
+        ),
+    ):
+        if action == "reconcile":
+            page = reconcile(client, approval_id, issue_id="MOCK-9")
+        elif action == "close":
+            page = close(client, approval_id)
+        else:
+            page = decide(client, approval_id, reject=action == "reject")
+
+    shows, state = _LED_TO[action]
+    assert recorded == [action]
+    assert page.status_code == 200 and shows in page.text, page.text
+    assert stored(client, approval_id).state.value == state
+
+
+# The refusal each action gives an id no operation has.
+_NO_OPERATION = {
+    "approve": "<p>Unknown proposal</p>",
+    "reject": "<p>Unknown proposal</p>",
+    "reconcile": "<p>Only executing or unknown operations can be reconciled</p>",
+    "close": "<p>Only executing or unknown operations can be closed</p>",
+}
+
+
+@pytest.mark.parametrize("action", list(_NO_OPERATION))
+def test_an_action_on_an_id_no_operation_has_is_refused_as_that_action_refuses_it(
+    client: TestClient, action: str
+) -> None:
+    """Approves, rejects, reconciles and closes, from the operator's pages, an id no operation has.
+
+    Checks each is refused with that action's own reason.
+    """
+    missing = "00000000-0000-4000-8000-000000000999"
+    if action == "reconcile":
+        page = reconcile(client, missing)
+    elif action == "close":
+        page = close(client, missing)
+    else:
+        page = decide(client, missing, reject=action == "reject")
+
+    assert page.status_code == 409 and _NO_OPERATION[action] in page.text, page.text
+
+
+@pytest.mark.named_runs
+def test_the_operations_to_settle_are_listed_as_sent_to_the_services_their_kinds_reach(
+    tmp_path: Path,
+) -> None:
+    """Names the creation's service Tracker, then leaves a creation with an unknown outcome.
+
+    Checks the operators' list of operations to settle says they were sent to Tracker, the
+    service as its kind names it.
+    """
+    with (
+        patch.object(CreateLinearIssue, "integration_name", "Tracker"),
+        agent_client(gateway_settings(tmp_path)) as client,
+    ):
+        unknown = propose(client)
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            operator_approve(client, unknown)
+        queue = client.get("/operator").text
+
+    assert "<h2>Operations to settle</h2>" in queue and "<th>Sent to Tracker</th>" in queue
