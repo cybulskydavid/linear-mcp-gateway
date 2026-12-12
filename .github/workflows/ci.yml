@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # Each test creates databases of its own on this server and drops them afterwards.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: proxy
+          POSTGRES_PASSWORD: test
+        ports:
+          - 127.0.0.1:55432:5432
+        # Over TCP: while the image initialises, a temporary server answers on the socket only, so
+        # a check there can pass before the server the tests connect to is listening.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U proxy -d postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The whole history, so the pull request can be compared with the branch it is for.
+          fetch-depth: 0
+      - name: Released migrations are not changed
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+          REVISIONS: components/enterprise-mcp-proxy/src/proxy/migrations/versions/
+        # A revision the target branch has may already have run against a database. A change to
+        # the schema is a new revision.
+        run: |
+          changed=$(git diff --name-only --diff-filter=DMRT "origin/${BASE}...HEAD" -- "${REVISIONS}")
+          if [[ -n "${changed}" ]]; then
+            echo "::error::These revisions are on ${BASE} already; add a new revision instead:"
+            echo "${changed}"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Check hooks
+        run: uv run --frozen pre-commit run --all-files
+      - name: Run tests
+        env:
+          MCP_TEST_DATABASE_URL: postgresql://proxy:test@127.0.0.1:55432/postgres
+        run: uv run --frozen pytest --cov=components --cov-report=xml
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

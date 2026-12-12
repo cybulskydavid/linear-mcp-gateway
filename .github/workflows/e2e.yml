@@ -1,0 +1,166 @@
+name: E2E
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, to catch drift the lockfile does not cover: the base image's own updates, and the
+    # base and uv tags pinned in the Dockerfile.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The governed flow is exercised by the pytest suite in the CI workflow, which drives a real
+  # proxy with a real MCP client. This job covers the standalone image as a deployment runs it:
+  # PostgreSQL, a migration job, then the gateway.
+  proxy-image:
+    name: Proxy image migrates, starts and guards its endpoints
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build proxy image
+        run: docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:ci .
+      - name: Gateway refuses an unmigrated database, then starts on a migrated one
+        run: |
+          # Throwaway credentials that exist only for this job.
+          database_password="$(openssl rand -hex 24)"
+          gateway_password="$(openssl rand -hex 24)"
+          owner_url="postgresql://proxy:${database_password}@postgres:5432/proxy"
+          database_url="postgresql://gateway:${gateway_password}@postgres:5432/proxy"
+          docker network create e2e
+          docker run -d --name postgres --network e2e \
+            -e POSTGRES_DB=proxy -e POSTGRES_USER=proxy -e POSTGRES_PASSWORD="$database_password" \
+            postgres:17
+          # Over TCP: while the image initializes the database, a temporary server answers on the
+          # Unix socket alone, before the database `proxy` exists.
+          ready=""
+          for attempt in $(seq 1 30); do
+            if docker exec postgres pg_isready -h 127.0.0.1 -p 5432 -U proxy -d proxy -t 2; then
+              ready=yes
+              break
+            fi
+            sleep 1
+          done
+          if [ -z "$ready" ]; then
+            echo "PostgreSQL did not accept connections over TCP in time" >&2
+            docker logs postgres >&2
+            exit 1
+          fi
+          docker exec postgres psql -v ON_ERROR_STOP=1 -U proxy -d proxy \
+            -c "CREATE ROLE gateway LOGIN PASSWORD '${gateway_password}'"
+
+          # Nothing the gateway calls at startup is reached: the issuer is read on the first
+          # request, and Linear only when there is something to carry out.
+          cat > proxy.env <<EOF
+          MCP_PUBLIC_BASE_URL=http://127.0.0.1:8000
+          MCP_DATABASE_URL=${database_url}
+          MCP_OAUTH_ISSUER=https://sso.example.invalid/realms/ci
+          MCP_OIDC_CLIENT_ID=linear-gateway
+          MCP_OIDC_CLIENT_SECRET=$(openssl rand -hex 24)
+          MCP_OPERATOR_SESSION_SECRET=$(openssl rand -hex 24)
+          MCP_REQUEST_STATE_SECRET=$(openssl rand -hex 24)
+          LINEAR_TEAM_ID=00000000-0000-4000-8000-000000000000
+          LINEAR_CLIENT_ID=ci
+          LINEAR_CLIENT_SECRET=$(openssl rand -hex 24)
+          EOF
+
+          # Before the migration the gateway refuses to start, and says what to run.
+          if docker run --rm --network e2e --env-file proxy.env enterprise-mcp-proxy:ci \
+              > unmigrated.log 2>&1; then
+            echo "The gateway started on a database without its schema" >&2
+            exit 1
+          fi
+          grep -q "proxy.admin migrate" unmigrated.log
+
+          docker run --rm --network e2e -e MCP_MIGRATION_DATABASE_URL="$owner_url" \
+            -e MCP_DATABASE_URL="$database_url" enterprise-mcp-proxy:ci python -m proxy.admin migrate
+          docker run --rm --network e2e -e MCP_DATABASE_URL="$database_url" \
+            enterprise-mcp-proxy:ci python -m proxy.admin check
+
+          # The gateway's role can only add to the audit trail.
+          for statement in "UPDATE run_events SET caller_id = 'x'" "DELETE FROM past_proposals"; do
+            if docker exec -e PGPASSWORD="$gateway_password" postgres \
+                psql -h 127.0.0.1 -U gateway -d proxy -c "$statement" > denied.log 2>&1; then
+              echo "The gateway's role ran: $statement" >&2
+              exit 1
+            fi
+            grep -q "permission denied" denied.log
+          done
+
+          docker run -d --name proxy --network e2e -p 127.0.0.1:8000:8000 \
+            --env-file proxy.env enterprise-mcp-proxy:ci
+          rm proxy.env
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then
+              break
+            fi
+            sleep 1
+          done
+
+          # No credential is 401 with a challenge that names the protected resource's metadata.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/meta)" = "401"
+          curl -s -D - -o /dev/null http://127.0.0.1:8000/meta \
+            | grep -qi 'www-authenticate: Bearer.*resource_metadata='
+          curl -fsS http://127.0.0.1:8000/.well-known/oauth-protected-resource/mcp \
+            | grep -q '"authorization_servers":\["https://sso.example.invalid/realms/ci"\]'
+          # The operator's pages send anybody without a session to sign in, and back after it.
+          test "$(curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:8000/operator)" \
+            = "http://127.0.0.1:8000/operator/login?next=/operator"
+
+          # A stop runs the application's shutdown, which closes the store and flushes the spans,
+          # rather than ending in a kill when the grace period runs out.
+          docker stop --time 60 proxy
+          docker logs proxy 2>&1 | grep -q "Application shutdown complete"
+      - name: Proxy logs
+        if: failure()
+        run: |
+          cat unmigrated.log || true
+          docker logs proxy || true
+
+  keycloak-oauth:
+    name: Development stack with Keycloak sign-in
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: dev/compose.yaml
+      COMPOSE_PROJECT_NAME: keycloak-oauth-e2e
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install locked client dependencies
+        run: uv sync --locked
+      - name: Start the stack, sign an agent and an operator in
+        run: |
+          # Throwaway credentials that exist only for this job. Linear is never called: the check
+          # only reads the policy and signs in.
+          for name in POSTGRES_PASSWORD GATEWAY_PASSWORD KC_LOCAL_PASSWORD MCP_OIDC_CLIENT_SECRET \
+              DEV_USER_PASSWORD MCP_OPERATOR_SESSION_SECRET MCP_REQUEST_STATE_SECRET \
+              LINEAR_CLIENT_SECRET; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> dev/.env
+          done
+          printf 'LINEAR_TEAM_ID=00000000-0000-4000-8000-000000000000\nLINEAR_CLIENT_ID=ci\n' \
+            >> dev/.env
+          docker compose up --build --wait --wait-timeout 180
+          set -a
+          . dev/.env
+          set +a
+          uv run --frozen python .github/scripts/check_keycloak_oauth.py
+      - name: Compose logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Tear down the stack
+        if: always()
+        run: docker compose down --volumes
