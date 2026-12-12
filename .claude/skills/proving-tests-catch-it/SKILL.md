@@ -44,7 +44,9 @@ Read the failure; a test that fails on an import error proves nothing.
 ## 6. What only the real thing shows
 
 - A migration: up and down on the real engine, from the previous revision with rows in their
-  oldest shape, and an upgrade from the previous release's image to this one.
+  oldest shape; an upgrade from the previous release's image to this one, when there is a
+  previous release; and the restore of a backup taken before the upgrade, which is how a
+  deployment rolls back.
 - A move or split: compare each definition's syntax tree before and after, and anything
   published (schemas, catalogs, pages) byte for byte.
 - A renamed or moved module: search the whole repository, scripts and CI included, not only the
