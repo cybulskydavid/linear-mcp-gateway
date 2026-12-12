@@ -75,7 +75,7 @@ The code is in packages, by what they are responsible for:
 |---|---|
 | `interfaces/` | the boundaries: MCP (`mcp/`: `server.py` authenticates, meters and redacts every call and puts the surface together, `caller.py` who is calling, `errors.py` how a refusal becomes an MCP error, `pause.py` the pause before a creation, and one module for each tool, resource and prompt under `tools/`, `resources/` and `prompts/`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
 | `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing, and keeps the hold Linear's refusals put on agents' calls to it, with the failures that say why nothing was searched (`errors.py`). Each holds what an agent asks of it and gets (`models.py`) |
-| `core/` | the core, which speaks neither HTTP nor MCP: the parts an agent's requests reach, and its reads of the policy and the audit trail (`service.py`, which holds the parts `server.py` puts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the hold an integration's refusal puts on agents' calls and approvals, which an operator's reconciliation does not wait for (`integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events, and the failures its rules define (`errors.py`) |
+| `core/` | the core, which speaks neither HTTP nor MCP: the parts an agent's requests reach, and its reads of the policy and the audit trail (`service.py`, which holds the parts `server.py` puts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the hold an integration's refusal puts on agents' calls and approvals, which an operator's reconciliation and closing do not wait for (`integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events, and the failures its rules define (`errors.py`) |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`), and the failures of telling who is calling (`errors.py`) |
 | `background/` | the gateway's own work: resuming approvals (`resumption.py`) and telling operators what needs them (`notifications.py`) |
 | `integrations/linear/` | Linear: the GraphQL adapter, its application token, how an operation is known there, and an issue as an agent or an operator reads it (`models.py`) |
@@ -88,8 +88,10 @@ At the top are what composes and configures the gateway (`server.py`, `settings.
 commands: `admin.py`, the operator's commands on the database, and `linear_check.py`. A contract
 lives with what owns it: a slice's request and answer in the slice, the core's answers and the
 operators' decisions in the core module that gives them, the MCP layer's `_meta` keys and the REST
-metadata in those interfaces. So does a failure: each package defines those it raises, under
-`ProxyError` in `shared/`, and each interface renders them.
+metadata in those interfaces. So does a refusal: each package defines those it returns to a
+caller, under `ProxyError` in `shared/`, and each interface renders their messages as written.
+A failure the gateway does not anticipate stays out of that hierarchy, and no interface shows
+its message.
 
 The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
 what is below it, `core` on `identity`, `persistence` and `observability`, and none of those on
@@ -98,14 +100,14 @@ and no integration, and no kind of operation imports another. The import contrac
 `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
-### Target layout, before 1.0.0
+### The layout, and why
 
-The packages above grew around one operation, creating a Linear issue, and Linear runs through
-the core. `core/execution.py` calls the Linear adapter, the audit events are named after the
-tool. The schema's names no longer say Linear: an operation's `target_id`, a source case's
-`target_scope`, and `integration_backoff`, one hold per integration, whose row the first hold on
-it adds. Before 1.0.0 the code moves to the layout below. Until a step has landed, the tables above
-describe the code.
+The packages grew around one operation, creating a Linear issue. They are laid out so that another
+operation, or another integration, adds a package and changes no control: the core holds the
+lifecycle once, whatever an operation reaches. The schema's names say nothing of Linear: an
+operation's `target_id`, a source case's `target_scope`, and `integration_backoff`, one hold per
+integration, whose row the first hold on it adds. What a second kind of operation still needs is
+under [Known gaps](#known-gaps).
 
 **Decisions, and why.**
 
@@ -160,7 +162,7 @@ proxy/
   - `IntegrationBusy`;
   - `IntegrationCredentialRefused`;
 
-  any other failure leaves the operation `unknown`, as today;
+  any other failure leaves the operation `unknown`;
 - `find(operation)` and the differences between what was approved and what was found, for
   reconciliation;
 - `made(response)` and `replayed(response)`, read back from the result a completed operation
@@ -214,24 +216,6 @@ kinds share, and the agent's tools propose one kind.
 - The core imports neither `operations` nor `integrations`.
 
 The import contracts in `pyproject.toml` hold the code to this.
-
-**Order.** Each step is a pull request of its own, and no refactor shares one with a change of
-behaviour:
-1. This decision.
-2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
-3. Dropped. It taught an exemption check to follow moved files; that check is gone, and review
-   reads moved exemptions.
-4. Types the checker can follow. It flags four places, in `governance/settlement.py` and
-   `interfaces/mcp_layer.py`, as possibly `None` or of the wrong type; none of them fails at run
-   time, so this changes no behaviour.
-5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
-6. A schema revision with names that say nothing of Linear.
-7. The generic core, and `create_linear_issue` as its first slice.
-8. `search_linear_issues`, and `models.py` split by slice.
-9. The interfaces split by tool.
-10. The final import contracts.
-11. The release: a changelog that names what changed for deployers, such as the removed
-    `read_audit_trail` tool, the `v1.0.0` tag, and how the image is published.
 
 ## Trust boundaries
 
@@ -753,6 +737,22 @@ consolidated version of 27 July 2026.
 
 State them rather than let them be discovered.
 
+- **One kind of operation so far.** The core carries any kind, but what a second needs depends on
+  what it does, so it is decided with it:
+  - its source case: one `source_cases` row binds a case to one operation, whatever its kind, so
+    an update of the issue a case created cannot bind to it as things are;
+  - how resumption shares its time: it goes kind after kind, so one kind's backlog delays the
+    next. A pass per integration keeps one service's delay from another's; kinds that share an
+    integration still need a bounded share of its pass;
+  - a registry that refuses two kinds with one name, and more than one kind whose keys leave out
+    its name (`keyed_by_name`). `server.py` writes each part's kinds by hand, by name, so a
+    repeated name replaces a kind without a word;
+  - the operators' queue, if proposals of kinds a gateway does not serve fill its pages: they are
+    skipped after the page is read. Filtered out in SQL, they would need another place to be
+    seen, since notifications are optional;
+  - the operator's pages and the agent's tools for a kind with its own outcome and queue entry:
+    every kind's pages render the one shape the kinds share today, and the tools propose one
+    kind.
 - **The database's owner can still rewrite the audit trail.** The gateway's role can only add to
   `run_events` and `past_proposals`, a replica refuses to start as a role that could do more, and
   a trigger refuses a change of their rows from anyone else. The role that migrates the schema can
