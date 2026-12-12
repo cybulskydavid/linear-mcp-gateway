@@ -160,23 +160,26 @@ def test_an_operation_of_another_kind_under_the_same_key_is_refused(
     assert stored(client, approval_id) == before
 
 
+@pytest.mark.parametrize("expired", [False, True])
 @pytest.mark.named_runs
 def test_a_reservation_that_finds_another_kinds_operation_is_refused(
-    client: TestClient, tmp_path: Path
+    client: TestClient, tmp_path: Path, expired: bool
 ) -> None:
-    """Proposes a creation, files its operation under another tool and lets its source case go,
-    then has the same request find no operation under its key and reserve one: another kind's
-    operation was stored under the key between the two.
+    """Proposes a creation, files its operation under another tool, expired or not, and lets its
+    source case go, then has the same request find no operation under its key and reserve one:
+    another kind's operation was stored under the key between the two.
 
-    Checks the reservation, which keeps the stored operation, is refused as a conflict. The case is
-    let go so the reservation is what refuses: a case bound to another kind's operation is refused
-    before it.
+    Checks the reservation, which keeps the stored operation where it is, is refused as a conflict:
+    an expired proposal is replaced only by a request of its own kind. The case is let go so the
+    reservation is what refuses: a case bound to another kind's operation is refused before it.
     """
     approval_id = propose(client)
     settings = gateway_settings(tmp_path)
     change_state(
         settings,
-        "UPDATE operations SET tool_name = 'another_tool' WHERE approval_request_id = :approval_id",
+        "UPDATE operations SET tool_name = 'another_tool'"
+        + (", expires_at = now() - interval '1 minute'" if expired else "")
+        + " WHERE approval_request_id = :approval_id",
         approval_id=approval_id,
     )
     change_state(
@@ -342,7 +345,31 @@ def test_request_hash_is_stable(tmp_path: Path, team_id: str, expected: str) -> 
     )
 
     payload = operation_payload(request, settings.linear.team_id)
-    assert identify(payload, caller_id=AGENT_ID).request_hash == expected
+    assert identify(payload, caller_id=AGENT_ID, kind_name=None).request_hash == expected
+
+
+@pytest.mark.named_runs
+def test_a_creation_is_stored_under_the_key_creations_always_had(client: TestClient) -> None:
+    """Proposes the golden request as the agent, through the gateway, and reads the key its
+    operation is stored under.
+
+    Checks it is the pinned value: a creation is keyed as creations were before a kind's name could
+    be part of a key, so the retry of an operation an earlier release stored finds it instead of
+    making a second proposal.
+    """
+    approval_id = propose(
+        client,
+        run_id="run-golden",
+        title="Golden hash title",
+        description="Golden hash description",
+        priority="high",
+        source={"system": "pagerduty", "case_id": "INC-1001"},
+    )
+
+    # SHA-256 of the caller's id and the request's pinned hash (`test_request_hash_is_stable`), one
+    # line apart: how every creation has been keyed.
+    pinned = "a352f142e9d0b9f0d183c9327df3d94bf8387fd4e3bff2c3ee92a689b57dd3e6"
+    assert stored(client, approval_id).idempotency_key == pinned
 
 
 def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
@@ -360,12 +387,16 @@ def test_a_field_left_at_its_default_is_not_hashed(tmp_path: Path) -> None:
     arguments = proposal_payload()
     team_id = settings.linear.team_id
     before = identify(
-        operation_payload(CreateLinearIssueRequest(**arguments), team_id), caller_id=AGENT_ID
+        operation_payload(CreateLinearIssueRequest(**arguments), team_id),
+        caller_id=AGENT_ID,
+        kind_name=None,
     )
 
-    assert identify(operation_payload(Labelled(**arguments), team_id), caller_id=AGENT_ID) == before
+    unlabelled = operation_payload(Labelled(**arguments), team_id)
+    assert identify(unlabelled, caller_id=AGENT_ID, kind_name=None) == before
     labelled = Labelled(**arguments, labels=("payments",))
-    assert identify(operation_payload(labelled, team_id), caller_id=AGENT_ID) != before
+    after = identify(operation_payload(labelled, team_id), caller_id=AGENT_ID, kind_name=None)
+    assert after != before
 
 
 @pytest.mark.named_runs

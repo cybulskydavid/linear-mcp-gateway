@@ -29,8 +29,10 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/create-gateway-role.sh:/docker-entrypoint-initdb.d/create-gateway-role.sh:ro
+    # Over TCP: while the image initialises, and runs the script that creates the gateway's role,
+    # a temporary server answers on the socket only. Checked there, `migrate` could start first.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "proxy", "-d", "proxy"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "proxy", "-d", "proxy"]
       interval: 2s
       timeout: 2s
       retries: 30

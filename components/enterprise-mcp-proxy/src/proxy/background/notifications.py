@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 
@@ -21,7 +22,13 @@ from pydantic import SecretStr
 
 from proxy.core.operation import LONGEST_CALL
 from proxy.observability.outbound import outbound_client, traced_request
-from proxy.persistence import NOTIFICATION_SWEEP_LOCK, Attention, AttentionReason, ProxyStore
+from proxy.persistence import (
+    NOTIFICATION_SWEEP_LOCK,
+    Attention,
+    AttentionReason,
+    AttentionWindow,
+    ProxyStore,
+)
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
@@ -116,21 +123,47 @@ def _concerns_one_message(error: Exception) -> bool:
     )
 
 
+# How an operation of a kind this gateway does not carry out waits, by why it is told.
+_WAITING = {
+    AttentionReason.awaiting_decision: "awaits a decision",
+    AttentionReason.not_executed: "was approved and has not been carried out",
+    AttentionReason.needs_reconciliation: "has an outcome nobody knows",
+}
+
+# An approval that expired before anything carried it out, whatever its kind.
+_EXPIRED = "It expired at {until} and never will be; the agent has to propose it again."
+
+
 def notification_text(attention: Attention, settings: ProxySettings) -> str:
     """What the operator reads: what waits on them, until when, and where to act.
 
-    Built only from what the gateway itself controls: ids, times, its own address. A title,
-    description or source case is the agent's text, and in a chat channel it could mention
-    everyone or show a link that is not what it says; the operator reads those after signing in.
+    Built only from what the gateway itself controls: ids, times, its own address, and the name of
+    the operation's kind. A title, description or source case is the agent's text, and in a chat
+    channel it could mention everyone or show a link that is not what it says; the operator reads
+    those after signing in. An operation of a kind the gateway does not carry out is told as one
+    it does nothing with: no retry, decision or settlement here would reach it. An approval of one
+    that expired is told as expired, as any is: nothing will carry it out.
     """
     approval_id = attention.approval_request_id
     until = attention.expires_at.isoformat() if attention.expires_at else "its expiry"
-    if attention.reason is AttentionReason.awaiting_decision:
+    if not attention.served:
+        what = (
+            f"An operation of a kind this gateway does not carry out ({attention.kind}) "
+            f"{_WAITING[attention.reason]}. "
+        )
+        if attention.reason is AttentionReason.not_executed and attention.expired:
+            what += _EXPIRED.format(until=until)
+        else:
+            what += (
+                "This gateway neither decides, carries out nor settles it, and does not try it "
+                "again; only a gateway that carries out that kind can."
+            )
+    elif attention.reason is AttentionReason.awaiting_decision:
         what = f"A proposal by caller {attention.caller_id} awaits a decision until {until}."
     elif attention.reason is AttentionReason.not_executed:
         what = "An approved proposal has not been carried out, and no issue was created. "
         if attention.expired:
-            what += f"It expired at {until} and never will be; the agent has to propose it again."
+            what += _EXPIRED.format(until=until)
         else:
             what += (
                 "Linear could not be called, or the proposal no longer matches this gateway's "
@@ -151,6 +184,19 @@ def notification_text(attention: Attention, settings: ProxySettings) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Wording:
+    """What the operator reads, from a gateway that carries out `kinds`, the names of its kinds of
+    operation: whether it carries out an operation's kind decides what it is told and under what
+    the notice is recorded."""
+
+    settings: ProxySettings
+    kinds: frozenset[str]
+
+    def text(self, attention: Attention) -> str:
+        return notification_text(attention, self.settings)
+
+
 class AttentionMonitor:
     """Finds the operations waiting on an operator and tells them, once each."""
 
@@ -159,13 +205,13 @@ class AttentionMonitor:
         *,
         store: ProxyStore,
         notifier: WebhookNotifier,
-        settings: ProxySettings,
+        wording: Wording,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         post_gap: float = POST_GAP_SECONDS,
     ) -> None:
         self._store = store
         self._notifier = notifier
-        self._settings = settings
+        self._wording = wording
         self._clock = clock
         self._post_gap = post_gap
         # While the gateway carries out what its last stop cut off, an old approval is not one that
@@ -175,11 +221,15 @@ class AttentionMonitor:
     def due(self, only: str | None = None) -> list[Attention]:
         now = self._clock()
         never = datetime.min.replace(tzinfo=UTC)
-        return self._store.list_needing_attention(
+        window = AttentionWindow(
             now=now,
             unexecuted_before=never if self.resuming else now - UNEXECUTED_GRACE,
             stuck_before=now - STUCK_EXECUTION,
+        )
+        return self._store.list_needing_attention(
+            window,
             limit=SWEEP_LIMIT,
+            kinds=self._wording.kinds,
             only=only,
         )
 
@@ -192,7 +242,7 @@ class AttentionMonitor:
         if attention not in self.due(only=attention.approval_request_id):
             return Delivery.outdated
         try:
-            self._notifier.send(notification_text(attention, self._settings))
+            self._notifier.send(self._wording.text(attention))
         except Exception as exc:  # noqa: BLE001 - a failed webhook is logged, not raised
             # The type and the status say what went wrong. The exception's own text is withheld:
             # an HTTP error quotes the URL, and the URL is the webhook's credential.

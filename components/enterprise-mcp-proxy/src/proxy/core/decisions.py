@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Generic, Literal
+from typing import Any, Generic, Literal, NamedTuple
 
 from opentelemetry import trace
 
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ListsProposals
+from proxy.core.kinds import ByKind, ListsProposals, Routed
 from proxy.core.operation import (
     created,
     is_served,
@@ -99,13 +99,21 @@ _NOT_CARRIED_OUT: dict[type, str] = {
 }
 
 
+class KindReport(NamedTuple):
+    """One kind's report, under the kind's name."""
+
+    kind: str
+    summary: DecisionSummary
+
+
 def _as_utc(moment: datetime) -> datetime:
     """The moment in UTC; one that names no zone is already meant as UTC."""
     return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 class OperatorDecisions(Generic[MadeT, QueuedT]):
-    """The operator's queue, report and decisions. `queue` lists a proposal of its kind."""
+    """One kind's report, the entry of its proposal in the operators' queue, and the decisions on
+    its operations. `queue` lists a proposal of its kind."""
 
     def __init__(
         self,
@@ -121,8 +129,16 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         self.execution = execution
         self._queue = queue
 
+    def report(self, *, since: datetime) -> KindReport:
+        """The kind's report on its proposals made from `since` until now."""
+        return KindReport(self.execution.kind.name, self.decision_summary(since=since))
+
+    def queued(self, operation: StoredOperation) -> QueuedT | None:
+        """The operation as the queue lists it; None if its stored request cannot be read."""
+        return self._queue.queued(operation)
+
     def decision_summary(self, *, since: datetime) -> DecisionSummary:
-        """The pilot's measures for proposals made from `since` until now."""
+        """The pilot's measures for the kind's proposals made from `since` until now."""
         since = _as_utc(since)
         names = self.execution.events
         # One moment for both: a proposal decided between the two reads would be neither open nor
@@ -139,44 +155,6 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
             since=since,
             until=datetime.now(UTC),
         )
-
-    def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
-        """One page of the operator's queue: proposals still open to a decision, oldest first."""
-        position = parse_queue_cursor(after) if after is not None else None
-        # One more than the page tells whether another page follows.
-        waiting = self.store.list_pending_proposals(limit=limit + 1, after=position)
-        proposals = []
-        for operation in waiting[:limit]:
-            queued = self._queue.queued(operation)
-            if queued is None:
-                # One that cannot be read cannot be decided either, and must not hide the others.
-                _logger.error(
-                    "A waiting proposal cannot be read approval_request_id=%s",
-                    operation.approval_request_id,
-                )
-                continue
-            proposals.append(queued)
-        # From what was read and not from what is shown, so a page of unreadable ones leads on.
-        last = waiting[limit - 1] if len(waiting) > limit else None
-        return ProposalQueue[QueuedT](
-            proposals=proposals,
-            next_after=(
-                queue_cursor(last.created_at, str(last.approval_request_id)) if last else None
-            ),
-        )
-
-    def unfinished_operations(
-        self, which: Unfinished, *, limit: int, after: str | None = None
-    ) -> tuple[list[StoredOperation], str | None]:
-        """One page of what was approved and has no result, and where the next one continues."""
-        position = parse_queue_cursor(after) if after is not None else None
-        found = self.store.list_unfinished(which, limit=limit + 1, after=position)
-        page = found[:limit]
-        if len(found) <= limit:
-            return page, None
-        last = page[-1]
-        since = last.approved_at if which == "approved" else last.used_at
-        return page, queue_cursor(since or last.created_at, str(last.approval_request_id))
 
     def inspect_approval(self, approval_request_id: str) -> StoredOperation:
         proposal = self.store.get_proposal(approval_request_id)
@@ -334,3 +312,150 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
             issue=created(proposal, self.execution.kind),
             message=message,
         )
+
+
+class Decisions(Generic[MadeT, QueuedT]):
+    """The operators' one queue, and their decisions and reports, each through the decisions of
+    the operation's own kind.
+
+    Every kind's decisions share what an outcome holds and what a queue entry is: the operator's
+    pages render one of each. An operation stored under a name no kind here has is listed nowhere
+    and decided by nobody, since no kind can say what it would do.
+    """
+
+    def __init__(
+        self, *, store: ProxyStore, decisions: ByKind[OperatorDecisions[MadeT, QueuedT]]
+    ) -> None:
+        self.store = store
+        self._decisions = decisions
+
+    def decision_summary(self, *, since: datetime, kind: str) -> DecisionSummary:
+        """The pilot's measures for the proposals of the kind with this name made from `since`
+        until now."""
+        return self._decisions.named(kind).decision_summary(since=since)
+
+    def decision_summaries(self, *, since: datetime) -> list[KindReport]:
+        """Each kind's report on its proposals made from `since` until now."""
+        return [part.report(since=since) for part in self._decisions]
+
+    def pending_proposals(self, *, limit: int, after: str | None = None) -> ProposalQueue[QueuedT]:
+        """One page of the operators' queue: every kind's proposals still open to a decision,
+        oldest first, each listed by its own kind."""
+        position = parse_queue_cursor(after) if after is not None else None
+        # One more than the page tells whether another page follows.
+        waiting = self.store.list_pending_proposals(limit=limit + 1, after=position)
+        proposals = []
+        for operation in waiting[:limit]:
+            part = self._decisions.get(operation)
+            if part is None:
+                _logger.error(
+                    "A waiting proposal is of a kind of operation this gateway does not have "
+                    "approval_request_id=%s",
+                    operation.approval_request_id,
+                )
+                continue
+            queued = part.queued(operation)
+            if queued is None:
+                # One that cannot be read cannot be decided either, and must not hide the others.
+                _logger.error(
+                    "A waiting proposal cannot be read approval_request_id=%s",
+                    operation.approval_request_id,
+                )
+                continue
+            proposals.append(queued)
+        # From what was read and not from what is shown, so a page of unreadable ones leads on.
+        last = waiting[limit - 1] if len(waiting) > limit else None
+        return ProposalQueue[QueuedT](
+            proposals=proposals,
+            next_after=(
+                queue_cursor(last.created_at, str(last.approval_request_id)) if last else None
+            ),
+        )
+
+    def unfinished_operations(
+        self, which: Unfinished, *, limit: int, after: str | None = None
+    ) -> tuple[list[StoredOperation], str | None]:
+        """One page of what was approved and has no result, and where the next one continues."""
+        position = parse_queue_cursor(after) if after is not None else None
+        found = self.store.list_unfinished(which, limit=limit + 1, after=position)
+        page = found[:limit]
+        if len(found) <= limit:
+            return page, None
+        last = page[-1]
+        since = last.approved_at if which == "approved" else last.used_at
+        return page, queue_cursor(since or last.created_at, str(last.approval_request_id))
+
+    def inspect_approval(self, approval_request_id: str) -> StoredOperation:
+        proposal = self.store.get_proposal(approval_request_id)
+        if proposal is None:
+            raise ProposalNotFound("Unknown proposal")
+        return proposal
+
+    def approve(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> None:
+        """`OperatorDecisions.approve`, by the operation's kind."""
+        proposal = self.inspect_approval(approval_request_id)
+        # Refused as every kind's decisions refuse it first, whatever its kind.
+        if same_person(proposal.caller_id, approver_id):
+            raise OwnProposal()
+        self._decisions.of(proposal).approve(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def objection_to_approval(
+        self, proposal: StoredOperation, approver_id: str
+    ) -> ProxyError | None:
+        """`OperatorDecisions.objection_to_approval`, by the operation's kind."""
+        if same_person(proposal.caller_id, approver_id):
+            return OwnProposal()
+        return self._decisions.of(proposal).objection_to_approval(proposal, approver_id)
+
+    def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
+        """`OperatorDecisions.carry_out`, by the operation's kind."""
+        return self.carry_out_routed(approval_request_id).result
+
+    def carry_out_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`carry_out`, with the name of the kind that carried it out."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).carry_out(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
+
+    def reject(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> None:
+        """`OperatorDecisions.reject`, by the operation's kind."""
+        self._of(approval_request_id).reject(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        )
+
+    def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
+        """`OperatorDecisions.approval_status`, by the operation's kind."""
+        return self.approval_status_routed(approval_request_id).result
+
+    def approval_status_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`approval_status`, with the name of the kind that told it."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).approval_status(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
+
+    def _of(self, approval_request_id: str) -> OperatorDecisions[MadeT, QueuedT]:
+        """The decisions of the operation's kind; refuses an unknown operation, then one of a kind
+        this gateway does not have."""
+        return self._decisions.of(self.inspect_approval(approval_request_id))

@@ -13,7 +13,11 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware, TransportS
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from proxy import __version__
-from proxy.background.notifications import AttentionMonitor, WebhookNotifier
+from proxy.background.notifications import (
+    AttentionMonitor,
+    WebhookNotifier,
+    Wording,
+)
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.service import ProxyService
 from proxy.errors import ProxyError
@@ -154,14 +158,17 @@ def create_app(
             notifier=WebhookNotifier(
                 resolved_settings.notify_webhook_url, transport=notification_transport
             ),
-            settings=resolved_settings,
+            wording=Wording(
+                settings=resolved_settings,
+                kinds=frozenset(execution.kind.name for execution in service.executions),
+            ),
         )
         if resolved_settings.notify_webhook_url is not None
         else None
     )
 
     resumer = ApprovalResumer(
-        execution=service.execution,
+        executions=service.executions,
         limiter=adapter_limiter,
         monitor=monitor,
         interval_seconds=RESUME_INTERVAL_SECONDS,
@@ -171,7 +178,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
-            await anyio.to_thread.run_sync(service.execution.starting)
+            for execution in service.executions:
+                await anyio.to_thread.run_sync(execution.starting)
             # Approvals nothing has executed are carried out in the background, at once and then
             # on a schedule, so a slow Linear delays them and never the gateway's startup. A stop
             # waits for the one in flight, like any other Linear call.

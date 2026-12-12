@@ -323,7 +323,7 @@ def test_an_operator_can_withdraw_an_approval_nothing_has_acted_on(
     assert withdrawal["details"]["withdrew_approval"] == "true"
 
     since = datetime.now(UTC) - timedelta(days=1)
-    summary = service_of(client).decisions.decision_summary(since=since)
+    summary = service_of(client).decisions.decision_summary(since=since, kind="create_linear_issue")
     assert (summary.approved, summary.rejected) == (0, 1)
 
 

@@ -438,6 +438,44 @@ def test_a_refused_credential_keeps_the_approval_for_when_it_is_fixed(tmp_path: 
     assert linear.requests == 3
 
 
+@pytest.mark.parametrize(
+    ("refusal", "lifted"), [("credential_refused", True), ("rate_limited", False)]
+)
+def test_a_starting_gateway_lifts_only_the_hold_its_credential_caused(
+    tmp_path: Path, refusal: str, lifted: bool
+) -> None:
+    """Holds Linear back for an hour after three credential refusals in a row, once for the
+    credential and once for Linear's rate limit, then starts the gateway.
+
+    Checks the start counts credential refusals afresh, lifts the credential's hold, since the
+    gateway may have been given a new credential nobody has refused yet, and keeps the rate
+    limit's, which Linear set.
+    """
+    settings = gateway_settings(tmp_path)
+    until = datetime.now(UTC) + timedelta(hours=1)
+    assert (
+        change_state(
+            settings,
+            "UPDATE integration_backoff SET refusal = :refusal, retry_at = :until, "
+            "credential_refusals = 3 WHERE integration = 'linear'",
+            refusal=refusal,
+            until=until,
+        )
+        == 1
+    )
+
+    with gateway_client(settings):
+        pass
+
+    store = gateway_store(settings)
+    try:
+        held = store.backoff("linear")
+    finally:
+        store.close()
+    assert held.credential_refusals == 0
+    assert (held.refusal, held.retry_at) == ((None, None) if lifted else (refusal, until))
+
+
 @pytest.mark.named_runs
 def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> None:
     """Runs the gateway's pass every thirty seconds for an hour over an approval whose credential

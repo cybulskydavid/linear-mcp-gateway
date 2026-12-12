@@ -10,13 +10,13 @@ from __future__ import annotations
 from typing import Any, Generic, Protocol, TypeVar
 
 from proxy.core.audit import record_event
-from proxy.core.decisions import OperatorDecisions
+from proxy.core.decisions import Decisions, OperatorDecisions
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ListsProposals, OperationKind
+from proxy.core.kinds import ByKind, ListsProposals, OperationKind
 from proxy.core.policy import load_policy
 from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
-from proxy.core.settlement import OperationSettlement
+from proxy.core.settlement import OperationSettlement, Settlements
 from proxy.identity.persons import CallerIdentity
 from proxy.models import (
     AUDIT_TRAIL_PAGE_DEFAULT,
@@ -52,7 +52,9 @@ class ProxyService(Generic[MadeT]):
 
     `proposals`, `decisions`, `execution` and `settlement` share its state. `creation` is the kind
     of operation an approval carries out, `queue` lists its proposals for operators, and `search` is
-    the search an agent runs; `proxy.server` chooses them.
+    the search an agent runs; `proxy.server` chooses them. `executions` holds the execution of each
+    kind, by the kind's name; `settlement` settles a stored operation, and `decisions` decides it
+    and lists it for operators, through its own kind's.
     """
 
     def __init__(
@@ -70,11 +72,24 @@ class ProxyService(Generic[MadeT]):
         self.execution: OperationExecution[
             CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
         ] = OperationExecution(settings=settings, store=store, kind=creation)
-        self.settlement: OperationSettlement[Any] = OperationSettlement(
-            settings=settings, store=store, kind=creation
+        self.executions: ByKind[OperationExecution[Any, Any, Any, Any]] = ByKind(
+            {creation.name: self.execution}
         )
-        self.decisions = OperatorDecisions(
-            settings=settings, store=store, execution=self.execution, queue=queue
+        self.settlement = Settlements(
+            store=store,
+            settlements=ByKind(
+                {creation.name: OperationSettlement(settings=settings, store=store, kind=creation)}
+            ),
+        )
+        self.decisions = Decisions(
+            store=store,
+            decisions=ByKind(
+                {
+                    creation.name: OperatorDecisions(
+                        settings=settings, store=store, execution=self.execution, queue=queue
+                    )
+                }
+            ),
         )
         self.runs = Runs(store)
         self.proposals = ProposalIntake(

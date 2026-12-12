@@ -97,5 +97,5 @@ def summarize(
         decision_seconds_median=nearest_rank(waits, 0.5),
         decision_seconds_p90=nearest_rank(waits, 0.9),
         duplicates_prevented=len(prevented),
-        issues_created=len(proposed.keys() & created),
+        carried_out=len(proposed.keys() & created),
     )

@@ -73,7 +73,7 @@ The code is in packages, by what they are responsible for:
 
 | Package | Responsibility |
 |---|---|
-| `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `actions.py` what they do) |
+| `interfaces/` | the boundaries: MCP (`mcp_layer.py`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
 | `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing |
 | `core/` | the core, which speaks neither HTTP nor MCP: what an agent may ask (`service.py`, which also puts the parts together and is given the search), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`) |
@@ -140,7 +140,7 @@ proxy/
 ```
 
 **`OperationKind`** is what a slice that changes something gives the core:
-- its tool name, and its request, of which the core reads only the run, the source case and, on a
+- its name, and its request, of which the core reads only the run, the source case and, on a
   retry, the approval (`GovernedRequest`);
 - the id of its target, derived from the source case;
 - `execute(operation)`, which returns the outcome or raises one of three errors:
@@ -163,15 +163,35 @@ parameter, so a tool publishes such an answer as a subclass of its own:
 `ExistingSourceCaseResponse` is `ExistingCaseAnswer[LinearIssue]`, and the schema clients see keeps
 its name.
 
-`server.py` registers the kinds. Audit events are named `tool.<tool name>.<event>`, which for
-creating an issue are the names stored today, so no stored event changes.
+`server.py` registers the kinds. A kind's name never changes: its operations are stored under it
+(in the column `tool_name`), its audit events are named `tool.<kind's name>.<event>`, and its
+reports read them by it. For creating an issue it is `create_linear_issue`, the names stored today,
+so no stored event changes. The tool that proposes a kind is published under a name of the MCP
+layer's (`CREATE_LINEAR_ISSUE`), which can change without touching what is stored: an approval
+given before a rename is carried out after it, and the report counts both sides.
 
-Every operation is stored under its kind's tool name, and only that kind acts on it: another kind's
+Every operation is stored under its kind's name, and only that kind acts on it: another kind's
 request and result can mean something else. A decision, a resumption, a reconciliation, a closing
 or an answer from a source case refuses an operation of another kind (`of_kind` in
 `core/operation.py`), and its page offers nothing. A source case another kind's operation is bound
 to, whether it still answers the case or has let it go, is not taken over, and a resumption lists
 only its own kind's approvals, so another kind's never ask anything of this kind's integration.
+
+The service holds each kind's execution and settlement by the kind's name (`ByKind` in
+`core/kinds.py`). Resumption and startup go through every kind's execution, kind after kind, and an
+integration that cannot be called ends only its own kind's pass. A reconciliation or a closing
+reaches the settlement of the operation's own kind; one stored under a name no kind registered is
+refused. The operators have one queue (`Decisions` in `core/decisions.py`): every kind's waiting
+proposals, oldest first, each listed by its own kind, and none of a kind this gateway does not
+have, which is logged instead. A decision reaches the decisions of the operation's own kind, after
+the refusal every kind gives first, of a person's own proposal. Each kind has a report of its own.
+What the operator's pages show of a kind is the interface's, not the core's: each kind has its
+pages in `interfaces/operator_web/kinds/`, chosen by the name an operation is stored under. They
+show its request, what it made, how it is settled, and the names of its report. What an action led
+to comes back from the core with the name of the kind it was routed to (`Routed`), so its page
+reads nothing once the action is recorded. Every kind's
+pages still render the one outcome and queue entry the kinds share, and the agent's tools propose
+one kind.
 
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |
@@ -408,9 +428,13 @@ released, and reconciliation.
 - **The operation key is derived, not supplied:** it is a hash of the caller and of the request
   hash, so an identical retry is the same operation by construction and no caller can ask for a
   second one by changing a key. At-most-once holds per key, and a control that held only while the
-  client cooperated would not be a control. The key does not name the operation's kind: an
-  operation of another kind found under it is refused as a conflict, so neither its approval nor its
-  result is read as this kind's.
+  client cooperated would not be a control. A kind's key also holds the kind's name, so two kinds'
+  requests of the same form from one caller are two operations. Creating an issue is the
+  exception: its operations were keyed before there were kinds, and a retry must find the one it
+  repeats, so its key is the caller and the request hash alone (`keyed_by_name` on the kind). An
+  operation of another kind found under a key is still refused as a conflict, so neither its
+  approval nor its result is read as this kind's, and an expired one is not replaced by this kind's
+  proposal.
 - Approval binds a hash of the exact request, including the team, so an approval issued for one
   team cannot execute against another, and a retry that changes one argument is refused before the
   adapter is called — it is a different proposal, needing its own decision.
@@ -479,9 +503,9 @@ released, and reconciliation.
   made). The database's clock sets the expiry and judges it, so every replica agrees on it whatever
   its own clock says. A decision lives exactly as long as its proposal: an expired proposal can be
   neither approved nor executed, even when it was approved before it expired. One that never started
-  executing is replaced by a fresh one when the same caller repeats the same request, and the
-  replacement needs a new decision. The replaced one moves to `past_proposals`, where it can be
-  read under its own approval id and nothing decides or executes it.
+  executing is replaced by a fresh one when the same caller repeats the same request, of the same
+  kind, and the replacement needs a new decision. The replaced one moves to `past_proposals`, where
+  it can be read under its own approval id and nothing decides or executes it.
 
 The database therefore has to outlive the process: an execution claim, a completed result and the
 audit trail must survive a restart, which is also what makes reconciliation possible. It does not
@@ -785,7 +809,9 @@ State them rather than let them be discovered.
   gateway assumes it, for the exact refusal Linear documents. Were it wrong, the next attempt would
   carry the same issue id.
 - **A proposal whose stored request cannot be read** stops only itself. It is not executed, cannot
-  be decided, and is left out of the queue of proposals.
+  be decided, and is left out of the queue of proposals. The lists of approvals not carried out and
+  of operations to settle name it `(cannot be read)`, as they name an operation of a kind this
+  gateway does not have.
 - **An approval is tried again only until its proposal expires,** ten minutes after it was made by
   default. If that passes, the agent has to propose again. With a webhook set, the operator is told
   once the approval has waited two minutes.
