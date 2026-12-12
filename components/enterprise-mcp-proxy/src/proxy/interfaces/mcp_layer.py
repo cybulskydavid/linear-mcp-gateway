@@ -35,7 +35,6 @@ from pydantic import AnyUrl, ValidationError
 from proxy import __version__
 from proxy.core.proposals import ProposalAnswer, ReadyToExecute
 from proxy.core.rate_limit import ToolCallLimiter
-from proxy.core.service import ProxyService
 from proxy.errors import (
     ApprovalPending,
     AuthenticationError,
@@ -44,6 +43,7 @@ from proxy.errors import (
 )
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.persons import CallerIdentity
+from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import verified_caller
 from proxy.models import (
     APPROVAL_ID_META_KEY,
@@ -70,6 +70,7 @@ from proxy.models import (
     SearchQuery,
     SourceCase,
 )
+from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
@@ -278,7 +279,7 @@ class ProxyMCPServer(MCPServer):
 
     def __init__(
         self,
-        service: ProxyService[LinearIssue],
+        service: LinearGateway,
         settings: ProxySettings,
         authenticator: AgentAuthenticator,
     ) -> None:
@@ -352,12 +353,14 @@ ADAPTER_CONCURRENCY = 8
 
 
 def create_mcp_server(
-    service: ProxyService[LinearIssue],
+    service: LinearGateway,
     settings: ProxySettings,
+    search: SearchLinearIssues,
     adapter_limiter: anyio.CapacityLimiter | None = None,
     authenticator: AgentAuthenticator | None = None,
 ) -> MCPServer:
-    """Build an MCPServer that wraps the governed ProxyService.
+    """Build an MCPServer that wraps the governed ProxyService, and `search`, the read-only search
+    `proxy.server` chose.
 
     Registration is split the way the surface reads: the approved way of working, the tools that
     only answer questions, and the one tool that changes something. `adapter_limiter` bounds the
@@ -367,13 +370,13 @@ def create_mcp_server(
     authenticator = authenticator or AgentAuthenticator(settings)
     mcp = ProxyMCPServer(service, settings, authenticator)
     _register_policy(mcp, service, authenticator)
-    _register_read_only_tools(mcp, service, authenticator, limiter)
+    _register_read_only_tools(mcp, service, search, authenticator, limiter)
     _register_governed_creation(mcp, service, settings, authenticator, limiter)
     return mcp
 
 
 def _register_policy(
-    mcp: MCPServer, service: ProxyService[LinearIssue], authenticator: AgentAuthenticator
+    mcp: MCPServer, service: LinearGateway, authenticator: AgentAuthenticator
 ) -> None:
     """The policy a run follows: readable as a resource, and framed by an approved prompt.
 
@@ -426,7 +429,8 @@ def _register_policy(
 
 def _register_read_only_tools(
     mcp: MCPServer,
-    service: ProxyService[LinearIssue],
+    service: LinearGateway,
+    search: SearchLinearIssues,
     authenticator: AgentAuthenticator,
     adapter_limiter: anyio.CapacityLimiter,
 ) -> None:
@@ -468,14 +472,14 @@ def _register_read_only_tools(
             caller = _resolve_caller(ctx, authenticator)
             request = SearchLinearIssuesRequest(run_id=run_id, query=query, limit=limit)
             return await anyio.to_thread.run_sync(
-                partial(service.search_linear_issues, request=request, caller=caller),
+                partial(search.search_linear_issues, request=request, caller=caller),
                 limiter=adapter_limiter,
             )
 
 
 def _register_governed_creation(
     mcp: MCPServer,
-    service: ProxyService[LinearIssue],
+    service: LinearGateway,
     settings: ProxySettings,
     authenticator: AgentAuthenticator,
     adapter_limiter: anyio.CapacityLimiter,

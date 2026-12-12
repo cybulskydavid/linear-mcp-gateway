@@ -9,13 +9,12 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import PlainTextResponse
 
-from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
+from proxy.interfaces import LinearGateway
 from proxy.models import (
     AUDIT_TRAIL_CURSOR_MAX,
     AUDIT_TRAIL_PAGE_DEFAULT,
     AUDIT_TRAIL_PAGE_MAX,
-    LinearIssue,
     ProxyMetaResponse,
     TraceResponse,
 )
@@ -48,7 +47,7 @@ def register_pending_page(app: FastAPI, settings: ProxySettings) -> None:
 def register_runtime_routes(
     app: FastAPI,
     *,
-    service: ProxyService[LinearIssue],
+    service: LinearGateway,
     settings: ProxySettings,
     authenticate: Callable[..., Any],
 ) -> None:

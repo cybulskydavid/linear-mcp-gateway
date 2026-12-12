@@ -1,101 +1,63 @@
-"""What agents may ask of the gateway, and the parts that answer it.
+"""The gateway's parts, which `proxy.server` puts together, and what agents read of it.
 
-An agent's creation becomes a proposal in `proposals`. What operators decide about it is
-`decisions`. Carrying an approved one out in Linear is `execution`; settling an outcome nobody saw
-is `settlement`. All four are in this package.
+An agent's request becomes a proposal in `proposals`. What operators decide about it is
+`decisions`. Carrying an approved one out is `execution`; settling an outcome nobody saw is
+`settlement`. All four are in this package; which kinds they serve is `proxy.server`'s choice.
 """
 
 from __future__ import annotations
 
-from typing import Any, Generic, Protocol, TypeVar
+from dataclasses import dataclass
+from typing import Any, Generic, TypeVar
+
+from pydantic import BaseModel
 
 from proxy.core.audit import record_event
-from proxy.core.decisions import Decisions, OperatorDecisions
+from proxy.core.decisions import Decisions
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind, ListsProposals, OperationKind
-from proxy.core.policy import load_policy
+from proxy.core.kinds import ByKind, GovernedRequest
+from proxy.core.policy import RoutingPolicy
 from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
-from proxy.core.settlement import OperationSettlement, Settlements
+from proxy.core.settlement import Settlements
 from proxy.identity.persons import CallerIdentity
 from proxy.models import (
     AUDIT_TRAIL_PAGE_DEFAULT,
     POLICY_URI,
-    CreateLinearIssueRequest,
-    CreateLinearIssueSuccess,
     MadeT,
-    PendingProposal,
     PolicyResourceResponse,
-    SearchLinearIssuesRequest,
-    SearchLinearIssuesResponse,
+    QueuedT,
     TraceEvent,
     TraceResponse,
 )
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 
-# What the creation's call made. Bound when the service is put together, so `proxy.server` cannot
-# give it a kind whose `execute` returns what its `outcome` does not take.
-FoundT = TypeVar("FoundT")
+RequestT = TypeVar("RequestT", bound=GovernedRequest)
+ResultT = TypeVar("ResultT", bound=BaseModel)
 
 
-class IssueSearch(Protocol):
-    """The read-only search an agent may run, which `proxy.server` chooses."""
+@dataclass(frozen=True)
+class ProxyService(Generic[RequestT, MadeT, ResultT, QueuedT]):
+    """The gateway's parts, as `proxy.server` put them together, and the agents' reads of the
+    policy and of a run's audit trail.
 
-    def __call__(
-        self, *, request: SearchLinearIssuesRequest, caller: CallerIdentity
-    ) -> SearchLinearIssuesResponse: ...
-
-
-class ProxyService(Generic[MadeT]):
-    """Answers the agents' read-only operations, and puts the gateway's parts together.
-
-    `proposals`, `decisions`, `execution` and `settlement` share its state. `creation` is the kind
-    of operation an approval carries out, `queue` lists its proposals for operators, and `search` is
-    the search an agent runs; `proxy.server` chooses them. `executions` holds the execution of each
-    kind, by the kind's name; `settlement` settles a stored operation, and `decisions` decides it
-    and lists it for operators, through its own kind's.
+    `proposals` and `execution` take an agent's request of the kind it proposes (`RequestT`) and
+    carry it out, answering with `ResultT` and what the operation made (`MadeT`). `executions`
+    holds the execution of each kind, by the kind's name. `settlement` settles a stored operation,
+    and `decisions` decides it and lists it for operators (`QueuedT`), through its own kind's. They
+    share `settings`, `store` and `runs`.
     """
 
-    def __init__(
-        self,
-        *,
-        settings: ProxySettings,
-        store: ProxyStore,
-        search: IssueSearch,
-        creation: OperationKind[CreateLinearIssueRequest, FoundT, MadeT, CreateLinearIssueSuccess],
-        queue: ListsProposals[PendingProposal],
-    ) -> None:
-        self.settings = settings
-        self.store = store
-        self._search = search
-        self.execution: OperationExecution[
-            CreateLinearIssueRequest, Any, MadeT, CreateLinearIssueSuccess
-        ] = OperationExecution(settings=settings, store=store, kind=creation)
-        self.executions: ByKind[OperationExecution[Any, Any, Any, Any]] = ByKind(
-            {creation.name: self.execution}
-        )
-        self.settlement = Settlements(
-            store=store,
-            settlements=ByKind(
-                {creation.name: OperationSettlement(settings=settings, store=store, kind=creation)}
-            ),
-        )
-        self.decisions = Decisions(
-            store=store,
-            decisions=ByKind(
-                {
-                    creation.name: OperatorDecisions(
-                        settings=settings, store=store, execution=self.execution, queue=queue
-                    )
-                }
-            ),
-        )
-        self.runs = Runs(store)
-        self.proposals = ProposalIntake(
-            settings=settings, store=store, execution=self.execution, runs=self.runs
-        )
-        self.policy = load_policy(settings.policy_file)
+    settings: ProxySettings
+    store: ProxyStore
+    runs: Runs
+    policy: RoutingPolicy
+    execution: OperationExecution[RequestT, Any, MadeT, ResultT]
+    proposals: ProposalIntake[RequestT, MadeT, ResultT]
+    executions: ByKind[OperationExecution[Any, Any, Any, Any]]
+    settlement: Settlements
+    decisions: Decisions[MadeT, QueuedT]
 
     def read_policy(
         self, *, caller: CallerIdentity, run_id: str | None = None
@@ -118,15 +80,6 @@ class ProxyService(Generic[MadeT]):
         return PolicyResourceResponse(
             run_id=run_id, uri=POLICY_URI, content=self.policy.content, version=self.policy.version
         )
-
-    def search_linear_issues(
-        self,
-        *,
-        request: SearchLinearIssuesRequest,
-        caller: CallerIdentity,
-    ) -> SearchLinearIssuesResponse:
-        """A read-only search of Linear, filed under the run, by the search `proxy.server` chose."""
-        return self._search(request=request, caller=caller)
 
     def get_trace(
         self,
