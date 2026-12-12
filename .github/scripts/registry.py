@@ -13,6 +13,8 @@
 IMAGE is `host/name`, such as `ghcr.io/owner/image`. The registry is reached over HTTPS, or over
 plain HTTP on the loopback address, as Docker does. When the registry asks for a token, the script
 signs in with REGISTRY_USER and REGISTRY_PASSWORD if they are set, and anonymously otherwise.
+Credentials go to the registry's own origin only: a token endpoint elsewhere is refused, and no
+redirect is followed, since it would carry the request's credentials with it.
 """
 
 from __future__ import annotations
@@ -64,7 +66,8 @@ class Registry:
             raise RegistryError(f"{image} is not an image of the form host/name")
         scheme = "http" if host.split(":")[0] in LOOPBACK else "https"
         self._image = image
-        self._manifests = f"{scheme}://{host}/v2/{name}/manifests/"
+        self._origin = f"{scheme}://{host}"
+        self._manifests = f"{self._origin}/v2/{name}/manifests/"
         self._scope = f"repository:{name}:{'pull,push' if push else 'pull'}"
         self._token: str | None = None
 
@@ -91,6 +94,9 @@ class Registry:
         fields = dict(re.findall(r'(\w+)="([^"]*)"', parameters))
         if scheme.lower() != "bearer" or "realm" not in fields:
             raise RegistryError(f"{self._image}: the registry asked for a sign-in it does not name")
+        realm = urllib.parse.urlsplit(fields["realm"])
+        if f"{realm.scheme}://{realm.netloc}" != self._origin:
+            raise RegistryError(f"{self._image}: the registry sends its sign-in to another origin")
         query = {"scope": self._scope}
         if "service" in fields:
             query["service"] = fields["service"]
@@ -112,6 +118,16 @@ class Registry:
         return token
 
 
+class _Unredirected(urllib.request.HTTPRedirectHandler):
+    """Answers a redirect as the error it is here, instead of following it."""
+
+    def redirect_request(self, *_: object, **__: object) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_Unredirected)
+
+
 def _call(request: urllib.request.Request) -> Answer:
     try:
         return _answer(request)
@@ -121,7 +137,7 @@ def _call(request: urllib.request.Request) -> Answer:
 
 def _answer(request: urllib.request.Request) -> Answer:
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with _OPENER.open(request, timeout=TIMEOUT_SECONDS) as response:
             return Answer(response.status, response.headers, response.read())
     except urllib.error.HTTPError as error:
         with error:

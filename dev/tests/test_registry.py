@@ -10,6 +10,7 @@ import socket
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,6 +45,8 @@ class Fake:
     misdirect: bool = False
     rewrite: bool = False
     truncate: bool = False
+    realm: str = ""
+    redirect: str = ""
     scopes: list[str] = field(default_factory=list)
     sign_ins: list[str] = field(default_factory=list)
     puts: list[tuple[str, str]] = field(default_factory=list)
@@ -89,13 +92,18 @@ class FakeRegistry(BaseHTTPRequestHandler):
             return False
         if not self.fake.challenge or self.headers.get("Authorization") == f"Bearer {TOKEN}":
             return True
-        realm = f"http://127.0.0.1:{self.fake.port}/token"
+        realm = self.fake.realm or f"http://127.0.0.1:{self.fake.port}/token"
         challenge = f'Bearer realm="{realm}",service="fake",scope="repository:o/i:pull"'
         self._answer(HTTPStatus.UNAUTHORIZED, {"WWW-Authenticate": challenge})
         return False
 
     def _manifest(self, *, send_body: bool) -> None:
         if not self._allowed():
+            return
+        if self.fake.redirect:
+            self._answer(
+                HTTPStatus.TEMPORARY_REDIRECT, {"Location": self.fake.redirect + self.path}
+            )
             return
         reference = self.path.rsplit("/", 1)[1]
         digest = reference if reference.startswith("sha256:") else self.fake.tags.get(reference)
@@ -131,9 +139,8 @@ class FakeRegistry(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@pytest.fixture
-def fake() -> Iterator[Fake]:
-    """Serves a fake registry on the loopback address for one test."""
+@contextmanager
+def _serving() -> Iterator[Fake]:
     state = Fake()
 
     class Handler(FakeRegistry):
@@ -149,6 +156,20 @@ def fake() -> Iterator[Fake]:
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.fixture
+def fake() -> Iterator[Fake]:
+    """Serves a fake registry on the loopback address for one test."""
+    with _serving() as state:
+        yield state
+
+
+@pytest.fixture
+def elsewhere() -> Iterator[Fake]:
+    """Serves a second fake registry, on another origin than the first."""
+    with _serving() as state:
+        yield state
 
 
 @pytest.fixture
@@ -316,3 +337,39 @@ def test_promote_fails_when_the_manifest_arrives_cut_short(
     with pytest.raises(registry.RegistryError):
         registry.promote(_image(fake), digest, "1.0.0")
     assert fake.puts == []
+
+
+def test_a_redirect_is_not_followed_with_the_credentials(
+    registry: ModuleType, fake: Fake, elsewhere: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Has the registry, once signed in to, redirect the lookup to another origin.
+
+    Checks the lookup fails, and the other origin is asked nothing.
+    """
+    monkeypatch.setenv("REGISTRY_USER", "actor")
+    monkeypatch.setenv("REGISTRY_PASSWORD", "secret")
+    fake.challenge = True
+    fake.redirect = f"http://127.0.0.1:{elsewhere.port}"
+    fake.hold(MANIFEST, "1.0.0")
+
+    with pytest.raises(registry.RegistryError):
+        registry.digest(_image(fake), "1.0.0")
+    assert elsewhere.log == []
+
+
+def test_a_sign_in_at_another_origin_is_refused(
+    registry: ModuleType, fake: Fake, elsewhere: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Has the registry name a token endpoint on another origin.
+
+    Checks the lookup fails, and the credentials are not sent there.
+    """
+    monkeypatch.setenv("REGISTRY_USER", "actor")
+    monkeypatch.setenv("REGISTRY_PASSWORD", "secret")
+    fake.challenge = True
+    fake.realm = f"http://127.0.0.1:{elsewhere.port}/token"
+    fake.hold(MANIFEST, "1.0.0")
+
+    with pytest.raises(registry.RegistryError):
+        registry.digest(_image(fake), "1.0.0")
+    assert elsewhere.log == []
