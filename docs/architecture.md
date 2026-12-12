@@ -432,7 +432,8 @@ released, and reconciliation.
   exception: its operations were keyed before there were kinds, and a retry must find the one it
   repeats, so its key is the caller and the request hash alone (`keyed_by_name` on the kind). An
   operation of another kind found under a key is still refused as a conflict, so neither its
-  approval nor its result is read as this kind's.
+  approval nor its result is read as this kind's, and an expired one is not replaced by this kind's
+  proposal.
 - Approval binds a hash of the exact request, including the team, so an approval issued for one
   team cannot execute against another, and a retry that changes one argument is refused before the
   adapter is called — it is a different proposal, needing its own decision.
@@ -501,9 +502,9 @@ released, and reconciliation.
   made). The database's clock sets the expiry and judges it, so every replica agrees on it whatever
   its own clock says. A decision lives exactly as long as its proposal: an expired proposal can be
   neither approved nor executed, even when it was approved before it expired. One that never started
-  executing is replaced by a fresh one when the same caller repeats the same request, and the
-  replacement needs a new decision. The replaced one moves to `past_proposals`, where it can be
-  read under its own approval id and nothing decides or executes it.
+  executing is replaced by a fresh one when the same caller repeats the same request, of the same
+  kind, and the replacement needs a new decision. The replaced one moves to `past_proposals`, where
+  it can be read under its own approval id and nothing decides or executes it.
 
 The database therefore has to outlive the process: an execution claim, a completed result and the
 audit trail must survive a restart, which is also what makes reconciliation possible. It does not
