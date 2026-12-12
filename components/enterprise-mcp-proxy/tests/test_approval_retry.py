@@ -25,7 +25,8 @@ from proxy.errors import NotSent, NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
-from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.models import ApprovalDecision
+from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 from support.gateway_helpers import (

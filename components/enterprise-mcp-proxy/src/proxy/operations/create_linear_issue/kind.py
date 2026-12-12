@@ -26,19 +26,21 @@ from proxy.integrations.linear.errors import (
     LinearRefusedCredential,
     LinearUnavailable,
 )
-from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.models import (
+    LINEAR_PRIORITY,
+    AdapterIssue,
+    LinearIssue,
+    priority_name,
+)
 from proxy.integrations.linear.operation_identity import (
     derived_issue_id,
     operation_description,
     same_description,
 )
-from proxy.models import (
-    LINEAR_PRIORITY,
+from proxy.operations.create_linear_issue.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
-    LinearIssue,
     PendingProposal,
-    priority_name,
 )
 from proxy.persistence import SourceCaseKey, StoredOperation
 

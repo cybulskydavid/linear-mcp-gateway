@@ -3,54 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Generic, Literal, TypeGuard, TypeVar
+from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from proxy.shared.validation import READABLE, STORABLE
 
-def _storable(text: str) -> str:
-    """Refuse text PostgreSQL cannot hold: a NUL character, which neither `text` nor `jsonb` takes.
-
-    Refused here, the caller is told what is wrong with it; written, it would fail the statement.
-    """
-    if "\x00" in text:
-        raise ValueError("must not contain a NUL character")
-    return text
-
-
-# Characters Python counts as printable that show nothing: the Hangul fillers and the blank
-# Braille pattern. Unicode may hold others.
-_BLANK_THOUGH_PRINTABLE = frozenset("\u115f\u1160\u2800\u3164\uffa0")
-# The embeddings, overrides and isolates, which can show text in another order than it is stored
-# and sent in. The marks right-to-left text is written with, such as U+200F, are not among them.
-_REORDERING = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-
-
-def _with_something_to_read(text: str) -> str:
-    """Refuse text a person would see as empty, spaces and characters that show nothing, text they
-    could read in another order than it is written, and text that cannot be stored."""
-    if not any(
-        character.isprintable()
-        and not character.isspace()
-        and character not in _BLANK_THOUGH_PRINTABLE
-        for character in text
-    ):
-        raise ValueError("must contain at least one visible character")
-    if not _REORDERING.isdisjoint(text):
-        raise ValueError("must not contain characters that change the direction of text")
-    return _storable(text)
-
-
-def _on_one_line(text: str) -> str:
-    """Refuse a line break of any kind, a trailing one included."""
-    if text.splitlines() != [text]:
-        raise ValueError("must be a single line")
-    return text
-
-
-_STORABLE = AfterValidator(_storable)
-_READABLE = AfterValidator(_with_something_to_read)
-_SINGLE_LINE = AfterValidator(_on_one_line)
 POLICY_URI = "support://policies/ticket_routing.md"
 RunId = Annotated[
     str,
@@ -61,49 +19,9 @@ RunId = Annotated[
         description="The run_id read_policy returned when it started this escalation's run.",
     ),
 ]
-SearchQuery = Annotated[str, Field(min_length=1, max_length=300, pattern=r"\S"), _READABLE]
-SearchLimit = Annotated[int, Field(ge=1, le=20)]
-IssueTitle = Annotated[
-    str, Field(min_length=5, max_length=140, pattern=r"\S"), _READABLE, _SINGLE_LINE
-]
-IssueDescription = Annotated[str, Field(min_length=5, max_length=4000, pattern=r"\S"), _READABLE]
-Justification = Annotated[str, Field(min_length=3, max_length=500, pattern=r"\S"), _READABLE]
+Justification = Annotated[str, Field(min_length=3, max_length=500, pattern=r"\S"), READABLE]
 # An id a caller or an operator hands back, to name an approval or an issue.
-ReferenceId = Annotated[str, Field(min_length=1, max_length=128), _STORABLE]
-# Linear's priority scale: 0 is no priority, then 1, urgent, to 4, low. An operation is stored,
-# hashed and sent on it, so an operation proposed before priorities had names keeps its key.
-LINEAR_PRIORITY = {"none": 0, "urgent": 1, "high": 2, "medium": 3, "low": 4}
-_PRIORITY_NAMES = {level: name for name, level in LINEAR_PRIORITY.items()}
-
-
-def _is_number(value: object) -> TypeGuard[int]:
-    """Whether a value is an integer that is not a boolean, which Python counts as one."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def priority_name(level: object) -> str:
-    """A priority on Linear's scale, by its name; anything else as it is."""
-    if _is_number(level) and level in _PRIORITY_NAMES:
-        return _PRIORITY_NAMES[level]
-    return str(level)
-
-
-def _by_name(value: object) -> object:
-    """A priority Linear reports, or that a stored request holds, as the name an agent reads."""
-    return priority_name(value) if _is_number(value) else value
-
-
-# What an agent chooses from. Names say what they mean; Linear's numbers, where 1 is the most
-# urgent, are easy to read backwards.
-IssuePriority = Annotated[
-    Literal["urgent", "high", "medium", "low"],
-    Field(description="How soon the issue needs attention: urgent, high, medium or low."),
-]
-# A priority as Linear reports it, by name. An issue somebody else created may have none.
-ReportedPriority = Annotated[
-    Literal["none", "urgent", "high", "medium", "low"], BeforeValidator(_by_name)
-]
-
+ReferenceId = Annotated[str, Field(min_length=1, max_length=128), STORABLE]
 # Run correlation travels in the request `_meta`, not in HTTP headers: `_meta` exists on every
 # transport, so the same keys correlate a read over stdio or HTTP. Keys use this project's own
 # reverse-DNS prefix, because `io.modelcontextprotocol/*` is reserved by the specification.
@@ -125,30 +43,6 @@ class PolicyResourceResponse(BaseModel):
 
 class ReadPolicyRequest(BaseModel):
     run_id: RunId | None = None
-
-
-class SearchLinearIssuesRequest(BaseModel):
-    """Request payload for read-only issue search."""
-
-    run_id: RunId
-    query: SearchQuery
-    limit: SearchLimit = 5
-
-
-class LinearIssue(BaseModel):
-    """Linear issue summary returned by adapters."""
-
-    issue_id: str
-    title: str
-    priority: ReportedPriority
-    url: str | None = None
-
-
-class SearchLinearIssuesResponse(BaseModel):
-    """Response payload for read-only issue search."""
-
-    trace_id: str
-    issues: list[LinearIssue]
 
 
 class ApprovalPayload(BaseModel):
@@ -197,17 +91,6 @@ class SourceCase(BaseModel):
     case_id: str = Field(min_length=1, max_length=200, pattern=r"^[\x21-\x7e]+$")
 
 
-class CreateLinearIssueRequest(BaseModel):
-    """Request payload for governed issue creation."""
-
-    run_id: RunId
-    title: IssueTitle
-    description: IssueDescription
-    priority: IssuePriority
-    source: SourceCase
-    approval: ApprovalPayload | None = None
-
-
 class InputRequiredResponse(BaseModel):
     """Structured response for blocked high-risk operations."""
 
@@ -228,16 +111,6 @@ class ApprovedResponse(BaseModel):
     expires_at: datetime
     message: str
     adapter_called: Literal[False]
-
-
-class CreateLinearIssueSuccess(BaseModel):
-    """Successful mutation response."""
-
-    status: Literal["ok"]
-    trace_id: str
-    adapter: str
-    issue: LinearIssue
-    idempotent_replay: bool = False
 
 
 # What an operation made, as the agent and operators are shown it: for a created issue, the issue.
@@ -285,14 +158,6 @@ class ExistingCaseAnswer(BaseModel, Generic[MadeT]):
     adapter_called: Literal[False]
 
 
-class ExistingSourceCaseResponse(ExistingCaseAnswer[LinearIssue]):
-    """No proposal was made, because the source case already has an operation of its own.
-
-    Points at that operation instead: its approval reference, where it stands, and the issue once
-    one exists. This run stops.
-    """
-
-
 class RejectedResponse(BaseModel):
     """An operator refused this exact request. The refusal is final: nothing will create it."""
 
@@ -309,20 +174,6 @@ class RejectedResponse(BaseModel):
 PENDING_QUEUE_DEFAULT = 50
 
 
-class PendingProposal(BaseModel):
-    """One proposal waiting for an operator, as the queue lists it: enough to pick it, not to
-    decide it. The decision is made on the full stored proposal."""
-
-    approval_request_id: str
-    caller_id: str
-    run_id: str
-    title: str
-    priority: ReportedPriority
-    source: SourceCase | None = None
-    created_at: datetime
-    expires_at: datetime
-
-
 # A proposal waiting for a decision, as the operator's queue lists one of its kind.
 QueuedT = TypeVar("QueuedT", bound=BaseModel)
 
@@ -333,10 +184,6 @@ class ProposalQueue(BaseModel, Generic[QueuedT]):
     proposals: list[QueuedT]
     # Set while more are waiting: pass it back as `after` to read the next page.
     next_after: str | None = None
-
-
-# The queue of proposals to create an issue.
-PendingProposalsResponse = ProposalQueue[PendingProposal]
 
 
 class DecisionSummary(BaseModel):

@@ -14,7 +14,8 @@ from sqlalchemy import text
 from proxy.core import measures
 from proxy.core.audit import OperationEvents
 from proxy.identity.persons import CallerIdentity
-from proxy.models import ApprovalDecision, CreateLinearIssueRequest, DecisionSummary
+from proxy.models import ApprovalDecision, DecisionSummary
+from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import database_engine
 from proxy.settings import ProxySettings
 from support import postgres

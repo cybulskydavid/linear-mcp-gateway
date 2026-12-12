@@ -27,7 +27,7 @@ from proxy.core.operation import OTHER_KIND, identify
 from proxy.core.settlement import OperationSettlement, Settlements
 from proxy.errors import OperationConflict, OwnProposal
 from proxy.integrations.linear.errors import LinearUnavailable
-from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.models import AdapterIssue, LinearIssue
 from proxy.integrations.linear.operation_identity import operation_description
 from proxy.interfaces import mcp_layer
 from proxy.interfaces.operator_web import kinds as operator_kinds
@@ -37,7 +37,6 @@ from proxy.interfaces.operator_web.kinds.create_linear_issue import CreationPage
 from proxy.models import (
     ApprovalDecision,
     ClosingDecision,
-    LinearIssue,
     ReconciliationDecision,
     ReconciliationOutcome,
 )

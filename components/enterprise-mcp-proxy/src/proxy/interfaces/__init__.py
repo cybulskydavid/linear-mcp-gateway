@@ -3,10 +3,10 @@
 from typing import TypeAlias
 
 from proxy.core.service import ProxyService
-from proxy.models import (
+from proxy.integrations.linear.models import LinearIssue
+from proxy.operations.create_linear_issue.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
-    LinearIssue,
     PendingProposal,
 )
 

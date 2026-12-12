@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 from proxy.core.operation import identify
 from proxy.errors import IDEMPOTENCY_CONFLICT_DETAIL
 from proxy.identity.persons import CallerIdentity
-from proxy.models import ApprovalDecision, CreateLinearIssueRequest, LinearIssue, SourceCase
+from proxy.integrations.linear.models import LinearIssue
+from proxy.models import ApprovalDecision, SourceCase
 from proxy.operations.create_linear_issue import kind
 from proxy.operations.create_linear_issue.kind import operation_payload
+from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore, StoredOperation
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (

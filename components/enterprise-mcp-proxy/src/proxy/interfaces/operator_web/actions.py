@@ -16,7 +16,8 @@ import anyio
 
 from proxy.core.kinds import Routed
 from proxy.core.service import ProxyService
-from proxy.models import ApprovalOutcome, MadeT, PendingProposal, ReconciliationOutcome
+from proxy.models import ApprovalOutcome, MadeT, ReconciliationOutcome
+from proxy.operations.create_linear_issue.models import PendingProposal
 
 
 class OperatorActions(Generic[MadeT]):

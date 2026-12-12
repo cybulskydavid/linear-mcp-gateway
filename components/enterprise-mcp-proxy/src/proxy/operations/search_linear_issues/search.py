@@ -6,7 +6,11 @@ from proxy.core.audit import record_event, trace_id
 from proxy.core.runs import Runs
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.base import LinearAdapter
-from proxy.models import LinearIssue, SearchLinearIssuesRequest, SearchLinearIssuesResponse
+from proxy.integrations.linear.models import LinearIssue
+from proxy.operations.search_linear_issues.models import (
+    SearchLinearIssuesRequest,
+    SearchLinearIssuesResponse,
+)
 from proxy.persistence import ProxyStore
 
 
