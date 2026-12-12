@@ -132,9 +132,6 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 
 ## Next
 
-- **A core that is generic over operations, before 1.0.0.** Proposal, decision, execution,
-  settlement and evidence will be written once, and each kind of operation will be a package of its
-  own. See the [target layout](docs/architecture.md#target-layout-before-100).
 - **More integrations, Sentry first,** each as new kinds of operation on the same core.
 - **Operator roles per kind of operation, in 2.0.0.** Today one role decides everything.
 - **Retry an unknown outcome safely.** A real team refused a second creation with an id it already

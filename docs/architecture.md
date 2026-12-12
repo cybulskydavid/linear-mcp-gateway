@@ -98,14 +98,14 @@ and no integration, and no kind of operation imports another. The import contrac
 `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
-### Target layout, before 1.0.0
+### The layout, and why
 
-The packages above grew around one operation, creating a Linear issue, and Linear runs through
-the core. `core/execution.py` calls the Linear adapter, the audit events are named after the
-tool. The schema's names no longer say Linear: an operation's `target_id`, a source case's
-`target_scope`, and `integration_backoff`, one hold per integration, whose row the first hold on
-it adds. Before 1.0.0 the code moves to the layout below. Until a step has landed, the tables above
-describe the code.
+The packages grew around one operation, creating a Linear issue. They are laid out so that another
+operation, or another integration, adds a package and changes no control: the core holds the
+lifecycle once, whatever an operation reaches. The schema's names say nothing of Linear: an
+operation's `target_id`, a source case's `target_scope`, and `integration_backoff`, one hold per
+integration, whose row the first hold on it adds. What a second kind of operation still needs is
+under [Known gaps](#known-gaps).
 
 **Decisions, and why.**
 
@@ -160,7 +160,7 @@ proxy/
   - `IntegrationBusy`;
   - `IntegrationCredentialRefused`;
 
-  any other failure leaves the operation `unknown`, as today;
+  any other failure leaves the operation `unknown`;
 - `find(operation)` and the differences between what was approved and what was found, for
   reconciliation;
 - `made(response)` and `replayed(response)`, read back from the result a completed operation
@@ -214,24 +214,6 @@ kinds share, and the agent's tools propose one kind.
 - The core imports neither `operations` nor `integrations`.
 
 The import contracts in `pyproject.toml` hold the code to this.
-
-**Order.** Each step is a pull request of its own, and no refactor shares one with a change of
-behaviour:
-1. This decision.
-2. An audit trail the gateway cannot change or delete. This is a change of behaviour.
-3. Dropped. It taught an exemption check to follow moved files; that check is gone, and review
-   reads moved exemptions.
-4. Types the checker can follow. It flags four places, in `governance/settlement.py` and
-   `interfaces/mcp_layer.py`, as possibly `None` or of the wrong type; none of them fails at run
-   time, so this changes no behaviour.
-5. The mechanical moves: `storage` to `persistence`, `adapters` to `integrations/linear`.
-6. A schema revision with names that say nothing of Linear.
-7. The generic core, and `create_linear_issue` as its first slice.
-8. `search_linear_issues`, and `models.py` split by slice.
-9. The interfaces split by tool.
-10. The final import contracts.
-11. The release: a changelog that names what changed for deployers, such as the removed
-    `read_audit_trail` tool, the `v1.0.0` tag, and how the image is published.
 
 ## Trust boundaries
 
@@ -753,6 +735,22 @@ consolidated version of 27 July 2026.
 
 State them rather than let them be discovered.
 
+- **One kind of operation so far.** The core carries any kind, but what a second needs depends on
+  what it does, so it is decided with it:
+  - its source case: one `source_cases` row binds a case to one operation, whatever its kind, so
+    an update of the issue a case created cannot bind to it as things are;
+  - how resumption shares its time: it goes kind after kind, so one kind's backlog delays the
+    next. A pass per integration keeps one service's delay from another's; kinds that share an
+    integration still need a bounded share of its pass;
+  - a registry that refuses two kinds with one name, and more than one kind whose keys leave out
+    its name (`keyed_by_name`). `server.py` writes each part's kinds by hand, by name, so a
+    repeated name replaces a kind without a word;
+  - the operators' queue, if proposals of kinds a gateway does not serve fill its pages: they are
+    skipped after the page is read. Filtered out in SQL, they would need another place to be
+    seen, since notifications are optional;
+  - the operator's pages and the agent's tools for a kind with its own outcome and queue entry:
+    every kind's pages render the one shape the kinds share today, and the tools propose one
+    kind.
 - **The database's owner can still rewrite the audit trail.** The gateway's role can only add to
   `run_events` and `past_proposals`, a replica refuses to start as a role that could do more, and
   a trigger refuses a change of their rows from anyone else. The role that migrates the schema can
