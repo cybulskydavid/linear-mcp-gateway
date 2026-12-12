@@ -84,6 +84,13 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
         scoped by it."""
 
     @property
+    def keyed_by_name(self) -> bool:
+        """Whether the keys of the kind's operations hold its name, so another kind's request of
+        the same form from the same caller is another operation. Every kind's do but the one whose
+        operations were stored before there were kinds: changed, their keys would make the retry
+        of an operation stored then a second proposal."""
+
+    @property
     def served_target(self) -> Mapping[str, str]:
         """The fields every stored request of the kind names its target with, and the values this
         gateway serves. A request that names another target is not carried out here."""

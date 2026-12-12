@@ -16,15 +16,17 @@ from fastapi.testclient import TestClient
 
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.kinds import ByKind
-from proxy.core.operation import OTHER_KIND
+from proxy.core.operation import OTHER_KIND, identify
 from proxy.core.settlement import OperationSettlement
 from proxy.errors import OperationConflict
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.interfaces import mcp_layer
 from proxy.models import ClosingDecision, ReconciliationDecision
+from proxy.operations.create_linear_issue.kind import CreateLinearIssue
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
+    AGENT_ID,
     agent_client,
     approve_without_executing,
     call_tool,
@@ -224,6 +226,55 @@ def test_each_operation_reaches_its_own_kinds_part_and_no_other() -> None:
         parts.of(SimpleNamespace(tool_name="file_linear_issue"))
     assert str(refused.value) == OTHER_KIND
     assert list(parts) == ["creation", "other"]
+
+
+def test_two_kinds_requests_of_one_form_from_one_caller_are_two_operations() -> None:
+    """Identifies one stored form from one caller for two kinds keyed by their names, and for the
+    kind keyed before there were kinds.
+
+    Checks the three share the request's hash, which binds what is approved, and have three keys,
+    so neither kind's retry can find the other's operation.
+    """
+    payload: dict[str, object] = {"title": "One form", "team_id": "team"}
+
+    first = identify(payload, caller_id="agent", kind_name="create_linear_issue")
+    second = identify(payload, caller_id="agent", kind_name=ANOTHER_KIND)
+    unnamed = identify(payload, caller_id="agent", kind_name=None)
+
+    assert first.request_hash == second.request_hash == unnamed.request_hash
+    assert len({first.key, second.key, unnamed.key}) == 3
+
+
+def test_no_caller_s_unnamed_key_is_a_named_kind_s() -> None:
+    """Identifies one stored form for a kind keyed by its name, and for the kind keyed without one
+    from a caller whose id is that name and the first caller's id, one line apart.
+
+    Checks the two keys differ: written as lines, the kind's name, the caller and the request hash
+    would make the same text for both, and a retry of one would find the other's operation.
+    """
+    payload: dict[str, object] = {"title": "One form", "team_id": "team"}
+
+    named = identify(payload, caller_id="agent", kind_name=ANOTHER_KIND)
+    unnamed = identify(payload, caller_id=f"{ANOTHER_KIND}\nagent", kind_name=None)
+
+    assert named.key != unnamed.key
+
+
+@pytest.mark.named_runs
+def test_a_kind_keyed_by_its_name_stores_its_operations_under_such_keys(client: TestClient) -> None:
+    """Has the creation's kind key its operations by its name, as a kind added later does, and
+    proposes a creation.
+
+    Checks the operation is stored under the key that holds the kind's name, and its request hash
+    is the one the stored request has, whatever the key.
+    """
+    with patch.object(CreateLinearIssue, "keyed_by_name", True):
+        approval_id = propose(client)
+
+    operation = stored(client, approval_id)
+    assert operation.request is not None
+    named = identify(operation.request, caller_id=AGENT_ID, kind_name="create_linear_issue")
+    assert (operation.idempotency_key, operation.request_hash) == (named.key, named.request_hash)
 
 
 class _Execution:

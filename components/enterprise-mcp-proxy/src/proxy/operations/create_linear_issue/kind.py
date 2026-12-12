@@ -101,6 +101,8 @@ class CreateLinearIssue:
     # Its operations are stored, and its events named, under this name, which never changes; the
     # tool that proposes it is published under a name of the interface's.
     name = "create_linear_issue"
+    # Its operations were keyed before there were kinds, and a retry must find the one it repeats.
+    keyed_by_name = False
     integration = "linear"
     integration_name = "Linear"
 
