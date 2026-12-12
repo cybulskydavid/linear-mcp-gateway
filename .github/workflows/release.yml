@@ -4,7 +4,9 @@ name: Release
 # provenance attestation. The image is pushed first as `candidate-<commit>`, attested, and only
 # then given its version's tag, so no version is ever published without its attestation: a run
 # that fails before that last step leaves only a candidate tag, which no deployment names, and can
-# simply be run again. GitHub makes the package private when it is first published: after the first
+# simply be run again. A run that fails after it, before it could confirm the tag, is run again too:
+# finding its version published, it checks the image is attested as this tag's, and publishes
+# nothing. GitHub makes the package private when it is first published: after the first
 # release its owner makes it public in the package's settings, or every deployment signs in to pull.
 # A tag runs this workflow as its own commit has it, so a fix to it is released under a new version.
 #
@@ -86,6 +88,15 @@ jobs:
         env:
           VERSION: ${{ steps.build.outputs.version }}
         run: |
+          # A rerun of a release whose version already has its tag pushes nothing: the publish job
+          # then checks that the image is this tag's. Before the package's first push GHCR refuses
+          # even this lookup, so its failure is not final; the lookup after the push is.
+          if published="$(python3 "$REGISTRY" digest "$IMAGE" "$VERSION" 2>/dev/null)" &&
+            [ -n "$published" ]; then
+            echo "${IMAGE}:${VERSION} is already published, as ${published}"
+            echo "published=${published}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           candidate="candidate-${GITHUB_SHA}"
           docker push "${IMAGE}:${candidate}"
           # The push made the package if this is its first image, so from here on the registry
@@ -94,6 +105,7 @@ jobs:
           published="$(python3 "$REGISTRY" digest "$IMAGE" "$VERSION")"
           if [ -n "$published" ]; then
             echo "::error::${IMAGE}:${VERSION} is already published, as ${published}"
+            echo "A rerun checks whether it is this tag's image."
             exit 1
           fi
           digest="$(python3 "$REGISTRY" digest "$IMAGE" "$candidate")"
@@ -104,6 +116,7 @@ jobs:
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
       - &promote
         name: Give the candidate its version's tag
+        if: steps.stage.outputs.published == ''
         env:
           VERSION: ${{ steps.build.outputs.version }}
           DIGEST: ${{ steps.stage.outputs.digest }}
@@ -144,7 +157,23 @@ jobs:
         run: echo "$REGISTRY_PASSWORD" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
       - *build
       - *stage
+      - name: A version already published is this tag's own
+        if: steps.stage.outputs.published != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ steps.stage.outputs.published }}
+        run: |
+          # An earlier run of this tag that failed once the version had its tag: its attestation
+          # names this workflow, this tag and this commit, or the version is someone else's.
+          if ! gh attestation verify "oci://${IMAGE}@${PUBLISHED}" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"; then
+            echo "::error::${IMAGE}@${PUBLISHED} is not attested as this tag's image"
+            exit 1
+          fi
+          echo "${IMAGE}@${PUBLISHED} is this tag's image, attested: nothing is left to publish"
       - name: Attest where the candidate was built
+        if: steps.stage.outputs.published == ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
