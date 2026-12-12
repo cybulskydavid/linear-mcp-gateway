@@ -8,17 +8,24 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Query
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 
-from proxy.identity.persons import CallerIdentity
-from proxy.interfaces import LinearGateway
-from proxy.models import (
+from proxy.core.audit import (
     AUDIT_TRAIL_CURSOR_MAX,
     AUDIT_TRAIL_PAGE_DEFAULT,
     AUDIT_TRAIL_PAGE_MAX,
-    ProxyMetaResponse,
     TraceResponse,
 )
+from proxy.identity.persons import CallerIdentity
+from proxy.interfaces import LinearGateway
 from proxy.settings import ProxySettings
+
+
+class ProxyMetaResponse(BaseModel):
+    """Metadata response for visible runtime context."""
+
+    service: str
+    linear_team_id: str
 
 
 def register_pending_page(app: FastAPI, settings: ProxySettings) -> None:

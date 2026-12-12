@@ -10,11 +10,12 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.decisions import ApprovalDecision
+from proxy.core.kinds import SourceCase
 from proxy.core.operation import identify
 from proxy.errors import IDEMPOTENCY_CONFLICT_DETAIL
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.models import LinearIssue
-from proxy.models import ApprovalDecision, SourceCase
 from proxy.operations.create_linear_issue import kind
 from proxy.operations.create_linear_issue.kind import operation_payload
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest

@@ -9,15 +9,15 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any, Generic, TypeAlias, TypeVar
+from datetime import datetime, timedelta
+from typing import Any, Generic, Literal, TypeAlias, TypeVar
 
 from opentelemetry import trace
 from pydantic import BaseModel
 
 from proxy.core.audit import record_event, trace_id
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import GovernedRequest
+from proxy.core.kinds import GovernedRequest, MadeT, SourceCase
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OTHER_KIND,
@@ -36,14 +36,6 @@ from proxy.errors import (
     OperationInFlight,
 )
 from proxy.identity.persons import CallerIdentity
-from proxy.models import (
-    ApprovedResponse,
-    ExistingCaseAnswer,
-    InputRequiredResponse,
-    MadeT,
-    RejectedResponse,
-    SourceCase,
-)
 from proxy.persistence import (
     OperationState,
     ProxyStore,
@@ -52,6 +44,61 @@ from proxy.persistence import (
     StoreTransaction,
 )
 from proxy.settings import ProxySettings
+
+
+class InputRequiredResponse(BaseModel):
+    """Structured response for blocked high-risk operations."""
+
+    status: Literal["input_required"]
+    trace_id: str
+    approval_request_id: str
+    expires_at: datetime
+    message: str
+    adapter_called: Literal[False]
+
+
+class ApprovedResponse(BaseModel):
+    """An operator has approved this exact request, and nothing has carried it out yet."""
+
+    status: Literal["approved"]
+    trace_id: str
+    approval_request_id: str
+    expires_at: datetime
+    message: str
+    adapter_called: Literal[False]
+
+
+class ExistingCaseAnswer(BaseModel, Generic[MadeT]):
+    """No proposal was made, because the source case already has an operation of its own, which
+    made `MadeT` once it completed.
+
+    A tool publishes it as a subclass of its own: a parametrized model would be advertised under a
+    name that carries its parameter.
+    """
+
+    status: Literal["existing_case"]
+    trace_id: str
+    source: SourceCase
+    approval_request_id: str | None
+    state: Literal["pending_approval", "approved", "executing", "unknown", "completed", "rejected"]
+    issue: MadeT | None = None
+    # Set once an operator refused the case, so the caller learns why without asking.
+    justification: str | None = None
+    message: str
+    adapter_called: Literal[False]
+
+
+class RejectedResponse(BaseModel):
+    """An operator refused this exact request. The refusal is final: nothing will create it."""
+
+    status: Literal["rejected"]
+    trace_id: str
+    approval_request_id: str
+    rejected_by: str
+    justification: str
+    message: str
+    adapter_called: Literal[False]
+
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 

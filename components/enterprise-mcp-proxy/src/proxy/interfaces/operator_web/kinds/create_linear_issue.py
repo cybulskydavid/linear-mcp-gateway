@@ -6,9 +6,9 @@ from collections.abc import Mapping
 from html import escape
 from typing import Any
 
+from proxy.core.settlement import ReconciliationOutcome
 from proxy.integrations.linear.models import LinearIssue, priority_name
 from proxy.interfaces.operator_web.views import FormFor, case, justification
-from proxy.models import ReconciliationOutcome
 from proxy.operations.create_linear_issue.kind import describe_target
 from proxy.persistence import StoredOperation
 

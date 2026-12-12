@@ -33,8 +33,18 @@ from mcp.types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import AnyUrl, ValidationError
 
 from proxy import __version__
-from proxy.core.proposals import ProposalAnswer, ReadyToExecute
+from proxy.core.kinds import ApprovalPayload, SourceCase
+from proxy.core.policy import POLICY_URI, PolicyResourceResponse, ReadPolicyRequest
+from proxy.core.proposals import (
+    ApprovedResponse,
+    ExistingCaseAnswer,
+    InputRequiredResponse,
+    ProposalAnswer,
+    ReadyToExecute,
+    RejectedResponse,
+)
 from proxy.core.rate_limit import ToolCallLimiter
+from proxy.core.runs import RunId
 from proxy.errors import (
     ApprovalPending,
     AuthenticationError,
@@ -46,20 +56,6 @@ from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.models import LinearIssue
 from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import verified_caller
-from proxy.models import (
-    APPROVAL_ID_META_KEY,
-    POLICY_URI,
-    RUN_ID_META_KEY,
-    ApprovalPayload,
-    ApprovedResponse,
-    ExistingCaseAnswer,
-    InputRequiredResponse,
-    PolicyResourceResponse,
-    ReadPolicyRequest,
-    RejectedResponse,
-    RunId,
-    SourceCase,
-)
 from proxy.operations.create_linear_issue.models import (
     CreateLinearIssueRequest,
     CreateLinearIssueSuccess,
@@ -76,6 +72,16 @@ from proxy.operations.search_linear_issues.models import (
     SearchQuery,
 )
 from proxy.settings import ProxySettings
+
+# Run correlation travels in the request `_meta`, not in HTTP headers: `_meta` exists on every
+# transport, so the same keys correlate a read over stdio or HTTP. Keys use this project's own
+# reverse-DNS prefix, because `io.modelcontextprotocol/*` is reserved by the specification.
+RUN_ID_META_KEY = "io.github.cybulskydavid/run-id"
+
+
+# Carried on the native `input_required` result so a client can resume without parsing a URL.
+APPROVAL_ID_META_KEY = "io.github.cybulskydavid/approval-request-id"
+
 
 _logger = logging.getLogger(__name__)
 

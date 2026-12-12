@@ -19,14 +19,15 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.kinds import ApprovalPayload
 from proxy.core.operation import identify
 from proxy.core.service import ProxyService
+from proxy.core.settlement import ClosingDecision, ReconciliationDecision
 from proxy.errors import IN_FLIGHT_DETAIL, OperationConflict, OperationInFlight
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.integrations.linear.models import LINEAR_PRIORITY, AdapterIssue
 from proxy.integrations.linear.operation_identity import operation_description
-from proxy.models import ApprovalPayload, ClosingDecision, ReconciliationDecision
 from proxy.operations.create_linear_issue.kind import operation_payload
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import StoreTransaction

@@ -29,8 +29,7 @@ from proxy.core.service import ProxyService
 from proxy.integrations.linear.errors import LinearIssueNotFound
 from proxy.integrations.linear.linear_config import LinearSettings
 from proxy.integrations.linear.models import AdapterIssue
-from proxy.interfaces.mcp_layer import create_mcp_server
-from proxy.models import RUN_ID_META_KEY
+from proxy.interfaces.mcp_layer import RUN_ID_META_KEY, create_mcp_server
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
 from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.persistence import ProxyStore, StoredOperation, database_engine

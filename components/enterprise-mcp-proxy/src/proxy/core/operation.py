@@ -7,10 +7,20 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Protocol, TypeVar
+from typing import Annotated, Any, Protocol, TypeVar
+
+from pydantic import Field
 
 from proxy.errors import OperationConflict
 from proxy.persistence import OperationState, StoredOperation
+from proxy.shared.validation import READABLE, STORABLE
+
+Justification = Annotated[str, Field(min_length=3, max_length=500, pattern=r"\S"), READABLE]
+
+
+# An id a caller or an operator hands back, to name an approval or an issue.
+ReferenceId = Annotated[str, Field(min_length=1, max_length=128), STORABLE]
+
 
 # A call to Linear gives up after well under a minute. One that claimed its operation this long ago
 # and has not finished was most likely cut off by a stop. A replica paused meanwhile can still send

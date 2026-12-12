@@ -11,6 +11,28 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic import BaseModel
+
+from proxy.core.runs import RunId
+
+POLICY_URI = "support://policies/ticket_routing.md"
+
+
+class PolicyResourceResponse(BaseModel):
+    """Proxy response for policy resource reads."""
+
+    # The run the read is filed under: the one it started, or the one it was given.
+    run_id: str
+    uri: str
+    content: str
+    # A digest of `content`, recorded with the read: which policy a run followed.
+    version: str
+
+
+class ReadPolicyRequest(BaseModel):
+    run_id: RunId | None = None
+
+
 # Every run reads the policy, so its length is paid for in every agent's context.
 MAX_POLICY_BYTES = 32 * 1024
 

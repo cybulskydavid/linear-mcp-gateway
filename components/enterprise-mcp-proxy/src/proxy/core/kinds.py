@@ -13,12 +13,36 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Generic, Protocol, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
-from proxy.core.operation import OTHER_KIND
+from proxy.core.operation import OTHER_KIND, ReferenceId
 from proxy.errors import OperationConflict
-from proxy.models import ApprovalPayload, SourceCase
 from proxy.persistence import SourceCaseKey, StoredOperation
+
+
+class ApprovalPayload(BaseModel):
+    """Approval details submitted on retry for mutating calls."""
+
+    approval_request_id: ReferenceId
+
+
+class SourceCase(BaseModel):
+    """The case in another system that a creation answers, such as one Sentry issue in one release.
+
+    Supplied by the caller, so it is correlation, not evidence: it decides which proposals count
+    as the same case, never whether one is allowed. Every creation names one, so the same incident
+    proposed again, in another run or in other words, is recognised.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    system: str = Field(min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9-]*$")
+    # Printable ASCII without spaces: enough for issue keys, numeric ids and `key@release`.
+    case_id: str = Field(min_length=1, max_length=200, pattern=r"^[\x21-\x7e]+$")
+
+
+# What an operation made, as the agent and operators are shown it: for a created issue, the issue.
+MadeT = TypeVar("MadeT", bound=BaseModel)
 
 
 class GovernedRequest(Protocol):
