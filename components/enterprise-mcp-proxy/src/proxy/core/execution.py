@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -24,8 +24,11 @@ from pydantic import BaseModel
 from proxy.core import audit
 from proxy.core.audit import record_event
 from proxy.core.integration_errors import (
+    CREDENTIAL_REFUSED,
+    RATE_LIMITED,
     IntegrationBusy,
     IntegrationCredentialRefused,
+    IntegrationHold,
     IntegrationUnavailable,
 )
 from proxy.core.kinds import GovernedRequest, OperationKind, Outcome
@@ -56,19 +59,9 @@ ResultT = TypeVar("ResultT", bound=BaseModel)
 # What an operation made, which its kind reads back from the result it stored.
 MadeT = TypeVar("MadeT", bound=BaseModel)
 
-# After Linear refused the gateway's credential, the next attempt waits this long, whoever starts
-# it on whichever replica, and twice as long each time. The credential is read at startup, so most
-# often only a new deployment can change the answer.
-CREDENTIAL_RETRY_SECONDS = 60.0
-CREDENTIAL_RETRY_MAX_SECONDS = 900.0
-# After its rate limiter refused a call, as long as Linear asks for: this long if it does not say,
-# and never more than its longest documented window.
-RATE_LIMIT_RETRY_SECONDS = 60.0
-RATE_LIMIT_RETRY_MAX_SECONDS = 3600.0
-
 _NOT_SENT_REASONS = {
-    NotSentCredentialRefused: "credential_refused",
-    NotSentRateLimited: "rate_limited",
+    NotSentCredentialRefused: CREDENTIAL_REFUSED,
+    NotSentRateLimited: RATE_LIMITED,
 }
 _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
@@ -124,6 +117,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         self._store = store
         self._kind = kind
         self._events = audit.OperationEvents(kind.name)
+        self._hold = IntegrationHold(store, kind.integration)
         self.clock = clock
 
     @property
@@ -142,43 +136,28 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         The hold is in the shared database, so a rate limit or a refused credential one replica
         met keeps the others from asking Linear too.
         """
-        held = self._store.backoff(self._kind.integration)
-        if held.refusal is None or held.retry_at is None or held.retry_at <= self.clock():
+        refusal = self._hold.refusal(self.clock())
+        if refusal is None:
             return None
-        return _HELD_BY.get(held.refusal, NotSent)
+        return _HELD_BY.get(refusal, NotSent)
 
     def _unreachable(self, error: IntegrationUnavailable) -> NotSent:
         """The refusal to report, noting when the integration should next be asked."""
         now = self.clock()
-        integration = self._kind.integration
         name = self._kind.integration_name
         if isinstance(error, IntegrationBusy):
-            asked = error.retry_after
-            seconds = RATE_LIMIT_RETRY_SECONDS if asked is None else max(asked, 1.0)
-            seconds = min(seconds, RATE_LIMIT_RETRY_MAX_SECONDS)
-            self._store.hold(
-                integration,
-                _NOT_SENT_REASONS[NotSentRateLimited],
-                until=now + timedelta(seconds=seconds),
-                now=now,
-            )
+            seconds = self._hold.rate_limited(error.retry_after, now=now)
             _logger.warning("%s's rate limit is reached retry_in_seconds=%s", name, seconds)
             return NotSentRateLimited(name)
         if not isinstance(error, IntegrationCredentialRefused):
             return NotSent(name)
-        refusals = self._store.hold_for_credential(
-            integration,
-            _NOT_SENT_REASONS[NotSentCredentialRefused],
-            now=now,
-            first_wait=CREDENTIAL_RETRY_SECONDS,
-            longest=CREDENTIAL_RETRY_MAX_SECONDS,
-        )
+        refusals = self._hold.credential_refused(now=now)
         _logger.error("%s refused the gateway's credential refusals=%s", name, refusals)
         return NotSentCredentialRefused(name)
 
     def starting(self) -> None:
         """A gateway starting may have a new credential, which nothing has refused yet."""
-        self._store.forget_credential_refusals(self._kind.integration)
+        self._hold.starting()
 
     def _credential_accepted(self) -> None:
         """Linear took the credential, so the next refusal of it waits the shortest time again.
@@ -187,7 +166,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         recorded, so it is logged and otherwise ignored.
         """
         try:
-            self._store.reset_credential_refusals(self._kind.integration)
+            self._hold.credential_accepted()
         except Exception as exc:  # noqa: BLE001 - best effort: the issue already exists
             _logger.warning(
                 "Could not reset the count of credential refusals exception_type=%s",

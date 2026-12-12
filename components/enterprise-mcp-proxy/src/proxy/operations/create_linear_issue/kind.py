@@ -18,7 +18,7 @@ from proxy.core.integration_errors import (
 )
 from proxy.core.kinds import Outcome
 from proxy.core.operation import stored_request
-from proxy.integrations.linear.base import LinearAdapter
+from proxy.integrations.linear.base import INTEGRATION, INTEGRATION_NAME, LinearAdapter
 from proxy.integrations.linear.errors import (
     IssueLookupUnsupported,
     LinearIssueNotFound,
@@ -105,8 +105,8 @@ class CreateLinearIssue:
     name = "create_linear_issue"
     # Its operations were keyed before there were kinds, and a retry must find the one it repeats.
     keyed_by_name = False
-    integration = "linear"
-    integration_name = "Linear"
+    integration = INTEGRATION
+    integration_name = INTEGRATION_NAME
 
     def __init__(self, *, adapter: LinearAdapter, team_id: str) -> None:
         self._adapter = adapter
