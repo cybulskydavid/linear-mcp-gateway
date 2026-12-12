@@ -176,6 +176,12 @@ or an answer from a source case refuses an operation of another kind (`of_kind` 
 to, whether it still answers the case or has let it go, is not taken over, and a resumption lists
 only its own kind's approvals, so another kind's never ask anything of this kind's integration.
 
+The service holds each kind's execution and settlement by the kind's name (`ByKind` in
+`core/kinds.py`). Resumption and startup go through every kind's execution, kind after kind, and an
+integration that cannot be called ends only its own kind's pass. A reconciliation or a closing
+reaches the settlement of the operation's own kind; one stored under a name no kind registered is
+refused. Proposals, decisions and the operators' queue still serve one kind.
+
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |
   integrations → persistence | observability → shared`.

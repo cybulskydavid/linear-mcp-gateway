@@ -5,17 +5,23 @@ from __future__ import annotations
 
 import html
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.background.resumption import ApprovalResumer
+from proxy.core.kinds import ByKind
 from proxy.core.operation import OTHER_KIND
+from proxy.core.settlement import OperationSettlement
 from proxy.errors import OperationConflict
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.interfaces import mcp_layer
+from proxy.models import ClosingDecision, ReconciliationDecision
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -137,6 +143,141 @@ def test_an_operation_of_another_kind_is_neither_reconciled_nor_closed(
     for refused in (reconciled, closed):
         assert refused.status_code == 409 and _refusal in refused.text
     assert stored(client, approval_id).state.value == "unknown"
+
+
+@pytest.mark.named_runs
+def test_a_settled_operation_of_another_kind_is_refused_as_settled(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Carries out an approved creation, then files the operation under another kind of operation.
+
+    Checks reconciling and closing it are refused because its outcome is no longer open, the
+    reason any settled operation gets, before its kind is looked at, and nothing reads Linear.
+    """
+    approval_id = propose(client)
+    decide(client, approval_id)
+    assert stored(client, approval_id).state.value == "completed"
+    _of_another_kind(tmp_path, approval_id)
+
+    with patch.object(MockLinearAdapter, "get_issue") as read:
+        reconciled = reconcile(client, approval_id)
+        closed = close(client, approval_id)
+
+    read.assert_not_called()
+    for refused, to_be in ((reconciled, "reconciled"), (closed, "closed")):
+        assert refused.status_code == 409
+        assert f"<p>Only executing or unknown operations can be {to_be}</p>" in refused.text
+    assert stored(client, approval_id).state.value == "completed"
+
+
+@pytest.mark.named_runs
+def test_a_kinds_own_settlement_refuses_an_operation_of_another_kind(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Loses Linear's answer to an approved creation, files the operation under another kind of
+    operation, claimed long enough ago to be closed, and hands it to the creation's own settlement
+    past the service, which would send it to its own kind's.
+
+    Checks reconciling and closing it are both refused with the reason before Linear is asked for
+    any issue, and the operation stays unknown.
+    """
+    approval_id = propose(client)
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        decide(client, approval_id)
+    _of_another_kind(tmp_path, approval_id, used_at="2026-01-01T00:00:00+00:00")
+    service = service_of(client)
+    settlement = OperationSettlement(
+        settings=service.settings, store=service.store, kind=service.execution.kind
+    )
+
+    with patch.object(MockLinearAdapter, "get_issue") as read:
+        with pytest.raises(OperationConflict) as reconciled:
+            settlement.reconcile(
+                approval_request_id=approval_id,
+                decision=ReconciliationDecision(),
+                approver_id="operator",
+            )
+        with pytest.raises(OperationConflict) as closed:
+            settlement.close(
+                approval_request_id=approval_id,
+                decision=ClosingDecision(justification="The issue was never created in Linear."),
+                approver_id="operator",
+            )
+
+    read.assert_not_called()
+    assert str(reconciled.value) == str(closed.value) == OTHER_KIND
+    assert stored(client, approval_id).state.value == "unknown"
+
+
+def test_each_operation_reaches_its_own_kinds_part_and_no_other() -> None:
+    """Puts two kinds' parts together by their names and asks for the part of an operation of
+    each, then of one stored under a name no kind has.
+
+    Checks each operation gets its own kind's part, the unknown name is refused with the reason,
+    and the parts are gone through in the order they were given.
+    """
+    parts = ByKind({"create_linear_issue": "creation", ANOTHER_KIND: "other"})
+
+    assert parts.of(SimpleNamespace(tool_name=ANOTHER_KIND)) == "other"
+    assert parts.of(SimpleNamespace(tool_name="create_linear_issue")) == "creation"
+    with pytest.raises(OperationConflict) as refused:
+        parts.of(SimpleNamespace(tool_name="file_linear_issue"))
+    assert str(refused.value) == OTHER_KIND
+    assert list(parts) == ["creation", "other"]
+
+
+class _Execution:
+    """A kind's execution as the resumption sees it: the approvals waiting, and whether its
+    integration can be called."""
+
+    def __init__(self, waiting: list[str], *, callable_: bool = True, fails: bool = False) -> None:
+        self._waiting = waiting
+        self._callable = callable_
+        self._fails = fails
+        self.resumed: list[str] = []
+
+    def resumable(self, approved_before: datetime | None = None) -> list[str]:
+        if self._fails:
+            raise RuntimeError("the database went away")
+        return list(self._waiting)
+
+    def resume(self, approval_request_id: str) -> bool:
+        self.resumed.append(approval_request_id)
+        return self._callable
+
+
+@pytest.mark.parametrize(
+    ("fails", "first_resumed"),
+    [(False, ["first-1"]), (True, [])],
+    ids=["integration cannot be called", "listing fails"],
+)
+def test_one_kind_that_cannot_resume_leaves_the_next_kinds_approvals_resumed(
+    fails: bool, first_resumed: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Has the gateway resume two kinds' approvals when the first kind's integration cannot be
+    called, and when listing the first kind's approvals fails.
+
+    Checks the first kind stops at the first approval its integration could not take, or at none,
+    only the failure is logged, and every approval of the second kind is still carried out, in
+    order.
+    """
+    first = _Execution(["first-1", "first-2"], callable_=False, fails=fails)
+    second = _Execution(["second-1", "second-2"])
+    resumer = ApprovalResumer(
+        executions=ByKind({"first": first, "second": second}),
+        limiter=anyio.CapacityLimiter(1),
+        monitor=None,
+        interval_seconds=60,
+        grace=timedelta(0),
+    )
+
+    with caplog.at_level(logging.ERROR, logger="proxy.background.resumption"):
+        anyio.run(resumer.resume_approvals)
+
+    assert first.resumed == first_resumed
+    assert second.resumed == ["second-1", "second-2"]
+    failed = [r.getMessage() for r in caplog.records if r.name == "proxy.background.resumption"]
+    assert failed == (["Resuming approvals failed exception_type=RuntimeError"] if fails else [])
 
 
 @pytest.mark.named_runs
