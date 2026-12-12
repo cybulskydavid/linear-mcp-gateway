@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Generic, Literal, NamedTuple
+from typing import Any, Generic, Literal, NamedTuple, TypeVar
 
 from opentelemetry import trace
+from pydantic import BaseModel, Field
 
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind, ListsProposals, Routed
+from proxy.core.kinds import ByKind, ListsProposals, MadeT, Routed
+from proxy.core.measures import DecisionSummary
 from proxy.core.operation import (
+    Justification,
     created,
     is_served,
     stored_request,
@@ -32,16 +35,51 @@ from proxy.errors import (
     ProxyError,
 )
 from proxy.identity.persons import same_person
-from proxy.models import (
-    ApprovalDecision,
-    ApprovalOutcome,
-    DecisionSummary,
-    MadeT,
-    ProposalQueue,
-    QueuedT,
-)
 from proxy.persistence import OperationState, ProxyStore, StoredOperation, Unfinished
 from proxy.settings import ProxySettings
+
+
+class ApprovalDecision(BaseModel):
+    request_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
+    justification: Justification
+
+
+class ApprovalOutcome(BaseModel, Generic[MadeT]):
+    """Where an approved proposal stands once the gateway has tried to carry it out.
+
+    `completed` carries the issue. Every other status says what an operator still has to do.
+    """
+
+    status: Literal[
+        "pending_approval",
+        "approved",
+        "executing",
+        "unknown",
+        "completed",
+        "rejected",
+        "closed",
+        "expired",
+    ]
+    approval_request_id: str
+    issue: MadeT | None = None
+    message: str
+
+
+# The operator's queue is read like the audit trail: a bounded page, never the whole table.
+PENDING_QUEUE_DEFAULT = 50
+
+
+# A proposal waiting for a decision, as the operator's queue lists one of its kind.
+QueuedT = TypeVar("QueuedT", bound=BaseModel)
+
+
+class ProposalQueue(BaseModel, Generic[QueuedT]):
+    """One page of the proposals still open to a decision, oldest first."""
+
+    proposals: list[QueuedT]
+    # Set while more are waiting: pass it back as `after` to read the next page.
+    next_after: str | None = None
+
 
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")

@@ -9,10 +9,23 @@ answered with the issue an earlier escalation created.
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
+
+from pydantic import Field
 
 from proxy.errors import RunNotFound
 from proxy.identity.persons import CallerIdentity
 from proxy.persistence import ProxyStore, StoreTransaction
+
+RunId = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+        description="The run_id read_policy returned when it started this escalation's run.",
+    ),
+]
 
 
 class Runs:

@@ -6,8 +6,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
+from proxy.core.runs import RunId
 from proxy.integrations.linear.models import LinearIssue
-from proxy.models import RunId
 from proxy.shared.validation import READABLE
 
 SearchQuery = Annotated[str, Field(min_length=1, max_length=300, pattern=r"\S"), READABLE]

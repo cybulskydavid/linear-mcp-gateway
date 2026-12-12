@@ -12,11 +12,47 @@ import hashlib
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 
 from opentelemetry import trace
+from pydantic import BaseModel
 
 from proxy.persistence import StoreTransaction
+
+# A trail is read a page at a time, so neither the gateway nor whoever reads it ever has to take
+# in a run's whole history at once, however long the run went on.
+AUDIT_TRAIL_PAGE_DEFAULT = 100
+
+
+AUDIT_TRAIL_PAGE_MAX = 200
+
+
+# A cursor is an event id, and event ids are BIGINTs: anything past the largest one could never
+# name an event, and the database cannot even bind it. `GET /trace` refuses it as invalid input.
+AUDIT_TRAIL_CURSOR_MAX = 2**63 - 1
+
+
+class TraceEvent(BaseModel):
+    """Recorded event for run reconstruction."""
+
+    event_id: int
+    created_at: datetime
+    run_id: str
+    trace_id: str
+    caller_id: str
+    event_type: str
+    details: dict[str, str]
+
+
+class TraceResponse(BaseModel):
+    """One page of a run's audit trail, in the order the events were recorded."""
+
+    run_id: str
+    events: list[TraceEvent]
+    # Set while the trail continues: pass it back as `after` to read the next page.
+    next_after: int | None = None
+
 
 _logger = logging.getLogger(__name__)
 _tracer = trace.get_tracer("enterprise-mcp-proxy")

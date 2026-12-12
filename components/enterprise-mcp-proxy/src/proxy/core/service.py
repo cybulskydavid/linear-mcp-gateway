@@ -12,24 +12,15 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
-from proxy.core.audit import record_event
-from proxy.core.decisions import Decisions
+from proxy.core.audit import AUDIT_TRAIL_PAGE_DEFAULT, TraceEvent, TraceResponse, record_event
+from proxy.core.decisions import Decisions, QueuedT
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind, GovernedRequest
-from proxy.core.policy import RoutingPolicy
+from proxy.core.kinds import ByKind, GovernedRequest, MadeT
+from proxy.core.policy import POLICY_URI, PolicyResourceResponse, RoutingPolicy
 from proxy.core.proposals import ProposalIntake
 from proxy.core.runs import Runs
 from proxy.core.settlement import Settlements
 from proxy.identity.persons import CallerIdentity
-from proxy.models import (
-    AUDIT_TRAIL_PAGE_DEFAULT,
-    POLICY_URI,
-    MadeT,
-    PolicyResourceResponse,
-    QueuedT,
-    TraceEvent,
-    TraceResponse,
-)
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 

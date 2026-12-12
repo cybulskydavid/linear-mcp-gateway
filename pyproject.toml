@@ -77,7 +77,6 @@ forbidden_modules = [
   "proxy.admin",
   "proxy.errors",
   "proxy.linear_check",
-  "proxy.models",
   "proxy.server",
   "proxy.settings",
 ]

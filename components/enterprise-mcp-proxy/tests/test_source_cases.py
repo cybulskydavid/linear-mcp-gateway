@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.kinds import ApprovalPayload
 from proxy.errors import ApprovalError
 from proxy.identity.persons import CallerIdentity
-from proxy.models import ApprovalPayload
 from proxy.operations.create_linear_issue.kind import case_issue_id
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import SourceCaseKey, StoredOperation

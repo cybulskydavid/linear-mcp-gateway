@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
 
@@ -26,18 +26,36 @@ from proxy.core.operation import (
     IN_FLIGHT_STATES,
     LONGEST_CALL,
     OTHER_KIND,
+    Justification,
+    ReferenceId,
     is_served,
     of_kind,
     stored_request,
 )
 from proxy.errors import OperationConflict
-from proxy.models import (
-    ClosingDecision,
-    ReconciliationDecision,
-    ReconciliationOutcome,
-)
 from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
+
+
+class ReconciliationDecision(BaseModel):
+    # Omitted, the issue is looked up by the id the operation gave it on creation.
+    issue_id: ReferenceId | None = None
+
+
+class ClosingDecision(BaseModel):
+    """Ending an operation whose outcome is unknown without an issue to settle it against."""
+
+    justification: Justification
+
+
+class ReconciliationOutcome(BaseModel):
+    """An unknown outcome, settled against the issue the operation had created."""
+
+    status: Literal["completed"]
+    issue_id: str
+    # What the issue says now that was not approved. People edit issues; it is still the same one.
+    differences: list[str]
+
 
 _logger = logging.getLogger(__name__)
 

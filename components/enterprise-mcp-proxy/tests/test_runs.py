@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.models import POLICY_URI
+from proxy.core.policy import POLICY_URI
 from support.gateway_helpers import (
     call_tool,
     commit,

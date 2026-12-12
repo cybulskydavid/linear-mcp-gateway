@@ -7,14 +7,11 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from proxy.core.decisions import ProposalQueue
+from proxy.core.kinds import ApprovalPayload, SourceCase
+from proxy.core.proposals import ExistingCaseAnswer
+from proxy.core.runs import RunId
 from proxy.integrations.linear.models import LinearIssue, ReportedPriority
-from proxy.models import (
-    ApprovalPayload,
-    ExistingCaseAnswer,
-    ProposalQueue,
-    RunId,
-    SourceCase,
-)
 from proxy.shared.validation import READABLE, SINGLE_LINE
 
 IssueTitle = Annotated[

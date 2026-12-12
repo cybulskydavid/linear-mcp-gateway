@@ -82,11 +82,13 @@ The code is in packages, by what they are responsible for:
 | `persistence/`, `migrations/` | `store.py` reads and the state replicas share, `transaction.py` writes, `schema.py` the revision check and migration, `records.py` what is stored; `migrations/` the Alembic revisions |
 | `observability/` | traces, and every call to another service: a client that follows no redirect, and a trace that carries no URL, credential or payload |
 | `shared/` | what has no business meaning and imports nothing of the gateway: the rules for the text the gateway takes in (`validation.py`) |
-| top level | `server.py` puts the application together, chooses the kinds of operation and builds each part of the core for them, `settings.py` reads the environment, `admin.py` administers the database, `models.py` holds the contracts the core and the boundaries share, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
+| top level | `server.py` puts the application together, chooses the kinds of operation and builds each part of the core for them, `settings.py` reads the environment, `admin.py` administers the database, `errors.py` the failures the rules define, and `linear_check.py` checks a real Linear team |
 
-At the top are what composes and configures the gateway (`server.py`, `settings.py`), the contracts
-(`models.py`) and the failures they share (`errors.py`), and the two commands: `admin.py`, the
-operator's commands on the database, and `linear_check.py`.
+At the top are what composes and configures the gateway (`server.py`, `settings.py`), the failures
+the packages share (`errors.py`), and the two commands: `admin.py`, the operator's commands on the
+database, and `linear_check.py`. A contract lives with what owns it: a slice's request and answer in
+the slice, the core's answers and the operators' decisions in the core module that gives them, the
+MCP layer's `_meta` keys and the REST metadata in those interfaces.
 
 The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
 what is below it, `core` on `identity`, `integrations`, `persistence` and `observability`, and none

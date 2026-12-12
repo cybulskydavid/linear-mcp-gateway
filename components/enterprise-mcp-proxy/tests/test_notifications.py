@@ -23,8 +23,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from proxy.background.notifications import AttentionMonitor, WebhookNotifier, Wording
+from proxy.core.decisions import ApprovalDecision
 from proxy.identity.persons import CallerIdentity
-from proxy.models import ApprovalDecision
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import AttentionWindow
 from proxy.settings import ProxySettings
