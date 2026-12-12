@@ -99,12 +99,13 @@ If the check was not run, or failed, say so.
 | Package, under `proxy/` | Holds | May import |
 |---|---|---|
 | `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
-| `background` | loops that run beside requests | `operations`, `core`, `integrations`, `persistence`, `observability` |
-| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability` |
-| `core` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability` |
-| `identity` | who is calling | `observability` |
-| `integrations` | calls to other services, one package each: `linear` | `observability` |
-| `persistence`, `observability` | the database; traces and outbound calls | nothing above |
+| `background` | loops that run beside requests | `operations`, `core`, `integrations`, `persistence`, `observability`, `shared` |
+| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability`, `shared` |
+| `core` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability`, `shared` |
+| `identity` | who is calling | `observability`, `shared` |
+| `integrations` | calls to other services, one package each: `linear` | `observability`, `shared` |
+| `persistence`, `observability` | the database; traces and outbound calls | `shared` |
+| `shared` | what has no business meaning, such as the rules for text taken in | nothing of the gateway |
 
 The import contracts in `pyproject.toml` are the authority. They count indirect imports, except
 "Background loops do not authenticate", which says why. Do not widen them or add to

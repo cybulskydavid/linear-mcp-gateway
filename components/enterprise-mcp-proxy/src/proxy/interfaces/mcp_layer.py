@@ -43,6 +43,7 @@ from proxy.errors import (
 )
 from proxy.identity.auth import AgentAuthenticator
 from proxy.identity.persons import CallerIdentity
+from proxy.integrations.linear.models import LinearIssue
 from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import verified_caller
 from proxy.models import (
@@ -51,26 +52,29 @@ from proxy.models import (
     RUN_ID_META_KEY,
     ApprovalPayload,
     ApprovedResponse,
-    CreateLinearIssueRequest,
-    CreateLinearIssueSuccess,
     ExistingCaseAnswer,
-    ExistingSourceCaseResponse,
     InputRequiredResponse,
-    IssueDescription,
-    IssuePriority,
-    IssueTitle,
-    LinearIssue,
     PolicyResourceResponse,
     ReadPolicyRequest,
     RejectedResponse,
     RunId,
+    SourceCase,
+)
+from proxy.operations.create_linear_issue.models import (
+    CreateLinearIssueRequest,
+    CreateLinearIssueSuccess,
+    ExistingSourceCaseResponse,
+    IssueDescription,
+    IssuePriority,
+    IssueTitle,
+)
+from proxy.operations.search_linear_issues import SearchLinearIssues
+from proxy.operations.search_linear_issues.models import (
     SearchLimit,
     SearchLinearIssuesRequest,
     SearchLinearIssuesResponse,
     SearchQuery,
-    SourceCase,
 )
-from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)

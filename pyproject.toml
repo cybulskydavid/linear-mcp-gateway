@@ -63,9 +63,24 @@ layers = [
   "proxy.core",
   "proxy.identity | proxy.integrations",
   "proxy.persistence | proxy.observability",
+  "proxy.shared",
 ]
 # `settings` composes the configuration of every part of the gateway, Linear's included.
 ignore_imports = ["proxy.settings -> proxy.integrations.linear.linear_config"]
+
+# What has no business meaning imports nothing of the gateway, the modules at the top included.
+[[tool.importlinter.contracts]]
+name = "Shared imports nothing of the gateway"
+type = "forbidden"
+source_modules = ["proxy.shared"]
+forbidden_modules = [
+  "proxy.admin",
+  "proxy.errors",
+  "proxy.linear_check",
+  "proxy.models",
+  "proxy.server",
+  "proxy.settings",
+]
 
 [[tool.importlinter.contracts]]
 name = "Identity and integrations do not use the database"

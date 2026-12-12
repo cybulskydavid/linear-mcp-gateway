@@ -36,9 +36,9 @@ from proxy.models import (
     ApprovalDecision,
     ClosingDecision,
     MadeT,
-    PendingProposal,
     ReconciliationDecision,
 )
+from proxy.operations.create_linear_issue.models import PendingProposal
 from proxy.persistence import StoredOperation, Unfinished
 from proxy.settings import ProxySettings
 

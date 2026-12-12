@@ -17,13 +17,8 @@ from proxy.core.decisions import KindReport
 from proxy.core.kinds import ByKind
 from proxy.core.operation import IN_FLIGHT_STATES
 from proxy.identity.oidc import OperatorPrincipal
-from proxy.models import (
-    ApprovalOutcome,
-    DecisionSummary,
-    MadeT,
-    PendingProposalsResponse,
-    ReconciliationOutcome,
-)
+from proxy.models import ApprovalOutcome, DecisionSummary, MadeT, ReconciliationOutcome
+from proxy.operations.create_linear_issue.models import PendingProposalsResponse
 from proxy.persistence import StoredOperation, Unfinished
 
 BACK_TO_QUEUE = '<p><a href="/operator">Back to the queue</a></p>'
