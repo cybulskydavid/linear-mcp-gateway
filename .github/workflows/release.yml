@@ -1,14 +1,21 @@
 name: Release
 
 # A tag `v<version>` publishes the gateway's image to GitHub Container Registry, with a signed
-# provenance attestation. The same build runs without publishing on a pull request that changes
-# this workflow or the image, and on demand, so its steps are tried before a tag needs them.
+# provenance attestation. The image is pushed first as `candidate-<commit>`, attested, and only
+# then given its version's tag, so no version is ever published without its attestation: a run
+# that fails before that last step leaves only a candidate tag, which no deployment names, and can
+# simply be run again.
+#
+# Every other event, a manual run of a tag included, runs the same build, push and promotion
+# against a registry on the runner, without signing in or attesting, so the steps are tried
+# before a tag needs them. The jobs share those steps through YAML anchors.
 on:
   push:
     tags: ["v*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - .github/scripts/registry.py
       - components/enterprise-mcp-proxy/Dockerfile
   workflow_dispatch:
 
@@ -22,6 +29,7 @@ concurrency:
 env:
   IMAGE: ghcr.io/cybulskydavid/enterprise-mcp-proxy
   PYPROJECT: components/enterprise-mcp-proxy/pyproject.toml
+  REGISTRY: .github/scripts/registry.py
   # Prints the version of the pyproject.toml it is given.
   READ_VERSION: >-
     import sys, tomllib;
@@ -30,23 +38,33 @@ env:
 jobs:
   # Everything but the publication, with no permission to write anything.
   dry-run:
-    name: Image builds with its labels, unpublished
-    if: github.ref_type != 'tag'
+    name: Image builds and is promoted, on a registry of the runner
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      registry:
+        image: registry:3
+        ports:
+          - 5000:5000
+    env:
+      IMAGE: localhost:5000/enterprise-mcp-proxy
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Build the image as a release would
+      - &build
+        name: Build the candidate image with its labels
+        id: build
         run: |
           version="$(python3 -c "$READ_VERSION" "$PYPROJECT")"
+          candidate="${IMAGE}:candidate-${GITHUB_SHA}"
           docker build -f components/enterprise-mcp-proxy/Dockerfile \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=${version}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            -t "${IMAGE}:${version}" .
-          labels="$(docker inspect --format '{{json .Config.Labels}}' "${IMAGE}:${version}")"
+            -t "$candidate" .
+          labels="$(docker inspect --format '{{json .Config.Labels}}' "$candidate")"
           echo "$labels"
           for expected in \
             "\"org.opencontainers.image.source\":\"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}\"" \
@@ -58,10 +76,39 @@ jobs:
               *) echo "::error::The image lacks the label ${expected}"; exit 1 ;;
             esac
           done
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - &stage
+        name: Push the candidate, unless its version is already published
+        id: stage
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          candidate="candidate-${GITHUB_SHA}"
+          docker push "${IMAGE}:${candidate}"
+          # The push made the package if this is its first image, so from here on the registry
+          # answers 404 only for a tag it does not hold, and the script fails on any other answer.
+          # A published version is never replaced: a deployment that pinned it keeps what it tested.
+          published="$(python3 "$REGISTRY" digest "$IMAGE" "$VERSION")"
+          if [ -n "$published" ]; then
+            echo "::error::${IMAGE}:${VERSION} is already published, as ${published}"
+            exit 1
+          fi
+          digest="$(python3 "$REGISTRY" digest "$IMAGE" "$candidate")"
+          if [ -z "$digest" ]; then
+            echo "::error::The registry does not hold the candidate just pushed"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+      - &promote
+        name: Give the candidate its version's tag
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          DIGEST: ${{ steps.stage.outputs.digest }}
+        run: python3 "$REGISTRY" promote "$IMAGE" "$DIGEST" "$VERSION"
 
   publish:
     name: Publish the image of the tagged version
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -69,6 +116,9 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    env:
+      REGISTRY_USER: ${{ github.actor }}
+      REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -76,7 +126,6 @@ jobs:
           # The whole history, to tell whether the tagged commit is on main.
           fetch-depth: 0
       - name: The tag names the package's version, on a commit of main
-        id: version
         run: |
           version="$(python3 -c "$READ_VERSION" "$PYPROJECT")"
           if [ "$GITHUB_REF_NAME" != "v${version}" ]; then
@@ -88,37 +137,19 @@ jobs:
             echo "::error::The tagged commit is not on main"
             exit 1
           fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - name: Sign in to GitHub Container Registry
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: Build and push the image
-        id: push
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          # A published version is never replaced: a deployment that pinned it keeps what it tested.
-          if docker manifest inspect "${IMAGE}:${VERSION}" > /dev/null 2>&1; then
-            echo "::error::${IMAGE}:${VERSION} is already published"
-            exit 1
-          fi
-          docker build -f components/enterprise-mcp-proxy/Dockerfile \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.version=${VERSION}" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            -t "${IMAGE}:${VERSION}" .
-          docker push "${IMAGE}:${VERSION}"
-          reference="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${VERSION}")"
-          echo "digest=${reference#*@}" >> "$GITHUB_OUTPUT"
-      - name: Attest where the image was built
+        run: echo "$REGISTRY_PASSWORD" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
+      - *build
+      - *stage
+      - name: Attest where the candidate was built
         uses: actions/attest@v4
         with:
           subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
+          subject-digest: ${{ steps.stage.outputs.digest }}
           push-to-registry: true
           # Storage records are for repositories an organization owns; this one is a user's.
           create-storage-record: false
+      - *promote
       - name: Sign out of the registry
         if: always()
         run: docker logout ghcr.io
