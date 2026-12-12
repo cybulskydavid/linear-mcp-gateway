@@ -15,7 +15,7 @@ from opentelemetry import trace
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import ByKind, ListsProposals
+from proxy.core.kinds import ByKind, ListsProposals, Routed
 from proxy.core.operation import (
     created,
     is_served,
@@ -421,7 +421,13 @@ class Decisions(Generic[MadeT, QueuedT]):
 
     def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.carry_out`, by the operation's kind."""
-        return self._of(approval_request_id).carry_out(approval_request_id)
+        return self.carry_out_routed(approval_request_id).result
+
+    def carry_out_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`carry_out`, with the name of the kind that carried it out."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).carry_out(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
 
     def reject(
         self,
@@ -441,7 +447,13 @@ class Decisions(Generic[MadeT, QueuedT]):
 
     def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.approval_status`, by the operation's kind."""
-        return self._of(approval_request_id).approval_status(approval_request_id)
+        return self.approval_status_routed(approval_request_id).result
+
+    def approval_status_routed(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
+        """`approval_status`, with the name of the kind that told it."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).approval_status(approval_request_id)
+        return Routed(proposal.tool_name, outcome)
 
     def _of(self, approval_request_id: str) -> OperatorDecisions[MadeT, QueuedT]:
         """The decisions of the operation's kind; refuses an unknown operation, then one of a kind

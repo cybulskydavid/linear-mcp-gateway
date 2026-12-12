@@ -21,7 +21,7 @@ from proxy.core import audit
 from proxy.core.audit import record_event
 from proxy.core.execution import CHANGED_MEANWHILE, record_outcome
 from proxy.core.integration_errors import LookupUnsupported
-from proxy.core.kinds import ByKind, OperationKind
+from proxy.core.kinds import ByKind, OperationKind, Routed
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     LONGEST_CALL,
@@ -239,12 +239,30 @@ class Settlements:
         approver_name: str | None = None,
     ) -> ReconciliationOutcome:
         """`OperationSettlement.reconcile`, by the operation's kind."""
-        return self._of(approval_request_id, "reconciled").reconcile(
+        return self.reconcile_routed(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        ).result
+
+    def reconcile_routed(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ReconciliationDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> Routed[ReconciliationOutcome]:
+        """`reconcile`, with the name of the kind that settled it."""
+        proposal = self._settleable(approval_request_id, "reconciled")
+        outcome = self._settlements.of(proposal).reconcile(
             approval_request_id=approval_request_id,
             decision=decision,
             approver_id=approver_id,
             approver_name=approver_name,
         )
+        return Routed(proposal.tool_name, outcome)
 
     def close(
         self,
@@ -265,7 +283,12 @@ class Settlements:
     def _of(self, approval_request_id: str, to_be: str) -> OperationSettlement[Any]:
         """The settlement of the operation's kind, refusing first what none could settle, as each
         does: an operation whose outcome is not open."""
+        return self._settlements.of(self._settleable(approval_request_id, to_be))
+
+    def _settleable(self, approval_request_id: str, to_be: str) -> StoredOperation:
+        """The operation, if its outcome is open; refused otherwise, as every kind's settlement
+        refuses it."""
         proposal = self._store.get_proposal(approval_request_id)
         if proposal is None or proposal.state not in IN_FLIGHT_STATES:
             raise OperationConflict(_ONLY_IN_FLIGHT.format(to_be))
-        return self._settlements.of(proposal)
+        return proposal
