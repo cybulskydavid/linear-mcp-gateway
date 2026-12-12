@@ -35,7 +35,7 @@ from proxy.integrations.linear.factory import build_linear_adapter
 from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import BearerAuthMiddleware, build_auth_dependency
 from proxy.interfaces.http_errors import handle_proxy_error
-from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY, create_mcp_server
+from proxy.interfaces.mcp.server import ADAPTER_CONCURRENCY, create_mcp_server
 from proxy.interfaces.operator_web import register_operator_pages
 from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.rest_api import register_pending_page, register_runtime_routes
