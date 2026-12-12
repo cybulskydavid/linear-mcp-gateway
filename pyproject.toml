@@ -68,6 +68,23 @@ layers = [
 # `settings` composes the configuration of every part of the gateway, Linear's included.
 ignore_imports = ["proxy.settings -> proxy.integrations.linear.linear_config"]
 
+# The core carries out every kind of operation the same way, so it knows none of them, nor the
+# services they reach. `settings` composes the configuration of every part of the gateway, Linear's
+# included, and the core reads it.
+[[tool.importlinter.contracts]]
+name = "The core imports neither operations nor integrations"
+type = "forbidden"
+source_modules = ["proxy.core"]
+forbidden_modules = ["proxy.operations", "proxy.integrations"]
+ignore_imports = ["proxy.settings -> proxy.integrations.linear.linear_config"]
+
+# Each kind of operation, or search, changes alone: a rule two of them share is copied, and one they
+# must never disagree on belongs to the core.
+[[tool.importlinter.contracts]]
+name = "Operations do not import one another"
+type = "independence"
+modules = ["proxy.operations.*"]
+
 # What has no business meaning imports nothing of the gateway, the modules at the top included.
 [[tool.importlinter.contracts]]
 name = "Shared imports nothing of the gateway"
@@ -108,6 +125,7 @@ source_modules = [
   "proxy.observability",
   "proxy.operations",
   "proxy.persistence",
+  "proxy.shared",
 ]
 forbidden_modules = ["proxy.migrations"]
 

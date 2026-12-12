@@ -100,8 +100,8 @@ If the check was not run, or failed, say so.
 |---|---|---|
 | `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
 | `background` | loops that run beside requests | `operations`, `core`, `integrations`, `persistence`, `observability`, `shared` |
-| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability`, `shared` |
-| `core` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability`, `shared` |
+| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability`, `shared`; never one another |
+| `core` | what may happen to an operation, and when, whatever its kind | `identity`, `persistence`, `observability`, `shared` |
 | `identity` | who is calling | `observability`, `shared` |
 | `integrations` | calls to other services, one package each: `linear` | `observability`, `shared` |
 | `persistence`, `observability` | the database; traces and outbound calls | `shared` |

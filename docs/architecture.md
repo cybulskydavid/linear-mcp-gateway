@@ -91,8 +91,9 @@ the slice, the core's answers and the operators' decisions in the core module th
 MCP layer's `_meta` keys and the REST metadata in those interfaces.
 
 The packages depend one way: `interfaces` on everything below it, `operations` on `core` and
-what is below it, `core` on `identity`, `integrations`, `persistence` and `observability`, and none
-of those on `core`; any of them may use `shared`, which uses none of them. The import contracts in
+what is below it, `core` on `identity`, `persistence` and `observability`, and none of those on
+`core`; any of them may use `shared`, which uses none of them. The core knows no kind of operation
+and no integration, and no kind of operation imports another. The import contracts in
 `pyproject.toml`, which a pre-commit hook checks, fail a change that imports against that
 direction, directly or through another module.
 
@@ -204,7 +205,7 @@ kinds share, and the agent's tools propose one kind.
 - Slices are independent of one another.
 - The core imports neither `operations` nor `integrations`.
 
-The import contracts move to this as the code does.
+The import contracts in `pyproject.toml` hold the code to this.
 
 **Order.** Each step is a pull request of its own, and no refactor shares one with a change of
 behaviour:
