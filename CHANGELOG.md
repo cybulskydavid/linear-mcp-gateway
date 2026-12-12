@@ -9,7 +9,8 @@ The first release. What the gateway does, and what it has been checked against, 
 [README](README.md); how to deploy and run it is in [docs/operations.md](docs/operations.md).
 
 The image is published as `ghcr.io/cybulskydavid/enterprise-mcp-proxy:1.0.0`, with an attestation of
-the workflow and commit that built it:
+the workflow and commit that built it. [Deploy the gateway](docs/operations.md#deploy-the-gateway)
+shows how to check it and deploy that very image by its digest; in short:
 
 ```shell
 gh attestation verify oci://ghcr.io/cybulskydavid/enterprise-mcp-proxy:1.0.0 \
