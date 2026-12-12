@@ -98,7 +98,12 @@ source_modules = [
 forbidden_modules = ["proxy.migrations"]
 
 [tool.mypy]
-files = ["components/enterprise-mcp-proxy/src", "dev", ".claude/hooks"]
+files = [
+  "components/enterprise-mcp-proxy/src",
+  "dev",
+  ".claude/hooks",
+  ".github/scripts/registry.py",
+]
 strict = true
 plugins = ["pydantic.mypy"]
 # A `# type: ignore` names the error it ignores.

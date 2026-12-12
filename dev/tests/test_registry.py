@@ -43,6 +43,7 @@ class Fake:
     token_status: int = HTTPStatus.OK
     misdirect: bool = False
     rewrite: bool = False
+    truncate: bool = False
     scopes: list[str] = field(default_factory=list)
     sign_ins: list[str] = field(default_factory=list)
     puts: list[tuple[str, str]] = field(default_factory=list)
@@ -103,7 +104,8 @@ class FakeRegistry(BaseHTTPRequestHandler):
             return
         body = OTHER if self.fake.misdirect else self.fake.manifests[digest]
         headers = {"Content-Type": INDEX, "Docker-Content-Digest": digest}
-        self._answer(HTTPStatus.OK, headers, body if send_body else b"", len(body))
+        length = len(body) + 1 if self.fake.truncate else len(body)
+        self._answer(HTTPStatus.OK, headers, body if send_body else b"", length)
 
     def _token(self) -> None:
         self.fake.scopes.extend(parse_qs(urlsplit(self.path).query).get("scope", []))
@@ -301,3 +303,16 @@ def test_promote_fails_when_the_tag_reads_back_as_another_image(
 
     with pytest.raises(registry.RegistryError):
         registry.promote(_image(fake), digest, "1.0.0")
+
+
+def test_promote_fails_when_the_manifest_arrives_cut_short(
+    registry: ModuleType, fake: Fake
+) -> None:
+    """Has the registry close the connection before the whole manifest is sent, and checks the
+    promotion fails as the registry's failure and tags nothing."""
+    digest = fake.hold(MANIFEST, "candidate")
+    fake.truncate = True
+
+    with pytest.raises(registry.RegistryError):
+        registry.promote(_image(fake), digest, "1.0.0")
+    assert fake.puts == []

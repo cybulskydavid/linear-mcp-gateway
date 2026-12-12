@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -113,13 +114,18 @@ class Registry:
 
 def _call(request: urllib.request.Request) -> Answer:
     try:
+        return _answer(request)
+    except (OSError, http.client.HTTPException) as error:
+        raise RegistryError(f"{request.full_url} did not answer in full: {error!r}") from error
+
+
+def _answer(request: urllib.request.Request) -> Answer:
+    try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             return Answer(response.status, response.headers, response.read())
     except urllib.error.HTTPError as error:
         with error:
             return Answer(error.code, error.headers, error.read())
-    except OSError as error:
-        raise RegistryError(f"{request.full_url} cannot be reached: {error}") from error
 
 
 def _digest_of(answer: Answer, image: str, reference: str) -> str:
