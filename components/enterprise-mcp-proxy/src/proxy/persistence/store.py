@@ -470,22 +470,29 @@ class ProxyStore:
         return max(0.0, (1.0 - tokens) / per_second)
 
     def backoff(self, integration: str) -> IntegrationBackoff:
-        row = self._fetch(
+        """What holds the integration back. One that has no row yet was never held."""
+        rows = self._fetch(
             "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
             "WHERE integration = :integration",
             {"integration": integration},
-        )[0]
-        return IntegrationBackoff(**row)
+        )
+        if not rows:
+            return IntegrationBackoff(refusal=None, retry_at=None, credential_refusals=0)
+        return IntegrationBackoff(**rows[0])
 
     def hold(self, integration: str, refusal: str, *, until: datetime, now: datetime) -> None:
         """Nobody calls the integration until `until`. Of two holds, the one that ends later
-        stands."""
+        stands. An integration held for the first time gets its row."""
         with self._engine.begin() as connection:
             connection.execute(
                 text(
-                    "UPDATE integration_backoff SET refusal = :refusal, retry_at = :until "
-                    "WHERE integration = :integration "
-                    "AND (retry_at IS NULL OR retry_at <= :now OR retry_at < :until)"
+                    "INSERT INTO integration_backoff (integration, refusal, retry_at) "
+                    "VALUES (:integration, :refusal, :until) "
+                    "ON CONFLICT (integration) DO UPDATE "
+                    "SET refusal = EXCLUDED.refusal, retry_at = EXCLUDED.retry_at "
+                    "WHERE integration_backoff.retry_at IS NULL "
+                    "OR integration_backoff.retry_at <= :now "
+                    "OR integration_backoff.retry_at < :until"
                 ),
                 {"refusal": refusal, "until": until, "now": now, "integration": integration},
             )
@@ -500,6 +507,14 @@ class ProxyStore:
         Returns how many refusals there have been in a row.
         """
         with self._engine.begin() as connection:
+            # An integration refused for the first time gets its row, never held, to lock.
+            connection.execute(
+                text(
+                    "INSERT INTO integration_backoff (integration) VALUES (:integration) "
+                    "ON CONFLICT (integration) DO NOTHING"
+                ),
+                {"integration": integration},
+            )
             held = (
                 connection.execute(
                     text(
