@@ -63,6 +63,7 @@ where Codex does. Change both copies together: a test fails while they differ.
 | `adding-behaviour` | before adding or changing what the gateway does |
 | `writing-migrations` | for any change to the database schema or the rows it holds |
 | `refactoring-safely` | for a change of structure, not behaviour |
+| `proving-tests-catch-it` | after writing a change's tests, before saying it works: break the code on purpose, and run new tests on the code before the change |
 | `reviewing-decisions` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 ## Project specifics for the skills
