@@ -44,6 +44,17 @@ def test_core_cannot_import_migrations(tmp_path: Path) -> None:
     assert "proxy.core.migration_probe -> proxy.migrations" in report
 
 
+def test_shared_cannot_import_migrations(tmp_path: Path) -> None:
+    """Adds a module to `shared` that imports the migrations to a scratch copy, and lints it.
+
+    Checks the migrations' contract is broken by that import.
+    """
+    report = _lint_with(tmp_path, "shared/migration_probe.py", "from proxy import migrations\n")
+
+    assert "Gateway layers do not import Alembic migrations BROKEN" in report
+    assert "proxy.shared.migration_probe -> proxy.migrations" in report
+
+
 def test_the_core_cannot_import_an_integration(tmp_path: Path) -> None:
     """Adds a core module that imports Linear's errors to a scratch copy, and lints it.
 
