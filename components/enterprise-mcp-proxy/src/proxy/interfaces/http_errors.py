@@ -13,6 +13,7 @@ from proxy.errors import (
     AuthorizationError,
     IdentityProviderUnavailable,
     InsufficientScope,
+    NotSearched,
     OperationConflict,
     ProposalNotFound,
     ProxyError,
@@ -36,6 +37,7 @@ _HTTP_STATUS: tuple[tuple[type[ProxyError], int], ...] = (
     (OperationConflict, status.HTTP_409_CONFLICT),
     (RateLimited, status.HTTP_429_TOO_MANY_REQUESTS),
     (IdentityProviderUnavailable, status.HTTP_503_SERVICE_UNAVAILABLE),
+    (NotSearched, status.HTTP_503_SERVICE_UNAVAILABLE),
 )
 
 
