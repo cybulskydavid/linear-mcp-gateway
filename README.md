@@ -65,13 +65,8 @@ attestation of the workflow and commit that built it ([how to check
 it](docs/operations.md#deploy-the-gateway)). Then, for each release:
 
 ```shell
-version=1.0.0  # the release to deploy
-repository=ghcr.io/cybulskydavid/enterprise-mcp-proxy
-# the image the tag names, by its digest, once its attestation is checked
-image="$repository@$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' \
-  "$repository:$version")"
-gh attestation verify "oci://$image" --repo cybulskydavid/linear-mcp-gateway \
-  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml
+# the release's image by its digest, once its attestation is checked (docs/operations.md)
+image='ghcr.io/cybulskydavid/enterprise-mcp-proxy@sha256:<digest>'
 # fails when the release changes the schema: then stop every replica of the earlier version first
 docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check
 # as the schema's owner, granting the gateway's role (MCP_DATABASE_URL)

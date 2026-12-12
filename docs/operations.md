@@ -23,7 +23,7 @@ and in the replicas' configuration. A tag can be served from a local cache, or n
 later; a digest names only the image that was checked.
 
 ```shell
-version=1.0.0  # the release to deploy
+version='<version>'  # the release to deploy, such as 1.0.0
 repository=ghcr.io/cybulskydavid/enterprise-mcp-proxy
 digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$repository:$version")"
 image="$repository@$digest"
@@ -31,6 +31,11 @@ gh attestation verify "oci://$image" \
   --repo cybulskydavid/linear-mcp-gateway \
   --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml
 ```
+
+`imagetools` is part of Docker's buildx plugin. Without it, take the reference the pull recorded,
+`docker pull "$repository:$version"` and then
+`image="$(docker inspect --format '{{index .RepoDigests 0}}' "$repository:$version")"`, and check
+that `$image` with the same `gh attestation verify`.
 
 If the registry refuses the image, the package is still private: GitHub makes a package private
 when it is first published, until its owner makes it public. Until then, sign in to `ghcr.io` with
