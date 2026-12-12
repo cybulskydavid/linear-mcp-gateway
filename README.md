@@ -60,15 +60,16 @@ follows this path over MCP and HTTP, and checks that Linear was sent exactly one
 ## Deploy it
 
 You need PostgreSQL with [two roles](docs/operations.md#the-state-database), an OpenID Connect realm such as Keycloak's, a Linear OAuth application, and
-HTTPS in front of the gateway. Then, for each release:
+HTTPS in front of the gateway. Each release is published to GitHub Container Registry, with an
+attestation of the workflow and commit that built it ([how to check
+it](docs/operations.md#deploy-the-gateway)). Then, for each release:
 
 ```shell
-docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:<version> .
+image=ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version>
 # fails when the release changes the schema: then stop every replica of the earlier version first
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin check
+docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check
 # as the schema's owner, granting the gateway's role (MCP_DATABASE_URL)
-docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
-  enterprise-mcp-proxy:<version> python -m proxy.admin migrate
+docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL "$image" python -m proxy.admin migrate
 # then start or replace the replicas, configured through the environment
 ```
 
@@ -146,6 +147,7 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 |---|---|
 | [`docs/operations.md`](docs/operations.md) | deploying and running the gateway: configuration, Linear, the identity provider, approval, notifications, the database |
 | [`docs/architecture.md`](docs/architecture.md) | components, trust boundaries, approval and idempotency, known gaps |
+| [`CHANGELOG.md`](CHANGELOG.md) | what each release changes for those who deploy it |
 | [`AGENTS.md`](AGENTS.md) | rules for agents changing this repository |
 
 MIT licensed, see [`LICENSE`](LICENSE).

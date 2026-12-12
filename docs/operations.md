@@ -15,8 +15,19 @@ How to deploy, configure and run the gateway. [`README.md`](../README.md) says w
 
 ## Deploy the gateway
 
-The gateway is one container image, built from
-[`components/enterprise-mcp-proxy/Dockerfile`](../components/enterprise-mcp-proxy/Dockerfile):
+The gateway is one container image. Each release is published as
+`ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version>`, with an attestation of the
+workflow and commit that built it, which `gh` checks:
+
+```shell
+gh attestation verify oci://ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> \
+  --repo cybulskydavid/linear-mcp-gateway \
+  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml
+```
+
+To build it yourself from
+[`components/enterprise-mcp-proxy/Dockerfile`](../components/enterprise-mcp-proxy/Dockerfile),
+use your own tag in the commands below:
 
 ```shell
 docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:<version> .
@@ -36,7 +47,8 @@ It needs:
 **Each release** is rolled out from one image. First ask it whether it changes the schema:
 
 ```shell
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin check
+docker run --rm -e MCP_DATABASE_URL \
+  ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> python -m proxy.admin check
 ```
 
 `check` signs in as the gateway's role. If that succeeds, the database is already at the release's revision: replace the replicas one at a
@@ -51,7 +63,7 @@ proposal it stores after `0003` has no issue id. Then:
 
    ```shell
    docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
-     enterprise-mcp-proxy:<version> python -m proxy.admin migrate
+     ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> python -m proxy.admin migrate
    ```
 
    Only this job gets the owner's URL; never give it to a replica.
@@ -155,7 +167,8 @@ variables for a test team in the environment, run:
 
 ```shell
 docker run --rm -e LINEAR_TEAM_ID -e LINEAR_CLIENT_ID -e LINEAR_CLIENT_SECRET \
-  enterprise-mcp-proxy:<version> python -m proxy.linear_check --create-test-issue
+  ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> \
+  python -m proxy.linear_check --create-test-issue
 ```
 
 It creates one issue, named as safe to delete, looks it up, and sends the same creation again. Each
@@ -532,11 +545,12 @@ backup, so an approval in it may already have created its issue. Before any repl
 set every open proposal and approval aside:
 
 ```shell
-docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
+  ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> \
   python -m proxy.admin migrate    # grants the gateway's role, if the restore did not
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_DATABASE_URL ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> \
   python -m proxy.admin check      # fails if the restore left an audit trigger out
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_DATABASE_URL ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version> \
   python -m proxy.admin retire-open-proposals
 ```
 
