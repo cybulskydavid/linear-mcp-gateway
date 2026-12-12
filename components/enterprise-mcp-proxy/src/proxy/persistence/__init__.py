@@ -3,6 +3,7 @@
 from proxy.persistence.records import (
     Attention,
     AttentionReason,
+    AttentionWindow,
     IntegrationBackoff,
     OperationState,
     SourceCaseKey,
@@ -29,6 +30,7 @@ __all__ = [
     "AdvisoryLock",
     "Attention",
     "AttentionReason",
+    "AttentionWindow",
     "AuditNotAppendOnly",
     "IntegrationBackoff",
     "OperationState",

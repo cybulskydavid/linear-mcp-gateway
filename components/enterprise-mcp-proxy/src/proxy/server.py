@@ -13,7 +13,11 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware, TransportS
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from proxy import __version__
-from proxy.background.notifications import AttentionMonitor, WebhookNotifier
+from proxy.background.notifications import (
+    AttentionMonitor,
+    WebhookNotifier,
+    Wording,
+)
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.service import ProxyService
 from proxy.errors import ProxyError
@@ -154,7 +158,10 @@ def create_app(
             notifier=WebhookNotifier(
                 resolved_settings.notify_webhook_url, transport=notification_transport
             ),
-            settings=resolved_settings,
+            wording=Wording(
+                settings=resolved_settings,
+                kinds=frozenset(execution.kind.name for execution in service.executions),
+            ),
         )
         if resolved_settings.notify_webhook_url is not None
         else None
