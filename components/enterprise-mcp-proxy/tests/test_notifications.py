@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from proxy.background.notifications import AttentionMonitor, WebhookNotifier
+from proxy.background.notifications import AttentionMonitor, WebhookNotifier, Wording
 from proxy.identity.persons import CallerIdentity
 from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.persistence import AttentionWindow
 from proxy.settings import ProxySettings
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
@@ -109,15 +111,18 @@ class Gateway:
         )
         return self.service.decisions.carry_out(approval_id).status
 
-    def sweep(self) -> int:
-        """One sweep of a monitor that remembers nothing but what is in the state database."""
+    def sweep(self, kinds: Collection[str] | None = None) -> int:
+        """One sweep of a monitor that remembers nothing but what is in the state database, from a
+        gateway that carries out `kinds`, by default this one's."""
+        if kinds is None:
+            kinds = [execution.kind.name for execution in self.service.executions]
         monitor = AttentionMonitor(
             store=self.store,
             notifier=WebhookNotifier(
                 self.settings.notify_webhook_url,
                 transport=httpx2.MockTransport(self.receiver.handle),
             ),
-            settings=self.settings,
+            wording=Wording(settings=self.settings, kinds=frozenset(kinds)),
             clock=lambda: self.now,
             post_gap=0,
         )
@@ -335,6 +340,153 @@ def test_blocked_operations_are_told_with_what_to_do(tmp_path: Path) -> None:
 
 
 @pytest.mark.named_runs
+def test_an_operation_of_a_kind_this_gateway_does_not_have_is_told_as_such(tmp_path: Path) -> None:
+    """Leaves one proposal awaiting a decision, one approval unexecuted and one outcome unknown,
+    past its expiry, then files all three under another kind of operation.
+
+    Checks the operator is told about each that this gateway does not carry out its kind and does
+    nothing with it, and is promised neither a retry, a decision, a withdrawal nor a reconciliation.
+    The unknown outcome is not told as an expired approval: it still has to be settled.
+    """
+    failing = Mock(name="adapter")
+    failing.name = "MOCK"
+    failing.create_issue.side_effect = TimeoutError()
+    gateway = Gateway(tmp_path, adapter=failing)
+    waiting, unexecuted, unknown = (
+        gateway.propose(run_id) for run_id in ("run-a", "run-b", "run-c")
+    )
+    approve_in_store(gateway.store, unexecuted)
+    assert gateway.approve(unknown) == "unknown"
+    assert change_state(gateway.settings, "UPDATE operations SET tool_name = 'file_ticket'") == 3
+    change_state(
+        gateway.settings,
+        "UPDATE operations SET expires_at = now() WHERE approval_request_id = :approval_id",
+        approval_id=unknown,
+    )
+
+    gateway.now += timedelta(minutes=3)
+    gateway.sweep()
+
+    told = {
+        approval_id: text.splitlines()[0]
+        for text in gateway.receiver.texts
+        for approval_id in (waiting, unexecuted, unknown)
+        if f"Proposal {approval_id}" in text
+    }
+    assert len(gateway.receiver.texts) == 3
+    states = {
+        waiting: "awaits a decision",
+        unexecuted: "was approved and has not been carried out",
+        unknown: "has an outcome nobody knows",
+    }
+    for approval_id, state in states.items():
+        assert told[approval_id] == (
+            "Linear gateway: An operation of a kind this gateway does not carry out "
+            f"(file_ticket) {state}. This gateway neither decides, carries out nor settles it, "
+            "and does not try it again; only a gateway that carries out that kind can."
+        )
+
+
+# What a gateway that carries out the creation tells about an outcome nobody knows.
+_RECONCILE = (
+    "Linear gateway: An approved proposal is blocked: whether Linear created its issue is "
+    "unknown. Nothing retries it. An operator reconciles it with Linear, or closes it."
+)
+
+
+def _lost_and_filed_elsewhere(gateway: Gateway) -> str:
+    """Loses Linear's answer to an approved creation, and files the operation under another kind."""
+    approval_id = gateway.propose()
+    with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+        assert gateway.approve(approval_id) == "unknown"
+    assert change_state(gateway.settings, "UPDATE operations SET tool_name = 'file_ticket'") == 1
+    return approval_id
+
+
+@pytest.mark.named_runs
+def test_a_gateway_that_carries_out_a_kind_tells_what_another_told_as_not_its_own(
+    tmp_path: Path,
+) -> None:
+    """Loses Linear's answer to an approved creation and files the operation under another kind.
+    A gateway that does not carry out that kind sweeps twice; then one that does, as after a
+    restart with it, sweeps twice; then the first again.
+
+    Checks each tells it once: the first as of a kind it does not carry out, the second telling the
+    operator to reconcile it.
+    """
+    gateway = Gateway(tmp_path)
+    _lost_and_filed_elsewhere(gateway)
+
+    told = [gateway.sweep(), gateway.sweep()]
+    told += [gateway.sweep(kinds={"file_ticket"}), gateway.sweep(kinds={"file_ticket"})]
+    told.append(gateway.sweep())
+
+    assert told == [1, 0, 1, 0, 0]
+    first, second = (text.splitlines()[0] for text in gateway.receiver.texts)
+    assert first.startswith(
+        "Linear gateway: An operation of a kind this gateway does not carry out (file_ticket) "
+        "has an outcome nobody knows."
+    )
+    assert second == _RECONCILE
+
+
+@pytest.mark.named_runs
+def test_a_refused_notice_of_a_kind_not_carried_out_holds_back_no_gateway_that_carries_it_out(
+    tmp_path: Path,
+) -> None:
+    """Loses Linear's answer to an approved creation and files the operation under another kind.
+    The receiver refuses the notice of a gateway that does not carry out that kind; that gateway
+    sweeps again at once, and then one that carries the kind out does.
+
+    Checks the refused notice waits to be tried again, and the operator is told to reconcile the
+    operation at once all the same.
+    """
+    gateway = Gateway(tmp_path, 400)
+    _lost_and_filed_elsewhere(gateway)
+
+    told = [gateway.sweep(), gateway.sweep()]
+    attempts = gateway.receiver.attempts
+    told.append(gateway.sweep(kinds={"file_ticket"}))
+
+    assert (told, attempts) == ([0, 0, 1], 1)
+    assert [text.splitlines()[0] for text in gateway.receiver.texts] == [_RECONCILE]
+
+
+@pytest.mark.named_runs
+def test_an_expired_approval_of_a_kind_this_gateway_does_not_have_is_told_as_lost(
+    tmp_path: Path,
+) -> None:
+    """Approves a proposal nothing executes, files it under another kind of operation, and first
+    looks once it has expired.
+
+    Checks the operator is told its kind and that it expired and never will be carried out, and is
+    not told that a gateway carrying out that kind still could.
+    """
+    gateway = Gateway(tmp_path)
+    approval_id = gateway.propose()
+    approve_in_store(gateway.store, approval_id)
+    gateway.now += timedelta(minutes=10)
+    change_state(
+        gateway.settings,
+        "UPDATE operations SET expires_at = now(), tool_name = 'file_ticket' "
+        "WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    proposal = gateway.store.get_proposal(approval_id)
+    assert proposal is not None and proposal.expires_at is not None
+
+    gateway.sweep()
+
+    (text,) = gateway.receiver.texts
+    assert text.splitlines()[0] == (
+        "Linear gateway: An operation of a kind this gateway does not carry out (file_ticket) "
+        "was approved and has not been carried out. "
+        f"It expired at {proposal.expires_at.isoformat()} and never will be; the agent has to "
+        "propose it again."
+    )
+
+
+@pytest.mark.named_runs
 def test_an_approval_that_expired_unexecuted_is_told_as_lost(tmp_path: Path) -> None:
     """Approves a proposal nothing executes, and first looks once it has expired.
 
@@ -405,7 +557,9 @@ def test_what_was_settled_before_its_turn_is_not_told(tmp_path: Path) -> None:
     # Made within one tick of the clock, any of them may be told first.
     now = gateway.now
     first = gateway.store.list_needing_attention(
-        now=now, unexecuted_before=now, stuck_before=now, limit=1
+        AttentionWindow(now=now, unexecuted_before=now, stuck_before=now),
+        limit=1,
+        kinds=["create_linear_issue"],
     )[0].approval_request_id
     second = next(one for one in made if one != first)
     gateway.receiver.handle = decided_meanwhile  # type: ignore[method-assign]
@@ -454,9 +608,10 @@ def test_a_slow_start_does_not_hold_up_the_other_alerts(tmp_path: Path) -> None:
 def test_the_running_gateway_tells_the_operator_and_still_stops_promptly(tmp_path: Path) -> None:
     """Leaves a proposal waiting in the state database, then starts the gateway on it.
 
-    Checks the gateway's own sweep tells the operator about it without anyone asking, and that
-    stopping the gateway does not wait out the sweep interval. The gateway runs on a thread of
-    its own, so one that never stops fails the test instead of hanging it.
+    Checks the gateway's own sweep tells the operator about it without anyone asking, as a
+    proposal of a kind it carries out, and that stopping the gateway does not wait out the sweep
+    interval. The gateway runs on a thread of its own, so one that never stops fails the test
+    instead of hanging it.
     """
     before = Gateway(tmp_path)
     approval_id = before.propose()
@@ -476,6 +631,7 @@ def test_the_running_gateway_tells_the_operator_and_still_stops_promptly(tmp_pat
 
     assert stopped.wait(15), "the gateway did not stop"
     assert len(receiver.texts) == 1 and f"Proposal {approval_id}" in receiver.texts[0]
+    assert receiver.texts[0].startswith(f"Linear gateway: A proposal by caller {AGENT_ID} awaits")
 
 
 @pytest.mark.parametrize("url", ["http://hooks.example.test/webhook-secret", "not a url"])

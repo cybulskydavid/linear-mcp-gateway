@@ -8,12 +8,15 @@ says how it came to be. A kind translates its integration's errors into those of
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
+from proxy.core.operation import OTHER_KIND
+from proxy.errors import OperationConflict
 from proxy.models import ApprovalPayload, SourceCase
 from proxy.persistence import SourceCaseKey, StoredOperation
 
@@ -55,8 +58,10 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     """One kind of operation that changes something outside the gateway."""
 
     @property
-    def tool_name(self) -> str:
-        """The tool that proposes it, under which its operations are stored."""
+    def name(self) -> str:
+        """The kind's name, which never changes: its operations are stored under it (in the column
+        `tool_name`), its audit events are named by it, and its reports read them by it. The tool
+        that proposes it is published under a name of the interface's, which can change."""
 
     @property
     def integration(self) -> str:
@@ -77,6 +82,13 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
     def target_scope(self) -> str:
         """Where this gateway's operations of the kind land, such as a team: a source case is
         scoped by it."""
+
+    @property
+    def keyed_by_name(self) -> bool:
+        """Whether the keys of the kind's operations hold its name, so another kind's request of
+        the same form from the same caller is another operation. Every kind's do but the one whose
+        operations were stored before there were kinds: changed, their keys would make the retry
+        of an operation stored then a second proposal."""
 
     @property
     def served_target(self) -> Mapping[str, str]:
@@ -154,3 +166,48 @@ class ListsProposals(Protocol[QueuedT_co]):
     def queued(self, operation: StoredOperation) -> QueuedT_co | None:
         """A proposal waiting for a decision, as the operator's queue lists it; None if its stored
         request cannot be read."""
+
+
+# A part of the core that acts on one kind's operations, such as its execution or its settlement.
+PartT = TypeVar("PartT")
+RoutedT_co = TypeVar("RoutedT_co", covariant=True)
+
+
+@dataclass(frozen=True)
+class Routed(Generic[RoutedT_co]):
+    """What the part of an operation's own kind returned, with the name of that kind, which chose
+    the part: whoever shows the result knows its kind without reading the operation again."""
+
+    kind: str
+    result: RoutedT_co
+
+
+class ByKind(Generic[PartT]):
+    """One part of the core for each kind of operation, by the kind's name.
+
+    A stored operation reaches its own kind's part, chosen by the name it is filed under, and one
+    of a kind there is no part for is refused. Put together once, from the kinds `proxy.server`
+    gives the service, and read-only after.
+    """
+
+    def __init__(self, parts: Mapping[str, PartT]) -> None:
+        self._parts: Mapping[str, PartT] = MappingProxyType(dict(parts))
+
+    def of(self, operation: StoredOperation) -> PartT:
+        """The part of the operation's own kind; refuses an operation of any other."""
+        part = self.get(operation)
+        if part is None:
+            raise OperationConflict(OTHER_KIND)
+        return part
+
+    def get(self, operation: StoredOperation) -> PartT | None:
+        """The part of the operation's own kind; None if no kind here has the name it is filed
+        under."""
+        return self._parts.get(operation.tool_name)
+
+    def named(self, name: str) -> PartT:
+        """The part of the kind with this name, which must be one of them."""
+        return self._parts[name]
+
+    def __iter__(self) -> Iterator[PartT]:
+        return iter(self._parts.values())

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
@@ -15,6 +15,7 @@ from proxy.persistence.records import (
     PAST_EXPIRY,
     Attention,
     AttentionReason,
+    AttentionWindow,
     IntegrationBackoff,
     StoredOperation,
     Unfinished,
@@ -29,6 +30,8 @@ from proxy.persistence.transaction import StoreTransaction
 WRITE_LOCK = 0x5052_4F58_0002
 # Only one replica sweeps for notifications at a time, or each would post the same message.
 NOTIFICATION_SWEEP_LOCK = 0x5052_4F58_0003
+# Marks the delivery key of a notice about an operation of a kind the gateway does not carry out.
+_OTHER_KIND_NOTICE = ":other_kind"
 
 _UNFINISHED: dict[Unfinished, tuple[str, str]] = {
     "approved": ("approved_at", "state = 'approved' AND used_at IS NULL AND expires_at > now()"),
@@ -307,63 +310,79 @@ class ProxyStore:
 
     def list_needing_attention(
         self,
+        window: AttentionWindow,
         *,
-        now: datetime,
-        unexecuted_before: datetime,
-        stuck_before: datetime,
         limit: int,
+        kinds: Collection[str],
         only: str | None = None,
     ) -> list[Attention]:
-        """Operations waiting on an operator who has not been told yet, oldest first.
+        """Operations waiting on an operator who has not been told yet, oldest first, as a gateway
+        that carries out `kinds` tells them.
 
         - awaiting a decision: a proposal still open to one;
-        - not executed: an approval given before `unexecuted_before` that nothing has claimed;
-        - needing reconciliation: an unknown outcome, or an execution claimed before
+        - not executed: an approval given before the window's `unexecuted_before` that nothing
+          has claimed;
+        - needing reconciliation: an unknown outcome, or an execution claimed before the window's
           `stuck_before` and never finished, which only a stop in the middle of it leaves.
 
-        An operation stops being due once a notification for it, for that reason, is recorded, and
-        while one its receiver refused is postponed. With `only`, the one under that approval id.
-        Expiry is judged by the database's clock, as everywhere; `now` is the monitor's, and only
-        says what it postponed.
+        An operation stops being due once a notification for it is recorded under its delivery key,
+        and while one its receiver refused is postponed under it. The key is the reason, or for a
+        kind not in `kinds` the reason marked as such: what such a gateway tells keeps neither a
+        gateway that carries out the kind from telling its own, nor that one from telling it. With
+        `only`, the one under that approval id. Expiry is judged by the database's clock, as
+        everywhere; the window's `now` is the monitor's, and only says what it postponed.
         """
         rows = self._fetch(
             """
-            SELECT approval_request_id, caller_id, expires_at,
-                expires_at <= now() AS past_expiry, reason FROM (
-                SELECT *, 'awaiting_decision' AS reason FROM operations
-                WHERE state = 'pending_approval' AND expires_at > now()
-                UNION ALL
-                SELECT *, 'not_executed' AS reason FROM operations
-                WHERE state = 'approved' AND used_at IS NULL
-                AND approved_at <= :unexecuted_before
-                UNION ALL
-                SELECT *, 'needs_reconciliation' AS reason FROM operations
-                WHERE state = 'unknown' OR (state = 'executing' AND used_at <= :stuck_before)
-            ) AS due
-            WHERE approval_request_id IS NOT NULL
-            AND (CAST(:only AS text) IS NULL OR approval_request_id = :only) AND NOT EXISTS (
+            SELECT approval_request_id, tool_name, served, caller_id, expires_at, past_expiry,
+                reason, delivery_key FROM (
+                SELECT approval_request_id, tool_name, caller_id, expires_at, created_at,
+                    expires_at <= now() AS past_expiry, reason,
+                    tool_name = ANY(CAST(:kinds AS text[])) AS served,
+                    CASE WHEN tool_name = ANY(CAST(:kinds AS text[])) THEN reason
+                        ELSE reason || :other_kind END AS delivery_key
+                FROM (
+                    SELECT *, 'awaiting_decision' AS reason FROM operations
+                    WHERE state = 'pending_approval' AND expires_at > now()
+                    UNION ALL
+                    SELECT *, 'not_executed' AS reason FROM operations
+                    WHERE state = 'approved' AND used_at IS NULL
+                    AND approved_at <= :unexecuted_before
+                    UNION ALL
+                    SELECT *, 'needs_reconciliation' AS reason FROM operations
+                    WHERE state = 'unknown' OR (state = 'executing' AND used_at <= :stuck_before)
+                ) AS due
+                WHERE approval_request_id IS NOT NULL
+                AND (CAST(:only AS text) IS NULL OR approval_request_id = :only)
+            ) AS keyed
+            WHERE NOT EXISTS (
                 SELECT 1 FROM notifications
-                WHERE notifications.approval_request_id = due.approval_request_id
-                AND notifications.reason = due.reason
+                WHERE notifications.approval_request_id = keyed.approval_request_id
+                AND notifications.reason = keyed.delivery_key
             ) AND NOT EXISTS (
                 SELECT 1 FROM notification_attempts AS attempts
-                WHERE attempts.approval_request_id = due.approval_request_id
-                AND attempts.reason = due.reason AND attempts.next_attempt_at > :now
+                WHERE attempts.approval_request_id = keyed.approval_request_id
+                AND attempts.reason = keyed.delivery_key AND attempts.next_attempt_at > :now
             )
             ORDER BY created_at, approval_request_id LIMIT :limit
             """,
             {
-                "now": now,
-                "unexecuted_before": unexecuted_before,
-                "stuck_before": stuck_before,
+                "now": window.now,
+                "unexecuted_before": window.unexecuted_before,
+                "stuck_before": window.stuck_before,
                 "limit": limit,
+                "kinds": list(kinds),
+                "other_kind": _OTHER_KIND_NOTICE,
                 "only": only,
             },
         )
         return [
             Attention(
                 approval_request_id=row["approval_request_id"],
+                kind=row["tool_name"],
+                served=bool(row["served"]),
                 reason=AttentionReason(row["reason"]),
+                delivery_key=row["delivery_key"],
                 caller_id=row["caller_id"],
                 expires_at=row["expires_at"],
                 expired=bool(row["past_expiry"]),
@@ -372,7 +391,7 @@ class ProxyStore:
         ]
 
     def record_notification(self, attention: Attention) -> None:
-        """Note that the operator was told about this operation, for this reason."""
+        """Note that the operator was told about this operation, under its delivery key."""
         with self._engine.begin() as connection:
             connection.execute(
                 text(
@@ -381,7 +400,7 @@ class ProxyStore:
                 ),
                 {
                     "approval_id": attention.approval_request_id,
-                    "reason": attention.reason.value,
+                    "reason": attention.delivery_key,
                     "now": datetime.now(UTC),
                 },
             )
@@ -389,8 +408,9 @@ class ProxyStore:
     def postpone_notification(
         self, attention: Attention, *, now: datetime, first_wait: timedelta, longest: timedelta
     ) -> None:
-        """Leave one notification for later, twice as long after each time it was refused."""
-        key = {"approval_id": attention.approval_request_id, "reason": attention.reason.value}
+        """Leave one notification for later, twice as long after each time it was refused, under
+        its delivery key."""
+        key = {"approval_id": attention.approval_request_id, "reason": attention.delivery_key}
         with self._engine.begin() as connection:
             failures = (
                 connection.execute(
