@@ -6,11 +6,13 @@ the agent's text.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from html import escape
 from typing import Any
 
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from proxy.core.decisions import KindReport
 from proxy.core.operation import IN_FLIGHT_STATES
 from proxy.identity.oidc import OperatorPrincipal
 from proxy.models import (
@@ -114,28 +116,40 @@ def queue(waiting: PendingProposalsResponse) -> str:
         "</tr>"
         for p in waiting.proposals
     )
-    body = (
-        "<table><tr><th>Title</th><th>Priority</th><th>Source case</th><th>Expires</th></tr>"
-        f"{rows}</table>"
-        if waiting.proposals
-        else "<p>No proposals are waiting for a decision.</p>"
-    )
+    if waiting.proposals:
+        body = (
+            "<table><tr><th>Title</th><th>Priority</th><th>Source case</th><th>Expires</th></tr>"
+            f"{rows}</table>"
+        )
+    elif waiting.next_after is not None:
+        # Every proposal of the page was left out, and more follow: some may wait there.
+        body = "<p>No proposal on this page can be listed; more follow on the next page.</p>"
+    else:
+        body = "<p>No proposals are waiting for a decision.</p>"
     if waiting.next_after is not None:
         body += f'<p><a href="/operator?after={escape(waiting.next_after)}">Next page</a></p>'
     return body
 
 
-def unfinished(which: Unfinished, operations: list[StoredOperation], next_after: str | None) -> str:
-    """A page of one of these lists, with a link to its next; nothing if it is empty."""
+def unfinished(
+    which: Unfinished,
+    operations: list[tuple[StoredOperation, Mapping[str, Any] | None]],
+    next_after: str | None,
+) -> str:
+    """A page of one of these lists, with a link to its next; nothing if it is empty.
+
+    Each operation comes with its stored request if its own kind can read it, as its page reads
+    it: one that cannot be read is named so.
+    """
     if not operations:
         return ""
     heading, column = _UNFINISHED[which]
     rows = "".join(
         f'<tr><td><a href="{_proposal_path(str(o.approval_request_id))}">'
-        f"{escape(str((o.request or {}).get('title', '(cannot be read)')))}</a></td>"
+        f"{escape(str(request['title']) if request is not None else '(cannot be read)')}</a></td>"
         f"<td>{escape(o.status)}</td>"
         f"<td>{escape(str(o.expires_at if which == 'approved' else o.used_at))}</td></tr>"
-        for o in operations
+        for o, request in operations
     )
     more = (
         f'<p><a href="/operator/unfinished/{which}?after={escape(next_after)}">'
@@ -157,8 +171,20 @@ def _duration(seconds: float | None) -> str:
     return "-" if seconds is None else f"{seconds / 60:.1f} min"
 
 
-def summary(result: DecisionSummary) -> str:
-    """How decisions went on the proposals made in one window."""
+def summaries(reports: list[KindReport]) -> str:
+    """How decisions went on each kind's proposals made in one window, a section for each."""
+    sections = "".join(
+        f"<h2>{escape(report.title)}</h2>{summary(report.summary, report.carried_out_label)}"
+        for report in reports
+    )
+    windows = " ".join(
+        f'<a href="/operator/summary?days={days}">{days} days</a>' for days in SUMMARY_WINDOWS
+    )
+    return f"{sections}<p>Other windows: {windows}</p>"
+
+
+def summary(result: DecisionSummary, carried_out_label: str) -> str:
+    """How decisions went on one kind's proposals made in one window."""
     rows = (
         ("Proposals", str(result.proposals)),
         ("Approved", str(result.approved)),
@@ -169,16 +195,14 @@ def summary(result: DecisionSummary) -> str:
         ("Time to decide, median", _duration(result.decision_seconds_median)),
         ("Time to decide, 90th percentile", _duration(result.decision_seconds_p90)),
         ("Duplicates prevented", str(result.duplicates_prevented)),
-        ("Issues created", str(result.issues_created)),
+        (carried_out_label, str(result.carried_out)),
     )
-    table = "".join(f"<tr><th>{name}</th><td>{escape(value)}</td></tr>" for name, value in rows)
-    windows = " ".join(
-        f'<a href="/operator/summary?days={days}">{days} days</a>' for days in SUMMARY_WINDOWS
+    table = "".join(
+        f"<tr><th>{escape(name)}</th><td>{escape(value)}</td></tr>" for name, value in rows
     )
     return (
         f"<p>Proposals made from {escape(result.since.isoformat())} "
         f"to {escape(result.until.isoformat())}.</p><table>{table}</table>"
-        f"<p>Other windows: {windows}</p>"
     )
 
 

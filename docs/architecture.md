@@ -180,7 +180,12 @@ The service holds each kind's execution and settlement by the kind's name (`ByKi
 `core/kinds.py`). Resumption and startup go through every kind's execution, kind after kind, and an
 integration that cannot be called ends only its own kind's pass. A reconciliation or a closing
 reaches the settlement of the operation's own kind; one stored under a name no kind registered is
-refused. Proposals, decisions and the operators' queue still serve one kind.
+refused. The operators have one queue (`Decisions` in `core/decisions.py`): every kind's waiting
+proposals, oldest first, each listed by its own kind, and none of a kind this gateway does not
+have, which is logged instead. A decision reaches the decisions of the operation's own kind, after
+the refusal every kind gives first, of a person's own proposal. Each kind has a report of its own,
+under its `title`. The operator's pages still render one kind's proposals and outcomes, and the
+agent's tools propose one kind.
 
 **Dependencies.**
 - The packages are layered `interfaces → background → operations → core → identity |
@@ -797,7 +802,9 @@ State them rather than let them be discovered.
   gateway assumes it, for the exact refusal Linear documents. Were it wrong, the next attempt would
   carry the same issue id.
 - **A proposal whose stored request cannot be read** stops only itself. It is not executed, cannot
-  be decided, and is left out of the queue of proposals.
+  be decided, and is left out of the queue of proposals. The lists of approvals not carried out and
+  of operations to settle name it `(cannot be read)`, as they name an operation of a kind this
+  gateway does not have.
 - **An approval is tried again only until its proposal expires,** ten minutes after it was made by
   default. If that passes, the agent has to propose again. With a webhook set, the operator is told
   once the approval has waited two minutes.

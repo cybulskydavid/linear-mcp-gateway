@@ -10,7 +10,7 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime, timedelta
 from html import escape
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import Response
@@ -36,7 +36,7 @@ from proxy.models import (
     LinearIssue,
     ReconciliationDecision,
 )
-from proxy.persistence import Unfinished
+from proxy.persistence import StoredOperation, Unfinished
 from proxy.settings import ProxySettings
 
 __all__ = ["register_operator_pages"]
@@ -143,11 +143,16 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
 ) -> None:
     """The pages that only show: the queue, the unfinished operations, and one proposal."""
 
+    def readable(operation: StoredOperation) -> dict[str, Any] | None:
+        """The operation's stored request, if its own kind here can read it."""
+        execution = service.executions.get(operation)
+        return None if execution is None else readable_request(operation, execution.kind)
+
     def unfinished(which: Unfinished, after: str | None = None) -> str:
         operations, next_after = service.decisions.unfinished_operations(
             which, limit=PENDING_QUEUE_DEFAULT, after=after
         )
-        return views.unfinished(which, operations, next_after)
+        return views.unfinished(which, [(o, readable(o)) for o in operations], next_after)
 
     @app.get("/operator", include_in_schema=False)
     def queue(request: Request, after: str | None = None) -> Response:
@@ -180,7 +185,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
         since = datetime.now(UTC) - timedelta(days=days)
         return views.page(
             "How decisions went",
-            views.summary(service.decisions.decision_summary(since=since))
+            views.summaries(service.decisions.decision_summaries(since=since))
             + views.BACK_TO_QUEUE
             + views.sign_out(principal),
             who=principal.name,
@@ -209,7 +214,7 @@ def _register_review(  # noqa: C901 - one branch per review page; to split in st
             proposal = service.decisions.inspect_approval(approval_request_id)
         except ProposalNotFound:
             return views.page("Proposal not found", "", status_code=404, who=principal.name)
-        stored = readable_request(proposal, service.execution.kind)
+        stored = readable(proposal)
         if stored is None:
             return views.page(
                 "Proposal",
