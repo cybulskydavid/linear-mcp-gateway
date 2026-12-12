@@ -113,8 +113,8 @@ The import contracts in `pyproject.toml` are the authority. They count indirect 
 Why it is laid out this way is in `docs/architecture.md`, under "The layout, and why".
 
 - Each package defines the refusals it returns to a caller, under `ProxyError` in
-  `shared/errors.py`: their messages reach the caller as written. Any other failure is not a
-  `ProxyError`, and no boundary shows its message.
+  `shared/errors.py`: their messages reach the caller as written. A failure the gateway does not
+  anticipate is not a `ProxyError`, and no boundary shows its message.
 - Ask where to place a new module or package, or where existing code belongs if placement is unclear.
 - Before adding a second kind of operation, settle with a person what `docs/architecture.md` lists
   under "One kind of operation so far" in its known gaps.
