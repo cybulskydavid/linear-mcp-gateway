@@ -9,6 +9,7 @@ from functools import partial
 import anyio
 import httpx2
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from mcp.server.transport_security import RequestBodyLimitMiddleware, TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -33,7 +34,7 @@ from proxy.integrations.linear.base import LinearAdapter
 from proxy.integrations.linear.factory import build_linear_adapter
 from proxy.interfaces import LinearGateway
 from proxy.interfaces.bearer import BearerAuthMiddleware, build_auth_dependency
-from proxy.interfaces.http_errors import handle_proxy_error
+from proxy.interfaces.http_errors import handle_proxy_error, handle_validation_error
 from proxy.interfaces.mcp.server import ADAPTER_CONCURRENCY, create_mcp_server
 from proxy.interfaces.operator_web import register_operator_pages
 from proxy.interfaces.operator_web.actions import OperatorActions
@@ -245,6 +246,7 @@ def create_app(
     # Registered on the base class: Starlette walks the raised exception's MRO, so one handler
     # covers every governance failure the service and the auth dependencies raise.
     app.add_exception_handler(ProxyError, partial(handle_proxy_error, authenticator.challenge))
+    app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_middleware(_RestBodyLimit, max_body_size=MAX_REQUEST_BODY_BYTES)
 
     mcp_starlette_app = mcp_server.streamable_http_app(
