@@ -72,9 +72,9 @@ deployment of an earlier build stops every replica, and then:
   proposal stored before the upgrade keeps its text and its hash: its pages show each character
   these rules refuse as its code point, marked, and one that holds such a character can be rejected
   but not approved. An approval of one, given before the upgrade, is not carried out: it stays
-  approved until an operator withdraws it or it expires. A proposal for its source case without
-  those characters takes the case over from it, as from an expired proposal; a rejection of it
-  closes the case, as any rejection does.
+  approved until an operator withdraws it or it expires; its page says so. A proposal for its
+  source case without those characters takes the case over from it, as from an expired proposal;
+  a rejection of it, or a withdrawal of its approval, closes the case, as any rejection does.
 - **Logger names follow the packages.** A filter on one of these needs the new name:
 
   | Before | Now |

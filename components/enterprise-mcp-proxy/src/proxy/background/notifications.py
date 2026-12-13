@@ -142,7 +142,9 @@ def notification_text(attention: Attention, settings: ProxySettings) -> str:
     channel it could mention everyone or show a link that is not what it says; the operator reads
     those after signing in. An operation of a kind the gateway does not carry out is told as one
     it does nothing with: no retry, decision or settlement here would reach it. An approval of one
-    that expired is told as expired, as any is: nothing will carry it out.
+    that expired is told as expired, as any is: nothing will carry it out. An approval not carried
+    out is told with each reason it may have, since nothing here reads the agent's request; its
+    page says whether its text is why.
     """
     approval_id = attention.approval_request_id
     until = attention.expires_at.isoformat() if attention.expires_at else "its expiry"
@@ -166,9 +168,11 @@ def notification_text(attention: Attention, settings: ProxySettings) -> str:
             what += _EXPIRED.format(until=until)
         else:
             what += (
-                "Linear could not be called, or the proposal no longer matches this gateway's "
-                f"Linear target. The gateway keeps trying until it expires at {until}; an "
-                "operator can withdraw the approval instead."
+                "Either Linear could not be called or the proposal no longer matches this "
+                "gateway's Linear target, and the gateway keeps trying until it expires at "
+                f"{until}; or it holds text this gateway now refuses from agents, and the gateway "
+                "never carries it out. An operator can withdraw the approval instead, which "
+                "closes its source case."
             )
     else:
         what = (

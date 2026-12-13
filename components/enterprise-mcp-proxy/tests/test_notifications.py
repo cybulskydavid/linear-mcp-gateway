@@ -291,7 +291,8 @@ def test_blocked_operations_are_told_with_what_to_do(tmp_path: Path) -> None:
 
     Checks the operator is told about each only once it is really stuck: an approval nothing
     carried out after two minutes, an execution still unfinished after five. The unknown outcome
-    is told at once. Each notification names what to do about it.
+    is told at once. Each notification names what to do about it; the unexecuted approval's names
+    each reason it may have, text the gateway now refuses among them, and what withdrawing does.
     """
     failing = Mock(name="adapter")
     failing.name = "MOCK"
@@ -332,8 +333,10 @@ def test_blocked_operations_are_told_with_what_to_do(tmp_path: Path) -> None:
     assert notifications.keys() == {unknown, unexecuted, cut_off}
     assert len(gateway.receiver.texts) == 3
 
-    assert "has not been carried out" in notifications[unexecuted]
-    assert "can withdraw the approval instead" in notifications[unexecuted]
+    told = notifications[unexecuted]
+    assert "has not been carried out" in told
+    assert "holds text this gateway now refuses from agents, and the gateway never carries" in told
+    assert "can withdraw the approval instead, which closes its source case" in told
     for approval_id, text in notifications.items():
         assert text.endswith(f"/operator/proposals/{approval_id}")
     for blocked in (unknown, cut_off):

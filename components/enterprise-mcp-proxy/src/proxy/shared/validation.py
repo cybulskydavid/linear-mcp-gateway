@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import bisect
 import re
+import sys
 import unicodedata
 from collections.abc import Callable
 
@@ -28,12 +30,13 @@ def _storable(text: str) -> str:
 
 
 def _ranges(listed: str) -> tuple[tuple[int, int], ...]:
-    """Code point ranges written in hexadecimal as `XXXX` or `XXXX-YYYY`, apart by white space."""
+    """Code point ranges written in hexadecimal as `XXXX` or `XXXX-YYYY`, apart by white space, in
+    order, for `_within` to search by halves."""
     found = []
     for item in listed.split():
         first, _, last = item.partition("-")
         found.append((int(first, 16), int(last or first, 16)))
-    return tuple(found)
+    return tuple(sorted(found))
 
 
 def _one_of(ranges: tuple[tuple[int, int], ...]) -> re.Pattern[str]:
@@ -102,8 +105,12 @@ _VIRAMA = 9  # the canonical combining class of a virama, whose conjuncts joiner
 
 
 def _within(character: str, ranges: tuple[tuple[int, int], ...]) -> bool:
+    """Whether the character is in one of `ranges`, which are in order and do not overlap: the last
+    range that starts at or before it holds it, or none does. Found by halves, since a text can ask
+    this of each of thousands of joiners and selectors, in tables of up to 179 ranges."""
     code = ord(character)
-    return any(first <= code <= last for first, last in ranges)
+    at = bisect.bisect_right(ranges, (code, sys.maxunicode))
+    return at > 0 and code <= ranges[at - 1][1]
 
 
 def _named(*prefixes: str) -> Callable[[str], bool]:

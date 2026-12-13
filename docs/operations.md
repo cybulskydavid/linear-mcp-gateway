@@ -419,8 +419,9 @@ needs a fresh decision. The expired one stays readable under its own id, with th
 operator saw and any decision on it, and nothing can be done with it any more.
 
 An approval that nothing has executed yet can be withdrawn on its page. Since approval executes at
-once, that is only one a stop cut off or one waiting for Linear. A withdrawn approval counts as a
-rejection, and the gateway stops trying it.
+once, that is only one a stop cut off, one waiting for Linear, or one given before the gateway
+refused part of its text, which it never carries out. A withdrawn approval counts as a rejection:
+the gateway stops trying it, and the proposal's source case is closed, as by any rejection.
 
 **Retries.**
 
@@ -466,7 +467,9 @@ Set `MCP_NOTIFY_WEBHOOK_URL` to an incoming webhook, and the gateway posts to it
 operation waits on an operator:
 - a proposal awaits a decision;
 - an approval is still not carried out two minutes after it was given, for example because Linear
-  could not be called. If it has expired by then, the post says it never will be;
+  could not be called, or because it holds text the gateway now refuses and never carries out. The
+  post names every reason it may have, and its page says whether the text is why. If it has
+  expired by then, the post says it never will be;
 - an outcome needs reconciling, because Linear's answer was lost or a stop cut the call off. A
   cut-off call is reported once it has been unfinished for five minutes.
 

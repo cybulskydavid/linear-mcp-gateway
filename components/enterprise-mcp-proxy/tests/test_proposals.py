@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from proxy.operations.create_linear_issue import kind
 from proxy.operations.create_linear_issue.kind import operation_payload
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore, StoredOperation
+from proxy.shared import validation
 from support.fake_linear import MockLinearAdapter
 from support.gateway_helpers import (
     AGENT_ID,
@@ -716,6 +718,27 @@ def test_every_control_private_use_and_noncharacter_is_refused(client: TestClien
 
     assert accepted == []
     assert service_of(client).decisions.pending_proposals(limit=10, after=None).proposals == []
+
+
+def test_each_table_of_characters_the_text_rules_search_is_in_order_without_overlaps() -> None:
+    """Reads every table of code point ranges the rules for readable text hold.
+
+    Checks each is in order and no two of its ranges overlap: the rules find the one range a
+    character could be in by halves, which in a table out of order, or one whose ranges overlap,
+    finds the wrong one or none.
+    """
+    tables = {
+        name: value
+        for name, value in vars(validation).items()
+        if isinstance(value, tuple)
+        and value
+        and all(isinstance(item, tuple) and len(item) == 2 for item in value)
+    }
+
+    assert {"_SHOW_NOTHING", "_PICTOGRAPHS", "_EMOJI_FORMS", "_SKIN_TONES"} <= tables.keys()
+    for name, table in tables.items():
+        assert all(first <= last for first, last in table), name
+        assert all(one[1] < following[0] for one, following in pairwise(table)), name
 
 
 @pytest.mark.named_runs

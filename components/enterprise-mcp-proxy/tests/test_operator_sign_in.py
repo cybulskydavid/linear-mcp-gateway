@@ -164,6 +164,44 @@ def test_text_stored_before_a_rule_refused_it_can_be_rejected_but_not_approved(
     assert stored(client, approval_id).state.value == "rejected"
 
 
+@pytest.mark.named_runs
+def test_an_approval_of_text_a_rule_now_refuses_is_shown_as_never_carried_out(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation, stores a zero-width space in its title, as a gateway before the rule
+    that refuses it stored it, and approves it without carrying it out, as an approval given
+    before that rule. Opens its page, then withdraws the approval there.
+
+    Checks the page says it will not be carried out, that a proposal without that text takes its
+    source case over, and that withdrawing closes the case, and does not say the gateway keeps
+    trying; the withdrawal is recorded as a rejection.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || "
+            "jsonb_build_object('title', CAST(:title AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            title=_HIDDEN["title"],
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    approve_without_executing(tmp_path, approval_id)
+    sign_in(client)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    withdrawn = decide(client, approval_id, reject=True)
+
+    assert "Approved, but it will not be carried out" in page
+    assert "without that text takes the case over; withdrawing this approval closes" in page
+    assert "A withdrawal counts as a rejection, and is final: it closes the proposal's" in page
+    assert "keeps trying" not in page and "as soon as it can" not in page
+    assert 'value="approve"' not in page and 'value="reject"' in page
+    assert withdrawn.status_code == 200
+    assert stored(client, approval_id).state.value == "rejected"
+
+
 @contextmanager
 def _gateway(tmp_path: Path, realm: FakeKeycloak) -> Iterator[TestClient]:
     """An agent-authenticated client of a gateway whose operators sign in through `realm`."""

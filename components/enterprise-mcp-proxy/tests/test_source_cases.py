@@ -135,18 +135,19 @@ def _change_stored_request(
 
 
 @pytest.mark.named_runs
-@pytest.mark.parametrize("decision", ["none", "approval", "rejection"])
+@pytest.mark.parametrize("decision", ["none", "approval", "rejection", "withdrawal"])
 def test_a_proposal_of_text_a_rule_now_refuses_lets_its_source_case_go_unless_rejected(
     client: TestClient, tmp_path: Path, decision: str
 ) -> None:
     """Proposes for a source case and stores a zero-width space in the proposal's title, as a
     gateway before the rule that refuses it stored it; leaves it undecided, approves it without
-    carrying it out, or rejects it; then raises the case again from another run, in text without
-    that character.
+    carrying it out, rejects it, or approves it and withdraws the approval; then raises the case
+    again from another run, in text without that character.
 
     Checks an undecided or approved one gives the case to the new run's proposal and moves to the
-    past proposals as it was, as an expired one does: it can be neither approved nor carried out.
-    Checks a rejected one keeps the case, as any rejection does.
+    past proposals as it was, as an expired one does: it can be neither approved nor carried out,
+    and its standing says why it was set aside. Checks a rejected one keeps the case, as any
+    rejection does, and so does a withdrawn approval.
     """
     first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout failing"))
     approval_id = first["approval_request_id"]
@@ -156,9 +157,9 @@ def test_a_proposal_of_text_a_rule_now_refuses_lets_its_source_case_go_unless_re
         "request || jsonb_build_object('title', CAST(:title AS text))",
         title="Checkout fails\u200bin EU",
     )
-    if decision == "approval":
+    if decision in ("approval", "withdrawal"):
         approve_without_executing(tmp_path, approval_id)
-    elif decision == "rejection":
+    if decision in ("rejection", "withdrawal"):
         assert decide(client, approval_id, reject=True).status_code == 200
 
     second = call_tool(client, "create_linear_issue", for_source("run-b", "Payments broken"))
@@ -168,7 +169,7 @@ def test_a_proposal_of_text_a_rule_now_refuses_lets_its_source_case_go_unless_re
     past = read_state(
         settings, f"SELECT state FROM past_proposals {where}", approval_id=approval_id
     )
-    if decision == "rejection":
+    if decision in ("rejection", "withdrawal"):
         assert second["status"] == "existing_case" and second["state"] == "rejected"
         assert second["approval_request_id"] == approval_id
         assert (kept, past) == ([("rejected",)], [])
@@ -177,6 +178,8 @@ def test_a_proposal_of_text_a_rule_now_refuses_lets_its_source_case_go_unless_re
         assert second["approval_request_id"] != approval_id
         state = "approved" if decision == "approval" else "pending_approval"
         assert (kept, past) == ([], [(state,)])
+        standing = service_of(client).decisions.approval_status(approval_id).message
+        assert "because it holds text this gateway now refuses from agents" in standing
 
 
 @pytest.mark.named_runs

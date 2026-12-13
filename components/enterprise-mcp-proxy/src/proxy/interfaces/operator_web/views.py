@@ -308,9 +308,11 @@ def decision_forms(  # noqa: PLR0913 - each part of the forms is a keyword argum
         body = outcome(standing, pages)
     if status == "approved":
         reject = "Withdraw the approval"
+        # Whether the gateway still tries to carry it out is the standing's to say: it never does
+        # for one whose request holds what the rules refuse today.
         body += (
-            "<h2>Withdraw the approval</h2><p>Until then the gateway carries it out as soon as "
-            "it can. A withdrawal counts as a rejection, and is final.</p>"
+            "<h2>Withdraw the approval</h2><p>A withdrawal counts as a rejection, and is final: it "
+            "closes the proposal's source case, as any rejection does.</p>"
         )
     if status in ("pending_approval", "approved"):
         body += _form(

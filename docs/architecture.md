@@ -785,6 +785,12 @@ State them rather than let them be discovered.
   had not assigned in the version the gateway's Python knows (15.0 in the image), which are let
   through so that newer emoji pass: a page shows each as its browser's fonts do, usually an empty
   box that does not tell which one it is.
+- **An emoji newer than Unicode 18.0 may be refused.** A joiner is kept between two pictographs as
+  Unicode 18.0 lists them, its Extended_Pictographic property, which the gateway holds a copy of:
+  Python's Unicode data has no such property, and it changes between versions, 18.0 having taken
+  707 code points no emoji uses out of it. An emoji a later version makes by joining a pictograph
+  outside that list is refused as hidden text until the list is copied again, and nothing in the
+  gateway or its checks says when that is due.
 - **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot
   change anything without a person's approval of that operation. Halting one is done in the
   identity provider.
