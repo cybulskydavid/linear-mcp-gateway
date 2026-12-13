@@ -72,6 +72,19 @@ class NotServed(OperationConflict):
         )
 
 
+class NoLongerAccepted(OperationConflict):
+    """The proposal holds text the gateway now refuses from agents: it was stored before a rule
+    refused it. It is neither approved nor carried out, whoever approved it before, and a proposal
+    for its source case without that text takes the case over."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This proposal holds text this gateway now refuses from agents, so it can be neither "
+            "approved nor carried out. A proposal for its source case without that text takes the "
+            "case over; a rejection of this one closes the case, as any rejection does."
+        )
+
+
 class NotSent(OperationConflict):
     """The integration could not be called, so nothing was sent and the operation was not
     started. The message names the integration as people know it."""

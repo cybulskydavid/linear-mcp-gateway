@@ -330,13 +330,20 @@ stores a proposal and returns `status: input_required`, with an `approval_reques
 `expires_at`. A client that supports URL-mode elicitation receives the same pause as a link instead.
 Nothing has been created at this point.
 
-**Deciding.** An operator opens `<MCP_PUBLIC_BASE_URL>/operator` in a browser and signs in with their
-organization account. The queue lists what is waiting, a page at a time. Its first page also starts
-two more lists, each with pages of its own: the approvals not carried out yet, which can be
+**Deciding.** An operator opens `<MCP_PUBLIC_BASE_URL>/operator` in a browser and signs in with
+their organization account. The queue lists what is waiting, a page at a time. Its first page also
+starts two more lists, each with pages of its own: the approvals not carried out yet, which can be
 withdrawn, and the operations whose outcome nobody knows. A proposal's page shows its exact text and
 the team the issue would be created in, and the operator approves or rejects it with a
-justification. The page then shows the result in Linear, or why there is none. If the outcome is
-unknown, the same page settles it.
+justification. The gateway refuses text with control and private-use characters, characters that
+reorder text, and characters that display nothing, except where writing uses them, such as a
+variation selector in an emoji or a joiner in Persian. A code point Unicode had not assigned in the
+gateway's version still passes, and a page shows it as the browser's fonts do, usually an empty box.
+A proposal stored before that rule shows each character it refuses as its code point, marked, and
+can be rejected but not approved; an approval of one given before is not carried out. A proposal for
+its source case without those characters takes the case over, as from an expired proposal; rejecting
+the old one closes the case, as any rejection does. The page then shows the result in Linear, or why
+there is none. If the outcome is unknown, the same page settles it.
 
 Nobody has to watch the queue: with a webhook configured, the gateway
 [tells whoever is on call](#notifying-the-on-call-operator) when a proposal is waiting.
@@ -368,13 +375,21 @@ conditional update, so the issue is created once whichever comes first, on which
 
 An approval that nothing has executed, because a stop cut it off or Linear could not be called, is
 carried out by the gateway itself: when a replica starts, and every 30 seconds while the approval
-is valid. Only a creation Linear certainly did not act on is tried again: the connection was refused
-or did not open in time, or Linear refused the gateway's credential, which it checks first. Each
-such attempt is in the audit trail as `not_sent`, with the reason. Any other failure leaves the
-outcome `unknown`, and an operator reconciles it.
+is valid. Only a creation Linear certainly did not act on is tried again: the gateway could not
+obtain a token, the connection was refused or did not open in time, or Linear refused the gateway's
+credential, which it checks first. Each such attempt, the operator's at their approval, an agent's
+retry or the gateway's own, is in the audit trail as `not_sent`, with the reason (`not_reached`,
+`credential_refused` or `rate_limited`) and `attempted_by` (`agent` for an agent's retry, `gateway`
+otherwise, as `executed_by` is for an execution), and, once that is committed, in the log. An
+attempt held back while a rate limit or a refused credential holds Linear records nothing, as it
+asked nobody; nor does a pass that finds Linear cannot be called, which logs it, or an attempt whose
+approval an operator or another execution settled, or that expired, while it waited, which is told
+the operation changed. Any other failure leaves the outcome `unknown`, and an operator reconciles
+it.
 
 An approval is refused, with the reason, if the gateway would not carry it out: it was proposed for
-another team than this gateway now serves. A rejection is always possible.
+another team than this gateway now serves, or it holds text the gateway now refuses from agents,
+stored before a rule refused it. A rejection is always possible.
 
 **When Linear's rate limit is reached,** the approval stands and the trail says `not_sent`. No
 replica calls Linear to create an issue before the time it asked for has passed, or a minute if it
@@ -411,8 +426,9 @@ needs a fresh decision. The expired one stays readable under its own id, with th
 operator saw and any decision on it, and nothing can be done with it any more.
 
 An approval that nothing has executed yet can be withdrawn on its page. Since approval executes at
-once, that is only one a stop cut off or one waiting for Linear. A withdrawn approval counts as a
-rejection, and the gateway stops trying it.
+once, that is only one a stop cut off, one waiting for Linear, or one given before the gateway
+refused part of its text, which it never carries out. A withdrawn approval counts as a rejection:
+the gateway stops trying it, and the proposal's source case is closed, as by any rejection.
 
 **Retries.**
 
@@ -458,7 +474,9 @@ Set `MCP_NOTIFY_WEBHOOK_URL` to an incoming webhook, and the gateway posts to it
 operation waits on an operator:
 - a proposal awaits a decision;
 - an approval is still not carried out two minutes after it was given, for example because Linear
-  could not be called. If it has expired by then, the post says it never will be;
+  could not be called, or because it holds text the gateway now refuses and never carries out. The
+  post names every reason it may have, and its page says whether the text is why. If it has
+  expired by then, the post says it never will be;
 - an outcome needs reconciling, because Linear's answer was lost or a stop cut the call off. A
   cut-off call is reported once it has been unfinished for five minutes.
 
@@ -660,6 +678,12 @@ account as well.
 its backups and the spans in the collector for the period your use requires: under Articles 19 and
 26 of the AI Act, at least six months, unless other law says otherwise. The spans carry operators'
 justifications, so the collector's store is held like the database.
+
+Until 2.0.0 nothing keeps sensitive data out of the trail: search queries, proposals, justifications
+and the names operators sign in with are kept as they were sent, and cannot be erased from it later
+([Known gaps](architecture.md#known-gaps)). Ask the agents' owners and the operators to leave
+personal data and secrets out of them, and keep the database, its backups and the collector as
+private as what they hold.
 
 **Watch what the agents do.** Notifications say what waits on an operator. [Measure the
 decisions](#measure-the-decisions) shows how often operators turn proposals down and how long they

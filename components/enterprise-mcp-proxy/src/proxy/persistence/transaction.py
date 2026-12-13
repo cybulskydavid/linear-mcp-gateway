@@ -128,10 +128,11 @@ class StoreTransaction:
     def retire_unclaimed(self, idempotency_key: str) -> None:
         """Set aside the proposal or approval under this key, if nothing has claimed it.
 
-        For one whose source case another proposal takes over in this transaction. It lapsed by
-        this transaction's reading of the clock, but a replica whose transaction read an earlier
-        moment could still find it open, and approve or claim it. Moved where nothing decides or
-        executes from, it never is, whatever any clock says.
+        For one whose source case another proposal takes over in this transaction: one that
+        lapsed by this transaction's reading of the clock, which a replica whose transaction read
+        an earlier moment could still find open, and approve or claim; or one that holds what a
+        rule refuses now. Moved where nothing decides or executes from, it never is, whatever any
+        clock says.
         """
         self._set_aside(f"{_CLAIMABLE} AND idempotency_key = :key", {"key": idempotency_key})
 
@@ -259,6 +260,33 @@ class StoreTransaction:
             },
         )
         return result.rowcount == 1
+
+    def approval_stands(
+        self,
+        *,
+        idempotency_key: str,
+        caller_id: str,
+        request_hash: str,
+        approval_request_id: str,
+    ) -> bool:
+        """Whether the approval could still be claimed: the row `claim_execution` would update.
+
+        Its expiry is judged when this statement runs, not when the transaction began: the
+        transaction may have waited for another replica's write, and the approval expired then.
+        """
+        found = self._run(
+            "SELECT 1 FROM operations "
+            "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
+            "AND caller_id = :caller AND request_hash = :hash "
+            "AND expires_at > statement_timestamp() AND state = 'approved'",
+            {
+                "key": idempotency_key,
+                "approval_id": approval_request_id,
+                "caller": caller_id,
+                "hash": request_hash,
+            },
+        ).scalar_one_or_none()
+        return found is not None
 
     def release_execution(self, idempotency_key: str) -> bool:
         """Undo a claim whose creation was certainly never acted on: approved again, unused."""

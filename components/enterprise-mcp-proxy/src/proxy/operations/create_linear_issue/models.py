@@ -12,12 +12,17 @@ from proxy.core.kinds import ApprovalPayload, SourceCase
 from proxy.core.proposals import ExistingCaseAnswer
 from proxy.core.runs import RunId
 from proxy.integrations.linear.models import LinearIssue, ReportedPriority
-from proxy.shared.validation import READABLE, SINGLE_LINE
+from proxy.shared.validation import READABLE, READABLE_TEXT, SINGLE_LINE
 
 IssueTitle = Annotated[
-    str, Field(min_length=5, max_length=140, pattern=r"\S"), READABLE, SINGLE_LINE
+    str,
+    Field(min_length=5, max_length=140, pattern=r"\S", description=f"One line. {READABLE_TEXT}"),
+    READABLE,
+    SINGLE_LINE,
 ]
-IssueDescription = Annotated[str, Field(min_length=5, max_length=4000, pattern=r"\S"), READABLE]
+IssueDescription = Annotated[
+    str, Field(min_length=5, max_length=4000, pattern=r"\S", description=READABLE_TEXT), READABLE
+]
 
 # What an agent chooses from. Names say what they mean; Linear's numbers, where 1 is the most
 # urgent, are easy to read backwards.

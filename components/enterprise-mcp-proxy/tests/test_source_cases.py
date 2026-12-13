@@ -18,6 +18,7 @@ from support.gateway_helpers import (
     SOURCE_CASE,
     TEAM_ID,
     approve_in_store,
+    approve_without_executing,
     call_tool,
     change_state,
     decide,
@@ -26,6 +27,7 @@ from support.gateway_helpers import (
     gateway_service,
     gateway_settings,
     operator_approve,
+    read_state,
     service_of,
 )
 from support.simulated_linear import SimulatedLinear
@@ -115,6 +117,88 @@ def test_an_expired_undecided_proposal_lets_its_source_case_go(
     third = call_tool(client, "create_linear_issue", for_source("run-c", "Checkout down"))
     assert third["status"] == "existing_case"
     assert third["approval_request_id"] == second["approval_request_id"]
+
+
+def _change_stored_request(
+    tmp_path: Path, approval_id: str, change: str, **parameters: str
+) -> None:
+    """Changes the request stored with the proposal, as `change`, an expression of `request`."""
+    assert (
+        change_state(
+            gateway_settings(tmp_path),
+            f"UPDATE operations SET request = {change} WHERE approval_request_id = :approval_id",
+            approval_id=approval_id,
+            **parameters,
+        )
+        == 1
+    )
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("decision", ["none", "approval", "rejection", "withdrawal"])
+def test_a_proposal_of_text_a_rule_now_refuses_lets_its_source_case_go_unless_rejected(
+    client: TestClient, tmp_path: Path, decision: str
+) -> None:
+    """Proposes for a source case and stores a zero-width space in the proposal's title, as a
+    gateway before the rule that refuses it stored it; leaves it undecided, approves it without
+    carrying it out, rejects it, or approves it and withdraws the approval; then raises the case
+    again from another run, in text without that character.
+
+    Checks an undecided or approved one gives the case to the new run's proposal and moves to the
+    past proposals as it was, as an expired one does: it can be neither approved nor carried out,
+    and its standing says why it was set aside. Checks a rejected one keeps the case, as any
+    rejection does, and so does a withdrawn approval.
+    """
+    first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout failing"))
+    approval_id = first["approval_request_id"]
+    _change_stored_request(
+        tmp_path,
+        approval_id,
+        "request || jsonb_build_object('title', CAST(:title AS text))",
+        title="Checkout fails\u200bin EU",
+    )
+    if decision in ("approval", "withdrawal"):
+        approve_without_executing(tmp_path, approval_id)
+    if decision in ("rejection", "withdrawal"):
+        assert decide(client, approval_id, reject=True).status_code == 200
+
+    second = call_tool(client, "create_linear_issue", for_source("run-b", "Payments broken"))
+
+    settings, where = gateway_settings(tmp_path), "WHERE approval_request_id = :approval_id"
+    kept = read_state(settings, f"SELECT state FROM operations {where}", approval_id=approval_id)
+    past = read_state(
+        settings, f"SELECT state FROM past_proposals {where}", approval_id=approval_id
+    )
+    if decision in ("rejection", "withdrawal"):
+        assert second["status"] == "existing_case" and second["state"] == "rejected"
+        assert second["approval_request_id"] == approval_id
+        assert (kept, past) == ([("rejected",)], [])
+    else:
+        assert second["status"] == "input_required"
+        assert second["approval_request_id"] != approval_id
+        state = "approved" if decision == "approval" else "pending_approval"
+        assert (kept, past) == ([], [(state,)])
+        standing = service_of(client).decisions.approval_status(approval_id).message
+        assert "because it holds text this gateway now refuses from agents" in standing
+
+
+@pytest.mark.named_runs
+def test_a_proposal_whose_request_cannot_be_read_keeps_its_source_case(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes for a source case, removes the title from the request stored with the proposal,
+    then raises the case again from another run.
+
+    Checks the new run is pointed at the first proposal: what it asks for cannot be told, so it is
+    left for an operator to look at, not taken over.
+    """
+    first = call_tool(client, "create_linear_issue", for_source("run-a", "Checkout failing"))
+    _change_stored_request(tmp_path, first["approval_request_id"], "request - 'title'")
+
+    second = call_tool(client, "create_linear_issue", for_source("run-b", "Payments broken"))
+
+    assert second["status"] == "existing_case" and second["state"] == "pending_approval"
+    assert second["approval_request_id"] == first["approval_request_id"]
 
 
 @pytest.mark.named_runs

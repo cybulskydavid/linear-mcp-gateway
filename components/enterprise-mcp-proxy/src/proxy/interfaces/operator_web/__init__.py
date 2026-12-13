@@ -62,7 +62,9 @@ def _refused(exc: ProxyError, approval_request_id: str, who: str) -> Response:
 def _unjustified(who: str) -> Response:
     return views.page(
         "Not recorded",
-        "<p>Give a justification of 3 to 500 characters.</p>",
+        "<p>Give a justification of 3 to 500 characters that can all be seen. Text pasted from "
+        "elsewhere can hold invisible ones, such as a zero-width space or a soft hyphen: type it "
+        "instead.</p>",
         status_code=422,
         who=who,
     )

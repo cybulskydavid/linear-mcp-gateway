@@ -62,6 +62,20 @@ def test_operator_decision_is_bound_expiring_and_single_use(client, tmp_path):
 
 
 @pytest.mark.named_runs
+def test_a_justification_that_holds_what_nobody_sees_is_not_recorded(client: TestClient) -> None:
+    """Approves a proposal with a justification pasted with a zero-width space inside it.
+
+    Checks the decision is refused with what to do about it, and the proposal still waits.
+    """
+    approval_id = propose(client)
+    refused = decide(client, approval_id, justification="Checked\u200b against SLA")
+
+    assert refused.status_code == 422
+    assert "invisible ones, such as a zero-width space or a soft hyphen" in refused.text
+    assert stored(client, approval_id).state.value == "pending_approval"
+
+
+@pytest.mark.named_runs
 def test_each_decision_is_recorded_under_the_operator_who_made_it(client: TestClient) -> None:
     """Has alice approve one proposal and bob reject another, each signed in as themselves.
 

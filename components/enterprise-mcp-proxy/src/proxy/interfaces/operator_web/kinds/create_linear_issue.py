@@ -8,7 +8,7 @@ from typing import Any
 
 from proxy.core.settlement import ReconciliationOutcome
 from proxy.integrations.linear.models import LinearIssue, priority_name
-from proxy.interfaces.operator_web.views import FormFor, case, justification
+from proxy.interfaces.operator_web.views import FormFor, case, justification, shown
 from proxy.operations.create_linear_issue.kind import describe_target
 from proxy.persistence import StoredOperation
 
@@ -26,8 +26,8 @@ class CreationPages:
     def details(self, proposal: StoredOperation, request: Mapping[str, Any]) -> str:
         priority = priority_name(request.get("priority", ""))
         return (
-            f"<p><strong>{escape(str(request.get('title', '')))}</strong></p>"
-            f"<pre>{escape(str(request.get('description', '')))}</pre>"
+            f"<p><strong>{shown(str(request.get('title', '')))}</strong></p>"
+            f"<pre>{shown(str(request.get('description', '')))}</pre>"
             "<table>"
             f"<tr><th>Priority</th><td>{escape(priority)}</td></tr>"
             f"<tr><th>Run</th><td>{escape(str(request.get('run_id', '')))}</td></tr>"
