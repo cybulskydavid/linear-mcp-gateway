@@ -24,6 +24,7 @@ served from a local cache, or name another image later; a digest names only the 
 checked.
 
 ```shell
+unset image  # an earlier release's would survive a failed check below
 version='<version>'  # the release to deploy, such as 1.0.0
 repository=ghcr.io/cybulskydavid/enterprise-mcp-proxy
 digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$repository:$version")"
@@ -34,14 +35,15 @@ gh attestation verify "oci://$repository@$digest" \
   image="$repository@$digest"
 ```
 
-`$image` is set only when `gh` verifies the attestation. If it does not, run nothing below: not
-`check`, not `migrate`, and no replica. An image another release built, or one built anywhere but
-the release workflow, fails this check.
+`$image` is set only when `gh` verifies the attestation, also in a shell where an earlier
+deployment set it. If it is not set, run nothing below: not `check`, not `migrate`, and no
+replica. An image another release built, or one built anywhere but the release workflow, fails
+this check.
 
 `imagetools` is part of Docker's buildx plugin. Without it, take the digest the pull recorded,
 `docker pull "$repository:$version"` and then
 `digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$repository:$version")"` and
-`digest="${digest#*@}"`, and run the same `gh attestation verify`.
+`digest="${digest#*@}"`, and run the same `unset image` and `gh attestation verify`.
 
 If the registry refuses the image, the package is still private: GitHub makes a package private
 when it is first published, until its owner makes it public. Until then, sign in to `ghcr.io` with
