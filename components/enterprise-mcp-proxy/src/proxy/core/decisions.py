@@ -267,15 +267,20 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         decision: ApprovalDecision,
         approver_id: str,
         approver_name: str | None = None,
-    ) -> None:
+    ) -> ApprovalOutcome[MadeT]:
         """Refuse the proposal for good, or withdraw an approval nothing has acted on yet. Its
-        request can never execute, and a source case it answers stays answered by the refusal."""
-        self._decide(
-            "rejected",
-            approval_request_id=approval_request_id,
-            decision=decision,
-            approver_id=approver_id,
-            approver_name=approver_name,
+        request can never execute, and a source case it answers stays answered by the refusal.
+
+        Answers with the proposal as the rejection's own transaction left it.
+        """
+        return self.outcome(
+            self._decide(
+                "rejected",
+                approval_request_id=approval_request_id,
+                decision=decision,
+                approver_id=approver_id,
+                approver_name=approver_name,
+            )
         )
 
     def _decide(
@@ -286,8 +291,9 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         decision: ApprovalDecision,
         approver_id: str,
         approver_name: str | None,
-    ) -> None:
-        """Store the decision on the proposal and the event recording it, in one transaction.
+    ) -> StoredOperation:
+        """Store the decision on the proposal and the event recording it, in one transaction, and
+        return the proposal as that transaction left it.
 
         `approver_id` is the durable identity the decision is filed under; `approver_name`, when
         the sign-in provides one, is only there for people reading the trail.
@@ -332,11 +338,18 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
                         **details,
                     },
                 )
+                decided = transaction.get_proposal(approval_request_id)
+                if decided is None:
+                    raise ProposalNotFound("Unknown proposal")
             span.set_attribute("mcp.run_id", run_id)
+        return decided
 
     def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """Where the proposal stands, as an approval would report it, without acting on it."""
-        proposal = self.inspect_approval(approval_request_id)
+        return self.outcome(self.inspect_approval(approval_request_id))
+
+    def outcome(self, proposal: StoredOperation) -> ApprovalOutcome[MadeT]:
+        """Where this proposal, as read, stands, as an approval would report it."""
         message = _OUTCOME_MESSAGES[proposal.status].format(
             integration=self.execution.kind.integration_name
         )
@@ -346,7 +359,7 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
             message = _EXPIRED_APPROVAL
         return ApprovalOutcome[MadeT](
             status=proposal.status,
-            approval_request_id=approval_request_id,
+            approval_request_id=proposal.approval_request_id,
             issue=created(proposal, self.execution.kind),
             message=message,
         )
@@ -474,14 +487,32 @@ class Decisions(Generic[MadeT, QueuedT]):
         decision: ApprovalDecision,
         approver_id: str,
         approver_name: str | None = None,
-    ) -> None:
+    ) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.reject`, by the operation's kind."""
-        self._of(approval_request_id).reject(
+        return self.reject_routed(
+            approval_request_id=approval_request_id,
+            decision=decision,
+            approver_id=approver_id,
+            approver_name=approver_name,
+        ).result
+
+    def reject_routed(
+        self,
+        *,
+        approval_request_id: str,
+        decision: ApprovalDecision,
+        approver_id: str,
+        approver_name: str | None = None,
+    ) -> Routed[ApprovalOutcome[MadeT]]:
+        """`reject`, with the name of the kind that rejected it."""
+        proposal = self.inspect_approval(approval_request_id)
+        outcome = self._decisions.of(proposal).reject(
             approval_request_id=approval_request_id,
             decision=decision,
             approver_id=approver_id,
             approver_name=approver_name,
         )
+        return Routed(proposal.tool_name, outcome)
 
     def approval_status(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
         """`OperatorDecisions.approval_status`, by the operation's kind."""
@@ -492,6 +523,10 @@ class Decisions(Generic[MadeT, QueuedT]):
         proposal = self.inspect_approval(approval_request_id)
         outcome = self._decisions.of(proposal).approval_status(approval_request_id)
         return Routed(proposal.tool_name, outcome)
+
+    def outcome_routed(self, proposal: StoredOperation) -> Routed[ApprovalOutcome[MadeT]]:
+        """`OperatorDecisions.outcome` of this proposal, as read, by its kind; reads nothing."""
+        return Routed(proposal.tool_name, self._decisions.of(proposal).outcome(proposal))
 
     def _of(self, approval_request_id: str) -> OperatorDecisions[MadeT, QueuedT]:
         """The decisions of the operation's kind; refuses an unknown operation, then one of a kind

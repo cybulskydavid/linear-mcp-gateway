@@ -141,8 +141,9 @@ class OperationSettlement(Generic[FoundT]):
         decision: ClosingDecision,
         approver_id: str,
         approver_name: str | None = None,
-    ) -> None:
-        """End an operation whose outcome is unknown without an issue to settle it against.
+    ) -> StoredOperation:
+        """End an operation whose outcome is unknown without an issue to settle it against, and
+        return it as the closing's own transaction left it.
 
         For one that was cut off before it was sent, or whose issue the gateway cannot see. Linear
         not finding the issue does not prove there is none, so it is the operator's decision, with
@@ -192,6 +193,10 @@ class OperationSettlement(Generic[FoundT]):
                     **({"approver_name": approver_name} if approver_name else {}),
                 },
             )
+            closed = transaction.get_proposal(approval_request_id)
+            if closed is None:
+                raise OperationConflict(CHANGED_MEANWHILE.format("closing"))
+        return closed
 
     def _in_flight(self, approval_request_id: str, to_be: str) -> StoredOperation:
         """The operation of this kind whose outcome is still open, which alone can be settled."""
@@ -289,9 +294,9 @@ class Settlements:
         decision: ClosingDecision,
         approver_id: str,
         approver_name: str | None = None,
-    ) -> None:
+    ) -> StoredOperation:
         """`OperationSettlement.close`, by the operation's kind."""
-        self._of(approval_request_id, "closed").close(
+        return self._of(approval_request_id, "closed").close(
             approval_request_id=approval_request_id,
             decision=decision,
             approver_id=approver_id,

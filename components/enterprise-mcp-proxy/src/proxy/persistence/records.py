@@ -35,6 +35,15 @@ OPERATION_COLUMNS = (
 # judges expiry by that one clock, never by its own, whose time may differ from another's.
 PAST_EXPIRY = "(expires_at IS NULL OR expires_at <= now()) AS past_expiry"
 
+# The proposal under an approval id, also one that was set aside since, into `past_proposals`.
+PROPOSAL_BY_APPROVAL_ID = (
+    f"SELECT {OPERATION_COLUMNS}, NULL::timestamptz AS replaced_at, {PAST_EXPIRY} "
+    "FROM operations WHERE approval_request_id = :approval_id "
+    "UNION ALL "
+    f"SELECT {OPERATION_COLUMNS}, replaced_at, {PAST_EXPIRY} FROM past_proposals "
+    "WHERE approval_request_id = :approval_id"
+)
+
 
 class StoredOperation(BaseModel):
     """One `operations` row.

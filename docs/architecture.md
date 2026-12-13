@@ -600,6 +600,9 @@ The operator's pages act through `OperatorActions`. A decision is
 recorded on the shared thread pool, and only then does carrying it out wait for one of the eight
 places among the calls that can reach Linear. An agent's creation is split the same way: proposing
 only needs the database. Slow searches can delay an issue, never a proposal or a decision.
+A rejection and a closing read the operation they leave inside the transaction that records them,
+and the page shows that: no read after the commit can fail, report a failure for a decision that
+stands, and leave its retry refused as already decided.
 
 Every tool call spends one unit of its caller's budget before any handler runs, as the
 specification requires of a server: `MCP_TOOL_CALLS_PER_MINUTE` calls (60 by default) in a burst,

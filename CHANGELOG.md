@@ -89,3 +89,6 @@ deployment of an earlier build stops every replica, and then:
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
+- **An operator's rejection or closing is shown as its own transaction left it.** Before, the page
+  read the operation again once the decision was committed; a failure of that read reported an
+  error for a decision that stood, and a retry was refused as already decided.
