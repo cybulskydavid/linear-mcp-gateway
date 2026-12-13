@@ -67,9 +67,10 @@ it](docs/operations.md#deploy-the-gateway)). Then, for each release:
 ```shell
 # the release's image by its digest, once gh verified it as that release's (docs/operations.md)
 image='ghcr.io/cybulskydavid/enterprise-mcp-proxy@sha256:<digest>'
-# fails when the release changes the schema: then stop every replica of the earlier version first
+# says whether the database needs migrating, or what else to fix first (docs/operations.md)
 docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check
-# as the schema's owner, granting the gateway's role (MCP_DATABASE_URL)
+# only if it needs migrating, with every replica of the earlier version stopped first: as the
+# schema's owner, granting the gateway's role (MCP_DATABASE_URL)
 docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL "$image" python -m proxy.admin migrate
 # then start or replace the replicas from "$image", configured through the environment
 ```
