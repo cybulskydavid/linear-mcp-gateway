@@ -7,6 +7,10 @@ from abc import ABC, abstractmethod
 from proxy.integrations.linear.errors import IssueLookupUnsupported
 from proxy.integrations.linear.models import AdapterIssue
 
+# Linear, as the gateway's hold on every call to it is stored, and as people know it.
+INTEGRATION = "linear"
+INTEGRATION_NAME = "Linear"
+
 
 class LinearAdapter(ABC):
     """Contract for search and create operations against Linear-like backends."""

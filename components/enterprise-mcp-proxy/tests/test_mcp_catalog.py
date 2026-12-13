@@ -15,7 +15,8 @@ from jsonschema import Draft202012Validator
 from mcp.types import INVALID_PARAMS
 
 from proxy.core.policy import load_policy
-from proxy.models import APPROVAL_ID_META_KEY, RUN_ID_META_KEY
+from proxy.interfaces.mcp.caller import RUN_ID_META_KEY
+from proxy.interfaces.mcp.pause import APPROVAL_ID_META_KEY
 from support.gateway_helpers import (
     AGENT_ID,
     REFUSED_CREDENTIALS,
@@ -202,7 +203,9 @@ def test_invalid_tool_arguments_are_redacted(
     """
     with (
         patch("proxy.core.service.ProxyService.read_policy") as read_policy,
-        patch("proxy.core.service.ProxyService.search_linear_issues") as search,
+        patch(
+            "proxy.operations.search_linear_issues.SearchLinearIssues.search_linear_issues"
+        ) as search,
         patch("proxy.core.proposals.ProposalIntake.answer_or_prepare") as create,
     ):
         result = call_tool(client, name, arguments, error="Invalid arguments")

@@ -15,11 +15,47 @@ How to deploy, configure and run the gateway. [`README.md`](../README.md) says w
 
 ## Deploy the gateway
 
-The gateway is one container image, built from
-[`components/enterprise-mcp-proxy/Dockerfile`](../components/enterprise-mcp-proxy/Dockerfile):
+The gateway is one container image. Each release is published as
+`ghcr.io/cybulskydavid/enterprise-mcp-proxy:<version>`, with an attestation of the workflow and
+commit that built it. Ask the registry once which image the version's tag names, have `gh` check
+that the release workflow built that image from the version's own tag, and from then on name the
+image by its digest: in every command below, and in the replicas' configuration. A tag can be
+served from a local cache, or name another image later; a digest names only the image that was
+checked.
 
 ```shell
-docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:<version> .
+version='<version>'  # the release to deploy, such as 1.0.0
+repository=ghcr.io/cybulskydavid/enterprise-mcp-proxy
+digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$repository:$version")"
+gh attestation verify "oci://$repository@$digest" \
+  --repo cybulskydavid/linear-mcp-gateway \
+  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml \
+  --source-ref "refs/tags/v$version" &&
+  image="$repository@$digest"
+```
+
+`$image` is set only when `gh` verifies the attestation. If it does not, run nothing below: not
+`check`, not `migrate`, and no replica. An image another release built, or one built anywhere but
+the release workflow, fails this check.
+
+`imagetools` is part of Docker's buildx plugin. Without it, take the digest the pull recorded,
+`docker pull "$repository:$version"` and then
+`digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$repository:$version")"` and
+`digest="${digest#*@}"`, and run the same `gh attestation verify`.
+
+If the registry refuses the image, the package is still private: GitHub makes a package private
+when it is first published, until its owner makes it public. Until then, sign in to `ghcr.io` with
+`docker login` and a token that may read packages. The package also holds `candidate-<commit>`
+tags: the release workflow pushes each build under one before it attests it. Deploy only a
+version's tag.
+
+To build the image yourself from
+[`components/enterprise-mcp-proxy/Dockerfile`](../components/enterprise-mcp-proxy/Dockerfile),
+name it with a tag of your own:
+
+```shell
+image=enterprise-mcp-proxy:1.0.0
+docker build -f components/enterprise-mcp-proxy/Dockerfile -t "$image" .
 ```
 
 It needs:
@@ -36,7 +72,7 @@ It needs:
 **Each release** is rolled out from one image. First ask it whether it changes the schema:
 
 ```shell
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> python -m proxy.admin check
+docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check
 ```
 
 `check` signs in as the gateway's role. If that succeeds, the database is already at the release's revision: replace the replicas one at a
@@ -50,8 +86,8 @@ proposal it stores after `0003` has no issue id. Then:
    hook. It takes a lock, so two jobs started together run one after the other.
 
    ```shell
-   docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL \
-     enterprise-mcp-proxy:<version> python -m proxy.admin migrate
+   docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL "$image" \
+     python -m proxy.admin migrate
    ```
 
    Only this job gets the owner's URL; never give it to a replica.
@@ -154,8 +190,8 @@ same issue id does, and reconciliation depends on Linear keeping that id. With t
 variables for a test team in the environment, run:
 
 ```shell
-docker run --rm -e LINEAR_TEAM_ID -e LINEAR_CLIENT_ID -e LINEAR_CLIENT_SECRET \
-  enterprise-mcp-proxy:<version> python -m proxy.linear_check --create-test-issue
+docker run --rm -e LINEAR_TEAM_ID -e LINEAR_CLIENT_ID -e LINEAR_CLIENT_SECRET "$image" \
+  python -m proxy.linear_check --create-test-issue
 ```
 
 It creates one issue, named as safe to delete, looks it up, and sends the same creation again. Each
@@ -348,6 +384,19 @@ fifteen. In between no replica asks Linear: agents repeating their call are refu
 given meanwhile is recorded and waits. Fix the credential and deploy again: a starting replica
 forgets the refusals and carries out what is still approved.
 
+**A search waits too.** While a rate limit or a refused credential holds Linear,
+`search_linear_issues` does not ask it, and the agent is told why nothing was searched. A rate
+limit or a refused credential that a search meets holds creations and searches alike, as one that
+a creation met does, and a search Linear answers resets the count of refusals. A search
+that could not reach Linear holds nothing and can be repeated at once. A search that was not made
+records nothing under the run; the gateway's log says why.
+
+**Reconciling and closing do not wait.** Each is an operator's own request with one lookup in
+Linear, so it asks Linear even while a rate limit or a refused credential holds it, and an outcome
+can be settled without waiting. A refusal it meets changes neither the hold nor the operation: the
+page says the issue could not be verified, the operation stays blocked, and the operator tries
+again later.
+
 **Until when.** A decision is valid until the proposal's `expires_at`. That is
 `MCP_APPROVAL_TTL_SECONDS` (600 by default) after the proposal was first made, not after the
 decision. Each decision can be used once.
@@ -525,11 +574,11 @@ backup, so an approval in it may already have created its issue. Before any repl
 set every open proposal and approval aside:
 
 ```shell
-docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_MIGRATION_DATABASE_URL -e MCP_DATABASE_URL "$image" \
   python -m proxy.admin migrate    # grants the gateway's role, if the restore did not
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_DATABASE_URL "$image" \
   python -m proxy.admin check      # fails if the restore left an audit trigger out
-docker run --rm -e MCP_DATABASE_URL enterprise-mcp-proxy:<version> \
+docker run --rm -e MCP_DATABASE_URL "$image" \
   python -m proxy.admin retire-open-proposals
 ```
 

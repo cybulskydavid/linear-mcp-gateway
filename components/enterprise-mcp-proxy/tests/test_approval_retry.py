@@ -19,13 +19,14 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from proxy.core.decisions import ApprovalDecision
+from proxy.core.errors import NotSent, NotSentCredentialRefused
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
-from proxy.errors import NotSent, NotSentCredentialRefused
 from proxy.identity.persons import CallerIdentity
 from proxy.integrations.linear.errors import LinearUnavailable
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
-from proxy.models import ApprovalDecision, CreateLinearIssueRequest
+from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
 from support.gateway_helpers import (

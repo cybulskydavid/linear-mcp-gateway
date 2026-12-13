@@ -40,8 +40,7 @@ Mermaid sources `docs/architecture.md` links to; change them with the behaviour 
   package.
 - Keep the packages' direction: `interfaces` above `core`, and `core` above
   `identity`, `integrations`, `persistence` and `observability`. The import contracts in `pyproject.toml`
-  enforce it. Before 1.0.0 the code moves to the target layout in `docs/architecture.md`, a step
-  at a time; until then, place code as "Where code goes" below says.
+  enforce it. Place code as "Where code goes" below says.
 - Never let the gateway change or delete its audit trail: `run_events` and `past_proposals` only
   grow.
 - Change the schema only with a new Alembic revision under `proxy/migrations`; never edit one
@@ -63,6 +62,7 @@ where Codex does. Change both copies together: a test fails while they differ.
 | `adding-behaviour` | before adding or changing what the gateway does |
 | `writing-migrations` | for any change to the database schema or the rows it holds |
 | `refactoring-safely` | for a change of structure, not behaviour |
+| `proving-tests-catch-it` | after writing a change's tests, before saying it works: break the code on purpose, and run new tests on the code before the change |
 | `reviewing-decisions` | to prepare a person's review: each decision, why this way, and the four Cartesian questions |
 
 ## Project specifics for the skills
@@ -99,28 +99,26 @@ If the check was not run, or failed, say so.
 | Package, under `proxy/` | Holds | May import |
 |---|---|---|
 | `interfaces` | MCP, REST and operator pages: parsing, authentication, rendering | any package |
-| `background` | loops that run beside requests | `operations`, `core`, `integrations`, `persistence`, `observability` |
-| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability` |
-| `core` | what may happen to an operation, and when | `identity`, `integrations`, `persistence`, `observability` |
-| `identity` | who is calling | `observability` |
-| `integrations` | calls to other services, one package each: `linear` | `observability` |
-| `persistence`, `observability` | the database; traces and outbound calls | nothing above |
+| `background` | loops that run beside requests | `operations`, `core`, `integrations`, `persistence`, `observability`, `shared` |
+| `operations` | one package per thing an agent asks of an integration: a kind of operation the core carries out, or a search | `core`, `identity`, `integrations`, `persistence`, `observability`, `shared`; never one another |
+| `core` | what may happen to an operation, and when, whatever its kind | `identity`, `persistence`, `observability`, `shared` |
+| `identity` | who is calling | `observability`, `shared` |
+| `integrations` | calls to other services, one package each: `linear` | `observability`, `shared` |
+| `persistence`, `observability` | the database; traces and outbound calls | `shared` |
+| `shared` | what has no business meaning, such as the base error and the rules for text taken in | nothing of the gateway |
 
 The import contracts in `pyproject.toml` are the authority. They count indirect imports, except
 "Background loops do not authenticate", which says why. Do not widen them or add to
 `ignore_imports` to make an import work.
 
-This table describes the code as it is. Before 1.0.0 it moves to the layout in
-`docs/architecture.md`, under "Target layout, before 1.0.0": a generic `core`, one package per kind
-of operation under `operations/`, the integrations under `integrations/`, and a `shared` package
-that holds nothing with a business name. Until a step lands:
+Why it is laid out this way is in `docs/architecture.md`, under "The layout, and why".
 
-- Extend existing modules in their current packages. When a later layout step will move a module
-  you changed, name that module in the pull request.
+- Each package defines the refusals it returns to a caller, under `ProxyError` in
+  `shared/errors.py`: their messages reach the caller as written. A failure the gateway does not
+  anticipate is not a `ProxyError`, and no boundary shows its message.
 - Ask where to place a new module or package, or where existing code belongs if placement is unclear.
-- Do not add a kind of operation that changes something outside the gateway before the generic
-  `core` exists: copying an existing kind's lifecycle would duplicate the controls the core is
-  there to hold once.
+- Before adding a second kind of operation, settle with a person what `docs/architecture.md` lists
+  under "One kind of operation so far" in its known gaps.
 
 
 ## How to write it

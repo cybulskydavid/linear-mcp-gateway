@@ -11,7 +11,7 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from proxy.errors import RateLimited
+from proxy.core.errors import RateLimited
 from proxy.persistence import ProxyStore
 
 
