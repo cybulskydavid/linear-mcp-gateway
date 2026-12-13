@@ -68,8 +68,10 @@ deployment of an earlier build stops every replica, and then:
   characters, are refused. Text made only of blank Braille patterns counts as empty; a title is one
   line. The schema of each field says so. A retried call whose text breaks these rules is refused as
   input, and an operator whose justification does is told what to do. A proposal stored before the
-  upgrade is not checked again: its pages show each character these rules refuse as its code point,
-  marked, so an operator sees what approving it would send.
+  upgrade keeps its text and its hash: its pages show each character these rules refuse as its code
+  point, marked, and one that holds such a character can be rejected but not approved. An approval
+  of one, given before the upgrade, is not carried out: it stays approved until an operator
+  withdraws it or it expires.
 - **Logger names follow the packages.** A filter on one of these needs the new name:
 
   | Before | Now |

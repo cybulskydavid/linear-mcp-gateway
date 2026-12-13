@@ -31,6 +31,7 @@ from support.gateway_helpers import (
     call_tool,
     change_state,
     create_issue,
+    decide,
     expire_all_proposals,
     form_fields,
     gateway_app,
@@ -40,6 +41,7 @@ from support.gateway_helpers import (
     proposal_payload,
     propose,
     sign_in,
+    stored,
 )
 
 
@@ -114,6 +116,50 @@ def test_text_stored_before_a_rule_refused_it_is_shown_with_what_it_hides(
     assert f"<p><strong>{title}</strong></p>" in page
     assert "<pre>Update the READ<mark>[U+FE00]</mark>ME<mark>[U+E000]</mark> now</pre>" in page
     assert not_carried_out is not None and not_carried_out.group(1) == title
+
+
+# A zero-width space between two letters of English, which the rules for readable text refuse.
+_HIDDEN = {"title": "Checkout fails\u200bin EU", "description": "Update the READ\u200bME now"}
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("field", ["title", "description"])
+def test_text_stored_before_a_rule_refused_it_can_be_rejected_but_not_approved(
+    client: TestClient, tmp_path: Path, field: str
+) -> None:
+    """Proposes a creation, then stores a zero-width space in its title or description, as a
+    gateway before the rule that refuses it stored it. Opens its page, approves it there, then
+    rejects it.
+
+    Checks the page says why it cannot be approved and offers only the rejection, the approval is
+    refused as a conflict that leaves the proposal waiting, and the rejection is recorded.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || "
+            "jsonb_build_object(CAST(:field AS text), CAST(:text AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            field=field,
+            text=_HIDDEN[field],
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    refusal = "now refuses from agents, so it can be neither approved nor carried out"
+    sign_in(client)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    approved = decide(client, approval_id)
+    waiting = stored(client, approval_id).state.value
+    rejected = decide(client, approval_id, reject=True)
+
+    assert refusal in page and "<mark>[U+200B]</mark>" in page
+    assert 'value="approve"' not in page and 'value="reject"' in page
+    assert approved.status_code == 409 and refusal in approved.text
+    assert waiting == "pending_approval"
+    assert rejected.status_code == 200
+    assert stored(client, approval_id).state.value == "rejected"
 
 
 @contextmanager

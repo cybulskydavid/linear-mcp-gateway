@@ -335,12 +335,14 @@ organization account. The queue lists what is waiting, a page at a time. Its fir
 two more lists, each with pages of its own: the approvals not carried out yet, which can be
 withdrawn, and the operations whose outcome nobody knows. A proposal's page shows its exact text and
 the team the issue would be created in, and the operator approves or rejects it with a
-justification. The text holds nothing the page cannot show: the gateway refuses control and
-private-use characters, characters that reorder text, and characters that display nothing, except
-where writing uses them, such as a variation selector in an emoji or a joiner in Persian. A
-proposal stored before that rule shows each character it refuses as its code point, marked. The
-page then shows the result in Linear, or why there is none. If the outcome is unknown, the same
-page settles it.
+justification. The gateway refuses text with control and private-use characters, characters
+that reorder text, and characters that display nothing, except where writing uses them, such as a
+variation selector in an emoji or a joiner in Persian. A code point Unicode had not assigned in the
+gateway's version still passes, and a page shows it as the browser's fonts do, usually an empty
+box. A proposal stored before that rule shows each character it refuses as its code point, marked,
+and can be rejected but not approved; an approval of one given before is not carried out. The page
+then shows the result in Linear, or why there is none. If the outcome is unknown, the same page
+settles it.
 
 Nobody has to watch the queue: with a webhook configured, the gateway
 [tells whoever is on call](#notifying-the-on-call-operator) when a proposal is waiting.
@@ -378,7 +380,8 @@ such attempt is in the audit trail as `not_sent`, with the reason. Any other fai
 outcome `unknown`, and an operator reconciles it.
 
 An approval is refused, with the reason, if the gateway would not carry it out: it was proposed for
-another team than this gateway now serves. A rejection is always possible.
+another team than this gateway now serves, or it holds text the gateway now refuses from agents,
+stored before a rule refused it. A rejection is always possible.
 
 **When Linear's rate limit is reached,** the approval stands and the trail says `not_sent`. No
 replica calls Linear to create an issue before the time it asked for has passed, or a minute if it

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.errors import (
+    NoLongerAccepted,
     NotSentCredentialRefused,
     NotSentRateLimited,
     NotServed,
@@ -233,8 +234,11 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         if self.is_own_proposal(proposal, approver_id):
             return OwnProposal()
         kind = self.execution.kind
-        if not is_served(stored_request(proposal, kind), kind.served_target):
+        request = stored_request(proposal, kind)
+        if not is_served(request, kind.served_target):
             return NotServed(kind.describe_target(kind.served_target))
+        if not kind.accepted(request):
+            return NoLongerAccepted()
         return None
 
     def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:

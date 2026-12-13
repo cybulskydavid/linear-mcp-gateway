@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from proxy.core import audit
 from proxy.core.audit import record_event
 from proxy.core.errors import (
+    NoLongerAccepted,
     NotSent,
     NotSentCredentialRefused,
     NotSentRateLimited,
@@ -186,13 +187,17 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         Linear is sent the request as it was stored, which is what the operator approved: an
         agent's retry only matched it by hash, and the gateway's own pass has nothing else. Nothing
         is rebuilt from it, so a request stored before the agent's contract changed is carried out
-        as it was approved.
+        as it was approved. One that holds what the rules for an agent's request refuse today is
+        not carried out at all, whoever approved it: an approval given before those rules was
+        given on pages that did not mark what they refuse.
 
         The claim is committed before the external call, so at most one execution per key ever
         reaches the integration, and a crash during the call leaves the claim to say so. The kind is
         made ready first: a credential it cannot obtain leaves the operation approved, not claimed.
         """
         approved = stored_request(proposal, self._kind)
+        if not self._kind.accepted(approved):
+            raise NoLongerAccepted()
         waits_for = self._waits_for()
         if waits_for is not None:
             raise waits_for(self._kind.integration_name)
@@ -389,7 +394,8 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             return unreachable
         except OperationConflict as conflict:
             # Another execution claimed it first, or its outcome is now unknown: either way the
-            # stored state says so, and this pass has nothing left to do.
+            # stored state says so, and this pass has nothing left to do. Or it holds what the rules
+            # refuse today, and stays approved until it is withdrawn or expires.
             _logger.info(
                 "An approval was not carried out by this pass approval_request_id=%s reason=%s",
                 approval_request_id,
