@@ -668,6 +668,12 @@ its backups and the spans in the collector for the period your use requires: und
 26 of the AI Act, at least six months, unless other law says otherwise. The spans carry operators'
 justifications, so the collector's store is held like the database.
 
+Until 2.0.0 nothing keeps sensitive data out of the trail: search queries, proposals, justifications
+and the names operators sign in with are kept as they were sent, and cannot be erased from it later
+([Known gaps](architecture.md#known-gaps)). Ask the agents' owners and the operators to leave
+personal data and secrets out of them, and keep the database, its backups and the collector as
+private as what they hold.
+
 **Watch what the agents do.** Notifications say what waits on an operator. [Measure the
 decisions](#measure-the-decisions) shows how often operators turn proposals down and how long they
 take. `GET /trace/{run_id}` gives one run's trail. A rise in rejections is the first sign that an
