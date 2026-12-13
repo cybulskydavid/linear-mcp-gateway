@@ -448,22 +448,22 @@ released, and reconciliation.
 - The request is stored and hashed with its priority on Linear's scale, as Linear is sent it, so a
   priority named `high` is the same operation as one proposed as `2` before the names were offered.
 - **A source case is answered by one operation.** Every creation names the case it answers in the
-  system that reported it, as `source` (`system`, `case_id`). Each case is bound to the
-  operation first proposed for it: one row in `source_cases`, scoped like an operation key to the
-  caller and the team. While that operation can still execute, or already has, a
-  proposal from any other run for the same case is not made. The caller gets `existing_case`,
-  which points at the bound operation, its state, and its issue once it exists. The check and
-  the binding share one write transaction, so two runs racing on a case bind it once, on one
-  replica or two. A proposal that expired before it executed, decided or not, authorizes nothing
-  and releases the case. The transaction that binds the case to a new proposal also sets the
-  earlier one aside, to `past_proposals`, where no claim finds it. That does not rest on the
-  clock: one set back, or a replica of an earlier gateway judging by its own during an upgrade,
-  would take an expired approval for valid again. Anything that reached `executing` keeps the
-  case, because only an operator can say whether it created the issue. A rejection keeps it as
-  well: the operator decided the case, and its next alert returns that
-  decision and its reason rather than asking again. An operation closed without an issue lets the
-  case go, because the case still needs one. The source is part of the request hash, so a
-  decision covers the case it was made for.
+  system that reported it, as `source` (`system`, `case_id`). Each case is bound to the operation
+  first proposed for it: one row in `source_cases`, scoped like an operation key to the caller and
+  the team. While that operation can still execute, or already has, a proposal from any other run
+  for the same case is not made. The caller gets `existing_case`, which points at the bound
+  operation, its state, and its issue once it exists. The check and the binding share one write
+  transaction, so two runs racing on a case bind it once, on one replica or two. A proposal that
+  expired before it executed, decided or not, authorizes nothing and releases the case. So does one
+  stored before a rule that refuses part of its request now, which can be neither approved nor
+  carried out. The transaction that binds the case to a new proposal also sets the earlier one
+  aside, to `past_proposals`, where no claim finds it. That does not rest on the clock: one set
+  back, or a replica of an earlier gateway judging by its own during an upgrade, would take an
+  expired approval for valid again. Anything that reached `executing` keeps the case, because only
+  an operator can say whether it created the issue. A rejection keeps it as well: the operator
+  decided the case, and its next alert returns that decision and its reason rather than asking
+  again. An operation closed without an issue lets the case go, because the case still needs one.
+  The source is part of the request hash, so a decision covers the case it was made for.
 - The execution claim is committed before the external call, without holding a transaction across
   network I/O. Only the winning claimant may invoke the adapter. This is **at-most-once dispatch per
   persisted key, not exactly-once**.

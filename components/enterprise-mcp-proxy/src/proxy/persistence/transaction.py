@@ -122,10 +122,11 @@ class StoreTransaction:
     def retire_unclaimed(self, idempotency_key: str) -> None:
         """Set aside the proposal or approval under this key, if nothing has claimed it.
 
-        For one whose source case another proposal takes over in this transaction. It lapsed by
-        this transaction's reading of the clock, but a replica whose transaction read an earlier
-        moment could still find it open, and approve or claim it. Moved where nothing decides or
-        executes from, it never is, whatever any clock says.
+        For one whose source case another proposal takes over in this transaction: one that
+        lapsed by this transaction's reading of the clock, which a replica whose transaction read
+        an earlier moment could still find open, and approve or claim; or one that holds what a
+        rule refuses now. Moved where nothing decides or executes from, it never is, whatever any
+        clock says.
         """
         self._set_aside(f"{_CLAIMABLE} AND idempotency_key = :key", {"key": idempotency_key})
 

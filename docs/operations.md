@@ -330,19 +330,20 @@ stores a proposal and returns `status: input_required`, with an `approval_reques
 `expires_at`. A client that supports URL-mode elicitation receives the same pause as a link instead.
 Nothing has been created at this point.
 
-**Deciding.** An operator opens `<MCP_PUBLIC_BASE_URL>/operator` in a browser and signs in with their
-organization account. The queue lists what is waiting, a page at a time. Its first page also starts
-two more lists, each with pages of its own: the approvals not carried out yet, which can be
+**Deciding.** An operator opens `<MCP_PUBLIC_BASE_URL>/operator` in a browser and signs in with
+their organization account. The queue lists what is waiting, a page at a time. Its first page also
+starts two more lists, each with pages of its own: the approvals not carried out yet, which can be
 withdrawn, and the operations whose outcome nobody knows. A proposal's page shows its exact text and
 the team the issue would be created in, and the operator approves or rejects it with a
-justification. The gateway refuses text with control and private-use characters, characters
-that reorder text, and characters that display nothing, except where writing uses them, such as a
+justification. The gateway refuses text with control and private-use characters, characters that
+reorder text, and characters that display nothing, except where writing uses them, such as a
 variation selector in an emoji or a joiner in Persian. A code point Unicode had not assigned in the
-gateway's version still passes, and a page shows it as the browser's fonts do, usually an empty
-box. A proposal stored before that rule shows each character it refuses as its code point, marked,
-and can be rejected but not approved; an approval of one given before is not carried out. The page
-then shows the result in Linear, or why there is none. If the outcome is unknown, the same page
-settles it.
+gateway's version still passes, and a page shows it as the browser's fonts do, usually an empty box.
+A proposal stored before that rule shows each character it refuses as its code point, marked, and
+can be rejected but not approved; an approval of one given before is not carried out. A proposal for
+its source case without those characters takes the case over, as from an expired proposal; rejecting
+the old one closes the case, as any rejection does. The page then shows the result in Linear, or why
+there is none. If the outcome is unknown, the same page settles it.
 
 Nobody has to watch the queue: with a webhook configured, the gateway
 [tells whoever is on call](#notifying-the-on-call-operator) when a proposal is waiting.

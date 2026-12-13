@@ -70,6 +70,30 @@ _UNSHOWABLE = _one_of(
 # A variation selector chooses how the character before it is drawn.
 _VARIATION_SELECTORS = _ranges("180B-180D 180F FE00-FE0F E0100-E01EF")
 _ZWNJ, _ZWJ, _MONGOLIAN_VOWEL_SEPARATOR = "\u200c", "\u200d", "\u180e"
+# The pictographs: Unicode 18.0's Extended_Pictographic, as emoji-data.txt lists it. A zero-width
+# joiner between two makes them one emoji, by rule GB11 of Unicode's text segmentation (UAX #29).
+# Every emoji Unicode 15.0 and 18.0 list has nothing between the first and the joiner but U+FE0F or
+# a skin tone. Unicode 18.0 took symbols no emoji uses out of the property, such as chess and
+# playing-card symbols: it holds 2,830 code points of the 3,537 it held in 15.0.
+_PICTOGRAPHS = _ranges("""
+    00A9 00AE 203C 2049 2122 2139 2194-2199 21A9-21AA 231A-231B 2328 23CF 23E9-23F3 23F8-23FA 24C2
+    25AA-25AB 25B6 25C0 25FB-25FE 2600-2604 260E 2611 2614-2615 2618 261D 2620 2622-2623 2626 262A
+    262E-262F 2638-263A 2640 2642 2648-2653 265F-2660 2663 2665-2666 2668 267B 267E-267F 2692-2697
+    2699 269B-269C 26A0-26A1 26A7 26AA-26AB 26B0-26B1 26BD-26BE 26C4-26C5 26C8 26CE-26CF 26D1
+    26D3-26D4 26E9-26EA 26F0-26F5 26F7-26FA 26FD 2702 2705 2708-270D 270F 2712 2714 2716 271D 2721
+    2728 2733-2734 2744 2747 274C 274E 2753-2755 2757 2763-2764 2795-2797 27A1 27B0 27BF 2934-2935
+    2B05-2B07 2B1B-2B1C 2B50 2B55 3030 303D 3297 3299 1F004 1F02C-1F02F 1F094-1F09F 1F0AF-1F0B0
+    1F0C0 1F0CF-1F0D0 1F0F6-1F0FF 1F170-1F171 1F17E-1F17F 1F18E 1F191-1F19A 1F1AF-1F1E5 1F201-1F20F
+    1F21A 1F22F 1F232-1F23A 1F23C-1F23F 1F249-1F25F 1F266-1F321 1F324-1F393 1F396-1F397 1F399-1F39B
+    1F39E-1F3F0 1F3F3-1F3F5 1F3F7-1F3FA 1F400-1F4FD 1F4FF-1F53D 1F549-1F54E 1F550-1F567 1F56F-1F570
+    1F573-1F57A 1F587 1F58A-1F58D 1F590 1F595-1F596 1F5A4-1F5A5 1F5A8 1F5B1-1F5B2 1F5BC 1F5C2-1F5C4
+    1F5D1-1F5D3 1F5DC-1F5DE 1F5E1 1F5E3 1F5E8 1F5EF 1F5F3 1F5FA-1F64F 1F680-1F6C5 1F6CB-1F6D2
+    1F6D5-1F6E5 1F6E9 1F6EB-1F6F0 1F6F3-1F6FF 1F7DC-1F7F0 1F80C-1F80F 1F848-1F84F 1F85A-1F85F
+    1F888-1F88F 1F8AE-1F8AF 1F8BC-1F8BF 1F8C2-1F8CF 1F8D9-1F8FF 1F90C-1F93A 1F93C-1F945 1F947-1F9FF
+    1FA58-1FA5F 1FA6E-1FAFF 1FC00-1FFFD
+""")
+# The skin tones, Unicode's Emoji_Modifier characters, the same from 15.0 to 18.0.
+_SKIN_TONES = _ranges("1F3FB-1F3FF")
 # The marks right-to-left text is written with: LRM, RLM and ALM.
 _MARKS = frozenset("\u200e\u200f\u061c")
 _STRONG = frozenset(("L", "R", "AL"))
@@ -158,6 +182,15 @@ def _varies(text: str, at: int) -> bool:
     )
 
 
+def _after_a_pictograph(text: str, at: int) -> bool:
+    """Whether a pictograph stands before `at`, with nothing between them but its emoji
+    presentation selector or a skin tone."""
+    base = at - 1
+    while base >= 0 and (text[base] == "\ufe0f" or _within(text[base], _SKIN_TONES)):
+        base -= 1
+    return base >= 0 and _within(text[base], _PICTOGRAPHS)
+
+
 def _joins(text: str, at: int) -> bool:
     """Whether the joiner at `at` stands where writing uses it: beside a virama, whose conjunct it
     shapes; between letters of an Arabic-type script, whose joining it keeps or breaks, a ZWJ also
@@ -174,9 +207,7 @@ def _joins(text: str, at: int) -> bool:
         return all(arabic)
     if any(arabic):
         return True
-    if before == "\ufe0f" and at > 1:
-        before = text[at - 2]
-    return _category(before) in ("So", "Sk") and _category(after) == "So"
+    return after is not None and _within(after, _PICTOGRAPHS) and _after_a_pictograph(text, at)
 
 
 def _separates(text: str, at: int) -> bool:

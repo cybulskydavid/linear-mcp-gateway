@@ -131,8 +131,9 @@ def test_text_stored_before_a_rule_refused_it_can_be_rejected_but_not_approved(
     gateway before the rule that refuses it stored it. Opens its page, approves it there, then
     rejects it.
 
-    Checks the page says why it cannot be approved and offers only the rejection, the approval is
-    refused as a conflict that leaves the proposal waiting, and the rejection is recorded.
+    Checks the page says why it cannot be approved, that a proposal without that text takes its
+    source case over while a rejection closes the case, and offers only the rejection; the approval
+    is refused as a conflict that leaves the proposal waiting, and the rejection is recorded.
     """
     approval_id = propose(client)
     assert (
@@ -148,13 +149,14 @@ def test_text_stored_before_a_rule_refused_it_can_be_rejected_but_not_approved(
         == 1
     )
     refusal = "now refuses from agents, so it can be neither approved nor carried out"
+    advice = "without that text takes the case over; a rejection of this one closes the case"
     sign_in(client)
     page = client.get(f"/operator/proposals/{approval_id}").text
     approved = decide(client, approval_id)
     waiting = stored(client, approval_id).state.value
     rejected = decide(client, approval_id, reject=True)
 
-    assert refusal in page and "<mark>[U+200B]</mark>" in page
+    assert refusal in page and advice in page and "<mark>[U+200B]</mark>" in page
     assert 'value="approve"' not in page and 'value="reject"' in page
     assert approved.status_code == 409 and refusal in approved.text
     assert waiting == "pending_approval"
