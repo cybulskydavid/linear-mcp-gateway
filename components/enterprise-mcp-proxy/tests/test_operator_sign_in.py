@@ -76,6 +76,46 @@ def test_an_approval_whose_stored_title_is_not_text_is_listed_as_one_that_cannot
     assert "cannot be read" in client.get(f"/operator/proposals/{approval_id}").text
 
 
+@pytest.mark.named_runs
+def test_text_stored_before_a_rule_refused_it_is_shown_with_what_it_hides(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation, then stores tag characters in its title, and a variation selector after
+    a letter and a private-use character in its description, as a gateway before the rule that
+    refuses them stored them. Reads the queue and the proposal's page, then approves it without
+    carrying it out and reads the list of approvals not carried out.
+
+    Checks each of those characters is shown as its code point, marked, where it stands in the
+    text, on every page that shows the text.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || jsonb_build_object("
+            "'title', CAST(:title AS text), 'description', CAST(:description AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            title="Checkout fails\U000e0068\U000e0069",
+            description="Update the READ\ufe00ME\ue000 now",
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    sign_in(client)
+    listed = rf'<a href="/operator/proposals/{re.escape(approval_id)}">(.*?)</a>'
+    title = "Checkout fails<mark>[U+E0068]</mark><mark>[U+E0069]</mark>"
+
+    waiting = re.search(listed, client.get("/operator").text)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    approve_without_executing(tmp_path, approval_id)
+    not_carried_out = re.search(listed, client.get("/operator").text)
+
+    assert waiting is not None and waiting.group(1) == title
+    assert f"<p><strong>{title}</strong></p>" in page
+    assert "<pre>Update the READ<mark>[U+FE00]</mark>ME<mark>[U+E000]</mark> now</pre>" in page
+    assert not_carried_out is not None and not_carried_out.group(1) == title
+
+
 @contextmanager
 def _gateway(tmp_path: Path, realm: FakeKeycloak) -> Iterator[TestClient]:
     """An agent-authenticated client of a gateway whose operators sign in through `realm`."""

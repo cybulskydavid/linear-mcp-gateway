@@ -17,6 +17,7 @@ from mcp.types import INVALID_PARAMS
 from proxy.core.policy import load_policy
 from proxy.interfaces.mcp.caller import RUN_ID_META_KEY
 from proxy.interfaces.mcp.pause import APPROVAL_ID_META_KEY
+from proxy.shared.validation import READABLE_TEXT
 from support.gateway_helpers import (
     AGENT_ID,
     REFUSED_CREDENTIALS,
@@ -95,9 +96,10 @@ def test_tool_schemas_expose_constraints_and_annotations(client: TestClient) -> 
     """Validates the advertised input schemas with a JSON Schema validator.
 
     Checks the run id constraint and that a policy read may start a run without one, the search
-    limit bounds, the priority and title limits, that a creation must name its source case, that
-    a client-supplied approver id is rejected, that the `ctx` parameter is hidden, and that the
-    read-only, destructive and idempotent hints match each tool.
+    limit bounds, the priority and title limits, that the query, the title and the description
+    say what readable text is, that a creation must name its source case, that a client-supplied
+    approver id is rejected, that the `ctx` parameter is hidden, and that the read-only,
+    destructive and idempotent hints match each tool.
     """
     tools = {tool["name"]: tool for tool in rpc(client, "tools/list", {})["tools"]}
     policy = tools["read_policy"]["inputSchema"]
@@ -108,9 +110,12 @@ def test_tool_schemas_expose_constraints_and_annotations(client: TestClient) -> 
     search = tools["search_linear_issues"]["inputSchema"]
     assert search["properties"]["limit"]["minimum"] == 1
     assert search["properties"]["limit"]["maximum"] == 20
+    assert search["properties"]["query"]["description"] == READABLE_TEXT
     creation = tools["create_linear_issue"]["inputSchema"]
     assert creation["properties"]["priority"]["enum"] == ["urgent", "high", "medium", "low"]
     assert creation["properties"]["title"]["maxLength"] == 140
+    assert creation["properties"]["title"]["description"] == f"One line. {READABLE_TEXT}"
+    assert creation["properties"]["description"]["description"] == READABLE_TEXT
     # At-most-once holds per operation key, so the caller is not offered one to choose.
     assert "idempotency_key" not in creation["properties"]
     proposal = {

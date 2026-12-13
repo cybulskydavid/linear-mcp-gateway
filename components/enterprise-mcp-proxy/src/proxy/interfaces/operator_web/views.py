@@ -1,7 +1,8 @@
 """The HTML of the operator's pages: functions of what is shown, which read and change nothing.
 
 Server-rendered with no script. Every value shown is escaped, because titles and descriptions are
-the agent's text. What a page shows of one kind of operation, such as what it asks for and what it
+the agent's text, and the agent's text shows each character the rules for readable text refuse
+as its code point. What a page shows of one kind of operation, such as what it asks for and what it
 made, comes from that kind's pages (`kinds`).
 """
 
@@ -21,6 +22,7 @@ from proxy.core.settlement import ReconciliationOutcome
 from proxy.identity.oidc import OperatorPrincipal
 from proxy.operations.create_linear_issue.models import PendingProposalsResponse
 from proxy.persistence import StoredOperation, Unfinished
+from proxy.shared.validation import refused_at
 
 BACK_TO_QUEUE = '<p><a href="/operator">Back to the queue</a></p>'
 _HEADERS = {
@@ -107,6 +109,17 @@ def redirect(location: str) -> Response:
     return RedirectResponse(location, status_code=303, headers=_HEADERS)
 
 
+def shown(text: str) -> str:
+    """An agent's text, escaped, with each character the rules for readable text refuse shown as
+    its code point: text stored before a rule refused it is seen in full, and what it would send
+    with it."""
+    refused = set(refused_at(text))
+    return "".join(
+        f"<mark>[U+{ord(character):04X}]</mark>" if at in refused else escape(character)
+        for at, character in enumerate(text)
+    )
+
+
 def message(text: str) -> str:
     return f"<p>{escape(text)}</p>"
 
@@ -151,7 +164,7 @@ def queue(waiting: PendingProposalsResponse) -> str:
     """A page of the proposals waiting for a decision, with a link to the next one."""
     rows = "".join(
         "<tr>"
-        f'<td><a href="{_proposal_path(p.approval_request_id)}">{escape(p.title)}</a></td>'
+        f'<td><a href="{_proposal_path(p.approval_request_id)}">{shown(p.title)}</a></td>'
         f"<td>{escape(p.priority)}</td>"
         f"<td>{escape(case(p.source))}</td>"
         f"<td>{escape(p.expires_at.isoformat())}</td>"
@@ -192,7 +205,7 @@ def unfinished(
     column = column.format(reached=reached)
     rows = "".join(
         f'<tr><td><a href="{_proposal_path(str(o.approval_request_id))}">'
-        f"{escape(label if label is not None else '(cannot be read)')}</a></td>"
+        f"{shown(label) if label is not None else '(cannot be read)'}</a></td>"
         f"<td>{escape(o.status)}</td>"
         f"<td>{escape(str(o.expires_at if which == 'approved' else o.used_at))}</td></tr>"
         for o, label in operations
