@@ -478,15 +478,15 @@ def test_writes_from_two_replicas_run_one_at_a_time(tmp_path: Path) -> None:
 
 
 @pytest.mark.named_runs
-@pytest.mark.parametrize("statement", ["approve_proposal", "claim_execution"])
-def test_an_approval_that_expires_while_waiting_for_another_replica_takes_no_effect(
+@pytest.mark.parametrize("statement", ["approve_proposal", "reject_proposal", "claim_execution"])
+def test_a_proposal_that_expires_while_waiting_for_another_replica_is_neither_decided_nor_claimed(
     tmp_path: Path, statement: str
 ) -> None:
     """Holds a write transaction open on one store, as another replica would, while a second store
-    approves a proposal, or claims an approved one to carry it out, and has the proposal expire
-    while the second waits for the first.
+    approves or rejects a proposal, or claims an approved one to carry it out, and has the proposal
+    expire while the second waits for the first.
 
-    Checks the approval or the claim is refused and the proposal stays as it was: its expiry is
+    Checks the decision or the claim is refused and the proposal stays as it was: its expiry is
     judged when the statement runs, after the wait, not when its transaction began.
     """
     settings = gateway_settings(tmp_path)
@@ -506,9 +506,9 @@ def test_an_approval_that_expires_while_waiting_for_another_replica_takes_no_eff
         proposal = waiter.get_proposal(approval_id)
         assert proposal is not None
         arguments = (
-            {"approver_id": OPERATOR_ID, "justification": "Reviewed it"}
-            if statement == "approve_proposal"
-            else {"idempotency_key": proposal.idempotency_key, "caller_id": proposal.caller_id}
+            {"idempotency_key": proposal.idempotency_key, "caller_id": proposal.caller_id}
+            if statement == "claim_execution"
+            else {"approver_id": OPERATOR_ID, "justification": "Reviewed it"}
         )
         with ThreadPoolExecutor(max_workers=2) as pool:
             held = pool.submit(hold)
@@ -532,7 +532,8 @@ def test_an_approval_that_expires_while_waiting_for_another_replica_takes_no_eff
             finally:
                 release.set()
             held.result(10)
-            assert attempt.result(10) is False
+            # A rejection answers with the state it refused the proposal from, None for none.
+            assert attempt.result(10) is (None if statement == "reject_proposal" else False)
     finally:
         holder.close()
         waiter.close()
@@ -540,7 +541,7 @@ def test_an_approval_that_expires_while_waiting_for_another_replica_takes_no_eff
         settings,
         "SELECT state, used_at FROM operations WHERE approval_request_id = :approval_id",
         approval_id=approval_id,
-    ) == [("pending_approval" if statement == "approve_proposal" else "approved", None)]
+    ) == [("approved" if statement == "claim_execution" else "pending_approval", None)]
 
 
 def test_reads_in_a_snapshot_see_one_moment(tmp_path: Path) -> None:

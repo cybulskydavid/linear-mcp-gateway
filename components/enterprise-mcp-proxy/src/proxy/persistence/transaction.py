@@ -3,12 +3,12 @@
 Whether a proposal's time is up is judged by the database's clock, never by the replica's own: two
 replicas whose clocks differ would otherwise disagree about one proposal.
 
-A statement that decides whether an approval can still take effect, such as an operator's approval
-or the claim that carries one out, judges it when the statement runs, `statement_timestamp()`. A
-transaction waits for the write lock after it begins, and `now()` is when it began: an approval that
+A statement that decides a proposal, an operator's approval or rejection, or that claims an approval
+to carry it out, judges the proposal's expiry when the statement runs, `statement_timestamp()`. A
+transaction waits for the write lock after it begins, and `now()` is when it began: a proposal that
 expired during the wait would still look open. Everything else a transaction decides about expiry
 uses `now()`, one moment, so those decisions agree with each other; if they take a proposal for open
-when it expired during the wait, such a statement refuses it.
+when it expired during the wait, the statement that decides it refuses it.
 """
 
 from __future__ import annotations
@@ -225,7 +225,7 @@ class StoreTransaction:
             "UPDATE operations SET approver_id = :approver, justification = :justification, "
             "rejected_at = :now, state = 'rejected' "
             "WHERE approval_request_id = :approval_id AND request_hash = :hash "
-            "AND expires_at > now() AND state IN ('pending_approval', 'approved') "
+            "AND expires_at > statement_timestamp() AND state IN ('pending_approval', 'approved') "
             "AND used_at IS NULL",
             {
                 "approver": approver_id,
