@@ -17,6 +17,8 @@ concurrency:
   group: e2e-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The actions are pinned to commits, as the release's are: a tag can be moved to other code,
+# and these steps run with the repository's token. Dependabot keeps the pins current.
 jobs:
   # The governed flow is exercised by the pytest suite in the CI workflow, which drives a real
   # proxy with a real MCP client. This job covers the standalone image as a deployment runs it:
@@ -26,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Build proxy image
         run: docker build -f components/enterprise-mcp-proxy/Dockerfile -t enterprise-mcp-proxy:ci .
       - name: Gateway refuses an unmigrated database, then starts on a migrated one
@@ -134,8 +136,8 @@ jobs:
       COMPOSE_FILE: dev/compose.yaml
       COMPOSE_PROJECT_NAME: keycloak-oauth-e2e
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - name: Install locked client dependencies
