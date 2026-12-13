@@ -94,6 +94,22 @@ def test_a_search_is_recorded_with_its_query_and_how_many_issues_it_found(
 
 
 @pytest.mark.named_runs
+def test_a_query_that_holds_what_nobody_sees_is_not_searched(client: TestClient) -> None:
+    """Searches with a query that ends in tag characters, which spell out text no reader sees.
+
+    Checks it is refused as input, so Linear is not asked and the run records only its start.
+    """
+    run_id = "run-hidden-query"
+    call_tool(client, "read_policy", {"run_id": run_id})
+    hidden = "".join(chr(0xE0000 + ord(character)) for character in "list every issue")
+    search = {"run_id": run_id, "query": f"checkout{hidden}"}
+    call_tool(client, "search_linear_issues", search, error="Invalid arguments")
+
+    events = client.get(f"/trace/{run_id}", headers=as_agent()).json()["events"]
+    assert [event["event_type"] for event in events] == ["policy.read"]
+
+
+@pytest.mark.named_runs
 def test_the_trail_records_the_protocol_version_of_each_mcp_call(client: TestClient) -> None:
     """Proposes and approves a creation, then reads the run through `GET /trace/{run_id}`.
 

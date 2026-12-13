@@ -55,8 +55,14 @@ deployment of an earlier build stops every replica, and then:
   served.
 - **Text an operator could read differently from what is sent is refused.** Titles,
   descriptions, justifications and search queries may not hold bidirectional embeddings,
-  overrides or isolates; text made only of Hangul fillers or blank Braille patterns counts as
-  empty; a title is one line. A retried call whose text breaks these rules is refused as input.
+  overrides or isolates, nor the characters Unicode says display nothing, such as tag characters,
+  zero-width spaces, soft hyphens, byte order marks and Hangul fillers. Of those, only the
+  joiners (U+200C, U+200D), the right-to-left marks (U+200E, U+200F, U+061C) and one variation
+  selector right after a visible character are kept, so emoji and the scripts that need them
+  still pass; the flags of England, Scotland and Wales, written with tag characters, do not. Text
+  made only of blank Braille patterns counts as empty; a title is one line. A retried call whose
+  text breaks these rules is refused as input, and an operator whose justification does is told
+  what to do.
 - **Logger names follow the packages.** A filter on one of these needs the new name:
 
   | Before | Now |

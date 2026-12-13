@@ -732,7 +732,7 @@ the consolidated text of 27 July 2026).
 |---|---|---|
 | Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
 | Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and the database role it runs as can only add to it. Triggers also refuse a change of rows by the schema's owner, who can still disable them on purpose or alter the tables. | The retention period, backups, where the spans are kept, and who owns the database or is a superuser. |
-| Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
+| Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. The page shows all the text that would be sent: text with characters that display nothing or that reorder it is refused. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
 | Article 14(4)(e): intervene, or interrupt the system with a stop button or a similar procedure | No switch in the gateway: an agent can change nothing without a person's approval of that operation. | Withdrawing an agent's client in the identity provider, or stopping the gateway. |
 | Article 26(2): assign oversight to people with the competence, training and authority it needs | An operator role in the identity provider, which no agent's token may carry. Until 2.0.0 every operator may decide every operation. | Choosing those people and training them. |
 | Article 26(5): monitor operation, and suspend use if there is a risk | Notifications of what waits on an operator, the decision summary, the trace endpoint. | Monitoring, and suspending use. |
@@ -772,6 +772,10 @@ State them rather than let them be discovered.
   superuser. Who holds those is the deployer's.
 - **Every operator may decide every operation.** One operator role covers all of them. Roles per
   kind of operation are planned for 2.0.0.
+- **What writing needs of the characters that show nothing can still carry data.** The gateway
+  keeps the zero-width joiners, the right-to-left marks and one variation selector after each
+  visible character, so a sequence of them can encode data an operator approving the text does
+  not see. Unlike tag characters, they spell no letters.
 - **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot
   change anything without a person's approval of that operation. Halting one is done in the
   identity provider.

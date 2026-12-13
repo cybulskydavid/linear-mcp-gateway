@@ -335,8 +335,10 @@ organization account. The queue lists what is waiting, a page at a time. Its fir
 two more lists, each with pages of its own: the approvals not carried out yet, which can be
 withdrawn, and the operations whose outcome nobody knows. A proposal's page shows its exact text and
 the team the issue would be created in, and the operator approves or rejects it with a
-justification. The page then shows the result in Linear, or why there is none. If the outcome is
-unknown, the same page settles it.
+justification. The text holds nothing the page cannot show: the gateway refuses text with
+characters that reorder it or that display nothing, but for the joiners, right-to-left marks and
+variation selectors writing needs. The page then shows the result in Linear, or why there is
+none. If the outcome is unknown, the same page settles it.
 
 Nobody has to watch the queue: with a webhook configured, the gateway
 [tells whoever is on call](#notifying-the-on-call-operator) when a proposal is waiting.
