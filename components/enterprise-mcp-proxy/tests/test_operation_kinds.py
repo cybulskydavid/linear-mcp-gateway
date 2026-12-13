@@ -394,8 +394,13 @@ class _OtherKindsDecisions:
         self.asked.append(("queued", operation.approval_request_id))
         return _Ticket(ticket_for=operation.approval_request_id)
 
-    def reject(self, *, approval_request_id: str, **_: object) -> None:
+    def reject(self, *, approval_request_id: str, **_: object) -> str:
         self.asked.append(("reject", approval_request_id))
+        return "ticket rejected"
+
+    def outcome(self, operation: StoredOperation) -> str:
+        self.asked.append(("outcome", operation.approval_request_id))
+        return "ticket outcome"
 
     def approval_status(self, approval_request_id: str) -> str:
         self.asked.append(("status", approval_request_id))
@@ -426,8 +431,8 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
     operators' decisions together for both kinds.
 
     Checks the queue lists the three in the order they were proposed, each by its own kind; and
-    that a rejection and a status of the other kind's proposal reach that kind alone, and a
-    creation's status the creation's.
+    that a rejection and a status of the other kind's proposal reach that kind alone, the
+    rejection answered and named by it, and a creation's status the creation's.
     """
     first = propose(client, run_id="run-one")
     second = propose(client, run_id="run-two")
@@ -447,13 +452,14 @@ def test_two_kinds_share_one_queue_and_each_decides_its_own(
     )
 
     queue = decisions.pending_proposals(limit=50)
-    decisions.reject(
+    rejected = decisions.reject_routed(
         approval_request_id=second,
         decision=ApprovalDecision(request_hash="0" * 64, justification="Not to be filed."),
         approver_id=OPERATOR_ID,
     )
     status = decisions.approval_status(second)
 
+    assert rejected == Routed(ANOTHER_KIND, "ticket rejected")
     assert queue.proposals[1] == _Ticket(ticket_for=second)
     assert [queue.proposals[i].approval_request_id for i in (0, 2)] == [first, third]
     assert status == "ticket status"
@@ -470,8 +476,8 @@ def test_what_an_action_led_to_is_named_by_the_kind_that_acted(
     together for both kinds, and carries out, tells and settles through them.
 
     Checks each answer comes from the operation's own kind and is named by it: the other kind's
-    carrying out, status and settlement by the other kind, and the creation's status by the
-    creation. A page shows each answer by the kind it is named by.
+    carrying out, status, outcome of the operation as read, and settlement by the other kind, and
+    the creation's status by the creation. A page shows each answer by the kind it is named by.
     """
     first = propose(client, run_id="run-one")
     second = propose(client, run_id="run-two")
@@ -495,6 +501,7 @@ def test_what_an_action_led_to_is_named_by_the_kind_that_acted(
 
     carried = decisions.carry_out_routed(second)
     status = decisions.approval_status_routed(second)
+    told = decisions.outcome_routed(stored(client, second))
     settled = settlements.reconcile_routed(
         approval_request_id=second,
         decision=ReconciliationDecision(issue_id=None),
@@ -504,9 +511,10 @@ def test_what_an_action_led_to_is_named_by_the_kind_that_acted(
 
     assert carried == Routed(ANOTHER_KIND, "ticket carried out")
     assert status == Routed(ANOTHER_KIND, "ticket status")
+    assert told == Routed(ANOTHER_KIND, "ticket outcome")
     assert settled == Routed(ANOTHER_KIND, "ticket settled")
     assert own.kind == "create_linear_issue" and own.result.status == "pending_approval"
-    assert other.asked == [("carry_out", second), ("status", second)]
+    assert other.asked == [("carry_out", second), ("status", second), ("outcome", second)]
     assert settling.asked == [("reconcile", second)]
 
 
@@ -965,6 +973,56 @@ def test_what_an_action_led_to_is_shown_without_reading_the_operation_once_it_is
 
     shows, state = _LED_TO[action]
     assert recorded == [action]
+    assert page.status_code == 200 and shows in page.text, page.text
+    assert stored(client, approval_id).state.value == state
+
+
+# The state a rejection or a closing leaves an operation in, and what its page shows of it.
+_DECIDED = {
+    "reject": ("rejected", "<p>State: <strong>rejected</strong></p>"),
+    "close": ("closed", "<p>State: <strong>closed</strong></p>"),
+}
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("action", list(_DECIDED))
+def test_a_rejection_or_a_closing_is_shown_as_its_own_transaction_left_it(
+    client: TestClient, tmp_path: Path, action: str
+) -> None:
+    """Rejects a proposal from its page, or loses Linear's answer to an approved one, claimed long
+    enough ago, and closes it. Reading the operation from the store fails once it is rejected or
+    closed.
+
+    Checks the page shows the state the action left, and the operation is left so. The action
+    reads what it led to inside the transaction that records it: a read after the commit could
+    report a failure for a decision that stands, and its retry would be refused.
+    """
+    approval_id = propose(client)
+    if action == "close":
+        with patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()):
+            decide(client, approval_id)
+        change_state(
+            gateway_settings(tmp_path),
+            "UPDATE operations SET used_at = '2026-01-01T00:00:00+00:00'",
+        )
+    state, shows = _DECIDED[action]
+    read = ProxyStore.get_proposal
+
+    def read_until_decided(self: Any, approval_request_id: str) -> StoredOperation | None:
+        operation = read(self, approval_request_id)
+        if operation is not None and operation.state.value == state:
+            raise RuntimeError("the operation was read after the transaction that decided it")
+        return operation
+
+    with (
+        patch.object(ProxyStore, "get_proposal", read_until_decided),
+        patch.object(MockLinearAdapter, "get_issue", linear_holding()),
+    ):
+        if action == "close":
+            page = close(client, approval_id)
+        else:
+            page = decide(client, approval_id, reject=True)
+
     assert page.status_code == 200 and shows in page.text, page.text
     assert stored(client, approval_id).state.value == state
 

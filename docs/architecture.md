@@ -73,7 +73,7 @@ The code is in packages, by what they are responsible for:
 
 | Package | Responsibility |
 |---|---|
-| `interfaces/` | the boundaries: MCP (`mcp/`: `server.py` authenticates, meters and redacts every call and puts the surface together, `caller.py` who is calling, `errors.py` how a refusal becomes an MCP error, `pause.py` the pause before a creation, and one module for each tool, resource and prompt under `tools/`, `resources/` and `prompts/`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
+| `interfaces/` | the boundaries: MCP (`mcp/`: `server.py` authenticates, meters and redacts every call and puts the surface together, `caller.py` who is calling, `errors.py` how a refusal becomes an MCP error, `pause.py` the pause before a creation, and one module for each tool, resource and prompt under `tools/`, `resources/` and `prompts/`), the agent's REST endpoints (`rest_api.py`), the bearer guard in front of both (`bearer.py`), how a refusal, or a request the routes cannot parse, becomes HTTP (`http_errors.py`), and the operator's pages (`operator_web/`: `session.py` who is asking, `views.py` what they see, `kinds/` what they show of each kind of operation, `actions.py` what they do) |
 | `operations/` | one package for each thing an agent asks of an integration: `create_linear_issue/`, a kind of operation the core carries out, reaches Linear through its adapter and translates its errors into the core's; `search_linear_issues/` searches Linear and records the search, changing nothing, and keeps the hold Linear's refusals put on agents' calls to it, with the failures that say why nothing was searched (`errors.py`). Each holds what an agent asks of it and gets (`models.py`) |
 | `core/` | the core, which speaks neither HTTP nor MCP: the parts an agent's requests reach, and its reads of the policy and the audit trail (`service.py`, which holds the parts `server.py` puts together), how a creation is proposed (`proposals.py`), decided (`decisions.py`), carried out (`execution.py`) and settled (`settlement.py`), what a kind of operation gives it (`kinds.py`, `integration_errors.py`), the hold an integration's refusal puts on agents' calls and approvals, which an operator's reconciliation and closing do not wait for (`integration_errors.py`), the runs it starts (`runs.py`), the policy, the rate limit, the pilot's measures and the audit events, and the failures its rules define (`errors.py`) |
 | `identity/` | who is calling: how an agent's token is checked (`auth.py`), how the provider vouches for an operator (`oidc.py`), and how both are named (`persons.py`), and the failures of telling who is calling (`errors.py`) |
@@ -596,10 +596,22 @@ A missing or invalid access token is `401` with a `WWW-Authenticate: Bearer` cha
 on the MCP mount alike. An operator page without a session sends the browser to sign in, and a
 form without the session's own token is `403`.
 
+A request whose parameters do not parse, on REST or the operator's pages, is `422` in FastAPI's
+shape: for each parameter its place, the check it failed and a message. It never repeats what was
+sent: FastAPI's own answer would, in `input` and `ctx`, and some of Pydantic's messages quote the
+value. Every message is the gateway's own, from a fixed list by the check's type, and holds at
+most a limit the route declares, when it is a number; a check not on the list gets a general
+message. A place stops before its first part the route does not declare, since a field a model
+forbids or a key of a mapping is named by the caller. On the MCP mount, a tool's invalid arguments
+get one fixed message (`interfaces/mcp/errors.py`).
+
 The operator's pages act through `OperatorActions`. A decision is
 recorded on the shared thread pool, and only then does carrying it out wait for one of the eight
 places among the calls that can reach Linear. An agent's creation is split the same way: proposing
 only needs the database. Slow searches can delay an issue, never a proposal or a decision.
+A rejection and a closing read the operation they leave inside the transaction that records them,
+and the page shows that: no read after the commit can fail, report a failure for a decision that
+stands, and leave its retry refused as already decided.
 
 Every tool call spends one unit of its caller's budget before any handler runs, as the
 specification requires of a server: `MCP_TOOL_CALLS_PER_MINUTE` calls (60 by default) in a burst,

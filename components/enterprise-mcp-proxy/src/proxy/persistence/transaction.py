@@ -17,6 +17,7 @@ from sqlalchemy import Connection, text
 from proxy.persistence.records import (
     OPERATION_COLUMNS,
     PAST_EXPIRY,
+    PROPOSAL_BY_APPROVAL_ID,
     OperationState,
     SourceCaseKey,
     StoredOperation,
@@ -293,6 +294,16 @@ class StoreTransaction:
             },
         )
         return result.rowcount == 1
+
+    def get_proposal(self, approval_request_id: str) -> StoredOperation | None:
+        """The proposal under this approval id as this transaction sees it, its own writes
+        included."""
+        row = (
+            self._run(PROPOSAL_BY_APPROVAL_ID, {"approval_id": approval_request_id})
+            .mappings()
+            .first()
+        )
+        return StoredOperation.from_row(row) if row else None
 
     def state_of(self, idempotency_key: str) -> OperationState | None:
         """The operation's state as this transaction reads it, or None if there is none."""

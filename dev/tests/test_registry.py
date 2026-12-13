@@ -22,9 +22,17 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".github/scripts/registry.py"
+IMAGE = "application/vnd.oci.image.manifest.v1+json"
+DOCKER_IMAGE = "application/vnd.docker.distribution.manifest.v2+json"
 INDEX = "application/vnd.oci.image.index.v1+json"
-MANIFEST = b'{"schemaVersion":2,"mediaType":"' + INDEX.encode() + b'","manifests":[]}'
-OTHER = MANIFEST[:-1] + b',"annotations":{"other":"image"}}'
+
+
+def _of(media_type: str, rest: bytes) -> bytes:
+    return b'{"schemaVersion":2,"mediaType":"' + media_type.encode() + b'",' + rest + b"}"
+
+
+MANIFEST = _of(IMAGE, b'"config":{},"layers":[]')
+OTHER = _of(IMAGE, b'"config":{},"layers":[],"annotations":{"other":"image"}')
 TOKEN = "granted"
 
 
@@ -111,7 +119,7 @@ class FakeRegistry(BaseHTTPRequestHandler):
             self._answer(HTTPStatus.NOT_FOUND)
             return
         body = OTHER if self.fake.misdirect else self.fake.manifests[digest]
-        headers = {"Content-Type": INDEX, "Docker-Content-Digest": digest}
+        headers = {"Content-Type": json.loads(body)["mediaType"], "Docker-Content-Digest": digest}
         length = len(body) + 1 if self.fake.truncate else len(body)
         self._answer(HTTPStatus.OK, headers, body if send_body else b"", length)
 
@@ -268,18 +276,36 @@ def test_the_command_prints_nothing_for_a_missing_tag_and_fails_on_an_error(
     assert printed.err.startswith("::error::")
 
 
+@pytest.mark.parametrize("media_type", [IMAGE, DOCKER_IMAGE])
 def test_promote_gives_the_attested_manifest_the_tag_byte_for_byte(
-    registry: ModuleType, fake: Fake
+    registry: ModuleType, fake: Fake, media_type: str
 ) -> None:
-    """Promotes a candidate's digest to a version and checks the registry holds the same bytes."""
+    """Promotes an image's digest, OCI's or Docker's, to a version.
+
+    Checks the registry holds the same bytes under the version, of the same type.
+    """
     fake.challenge = True
-    digest = fake.hold(MANIFEST, "candidate")
+    digest = fake.hold(_of(media_type, b'"config":{},"layers":[]'), "candidate")
 
     registry.promote(_image(fake), digest, "1.0.0")
 
     assert fake.tags["1.0.0"] == digest
-    assert fake.puts == [("1.0.0", INDEX)]
+    assert fake.puts == [("1.0.0", media_type)]
     assert fake.scopes == ["repository:o/i:pull,push"]
+
+
+def test_promote_refuses_an_index(registry: ModuleType, fake: Fake) -> None:
+    """Promotes the digest of an index, as BuildKit makes to carry its provenance by default.
+
+    Checks it is refused, naming the type, and that the version gets no tag.
+    """
+    digest = fake.hold(_of(INDEX, b'"manifests":[]'), "candidate")
+
+    with pytest.raises(registry.RegistryError, match=r"index\.v1\+json, not one image's manifest"):
+        registry.promote(_image(fake), digest, "1.0.0")
+
+    assert fake.puts == []
+    assert "1.0.0" not in fake.tags
 
 
 def test_promote_leaves_a_tag_that_already_names_the_image(
