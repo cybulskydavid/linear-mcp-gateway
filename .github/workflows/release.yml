@@ -64,7 +64,11 @@ jobs:
         run: |
           version="$(python3 -c "$READ_VERSION" "$PYPROJECT")"
           candidate="${IMAGE}:candidate-${GITHUB_SHA}"
-          docker build -f components/enterprise-mcp-proxy/Dockerfile \
+          # One image manifest, whose config holds the labels. By default BuildKit wraps the image
+          # in an index beside an unsigned provenance manifest of its own, and GHCR, finding no
+          # source on the index, refuses to create the package for this repository's token. The
+          # provenance that counts is the signed attestation below.
+          docker build --provenance=false -f components/enterprise-mcp-proxy/Dockerfile \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=${version}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
