@@ -8,7 +8,9 @@
     registry.py promote IMAGE DIGEST TAG
         Puts the manifest stored under DIGEST under TAG as well, byte for byte, so that TAG names
         the very image that was attested, and reads TAG back to check it. Refuses when TAG already
-        names another manifest.
+        names another manifest, and a manifest that is not one image's: GHCR links a package to
+        its repository by the image's labels, and an index, such as the one BuildKit makes to
+        carry its own provenance beside the image, has none.
 
 IMAGE is `host/name`, such as `ghcr.io/owner/image`. The registry is reached over HTTPS, or over
 plain HTTP on the loopback address, as Docker does. When the registry asks for a token, the script
@@ -40,6 +42,10 @@ MANIFEST_TYPES = ", ".join(
         "application/vnd.docker.distribution.manifest.list.v2+json",
         "application/vnd.docker.distribution.manifest.v2+json",
     )
+)
+IMAGE_MANIFESTS = (
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
 )
 LOOPBACK = ("localhost", "127.0.0.1")
 TIMEOUT_SECONDS = 30
@@ -177,6 +183,11 @@ def promote(image: str, attested: str, tag: str) -> None:
     if f"sha256:{hashlib.sha256(source.body).hexdigest()}" != attested:
         raise RegistryError(f"{image}@{attested}: the registry sent a manifest of another digest")
     content_type = source.headers.get("Content-Type", "")
+    if content_type not in IMAGE_MANIFESTS:
+        raise RegistryError(
+            f"{image}@{attested} is {content_type or 'of no type'}, not one image's manifest,"
+            " whose labels link the package to its repository"
+        )
     put = registry.manifest("PUT", tag, source.body, content_type)
     if put.status != HTTPStatus.CREATED:
         raise RegistryError(f"{image}:{tag}: the registry answered {put.status} to the tag")
