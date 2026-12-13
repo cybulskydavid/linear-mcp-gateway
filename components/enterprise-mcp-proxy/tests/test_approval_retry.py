@@ -10,7 +10,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +19,7 @@ from unittest.mock import patch
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError
 
 from proxy.core.decisions import ApprovalDecision
 from proxy.core.errors import NotSent, NotSentCredentialRefused, OperationConflict
@@ -59,6 +60,7 @@ from support.gateway_helpers import (
     proposal_payload,
     propose,
     stored,
+    until_a_writer_waits,
     wait_for_state,
 )
 from support.simulated_linear import CLIENT_ID, CLIENT_SECRET, SimulatedLinear, refused_credential
@@ -864,12 +866,39 @@ def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
     )
     assert operator_tried == [gateway]
     assert agent_tried == ([gateway, agent] if retry_asks else [gateway])
-    logged = f"Nothing was sent to Linear; the approval stands reason={reason} run_id=run-a key="
+    logged = f"Nothing was sent to Linear reason={reason} run_id=run-a key="
     assert caplog.messages.count(logged + key) == len(agent_tried)
 
 
+def _expire_once_a_writer_waits(
+    settings: ProxySettings, approval_id: str, held: threading.Event
+) -> None:
+    """Holds the write lock, as another replica would, until a transaction waits for it, then has
+    the approval expire, and lets go."""
+    store = gateway_store(settings)
+    try:
+        with store.transaction():
+            held.set()
+            until_a_writer_waits(store)
+            change_state(
+                settings,
+                "UPDATE operations SET expires_at = clock_timestamp() "
+                "WHERE approval_request_id = :approval_id",
+                approval_id=approval_id,
+            )
+    finally:
+        store.close()
+
+
 @pytest.mark.parametrize(
-    "settled_by", ["an operator", "another execution", "its expiry", "a new approval"]
+    "settled_by",
+    [
+        "an operator",
+        "another execution",
+        "its expiry",
+        "a new approval",
+        "its expiry while it waited for another replica",
+    ],
 )
 @pytest.mark.named_runs
 def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
@@ -877,14 +906,19 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
 ) -> None:
     """Has the agent repeat its call for an approved proposal while the adapter cannot obtain a
     token, and settles the approval while the adapter is being asked for one: an operator
-    withdraws it, another execution claims it, it expires, or it expires and the same request is
-    proposed and approved again, under the same key.
+    withdraws it, another execution claims it, it expires, it expires and the same request is
+    proposed and approved again, under the same key, or it expires once the attempt waits for
+    another replica's write.
 
     Checks the agent is told the operation changed rather than that the approval stands, that the
     audit trail records no attempt that sent nothing, and that the operation is as the settlement
     left it.
     """
-    service = gateway_service(gateway_settings(tmp_path))
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    pool = ThreadPoolExecutor(max_workers=1)
+    holding: list[Future[None]] = []
+    held = threading.Event()
     try:
         (approval_id,) = _proposals(service, "run-a")
         _approve(service, approval_id)
@@ -909,6 +943,11 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
                 expire_all_proposals(tmp_path)
                 (renewed,) = _proposals(service, "run-a")
                 approve_in_store(service.store, renewed)
+            elif settled_by == "its expiry while it waited for another replica":
+                holding.append(
+                    pool.submit(_expire_once_a_writer_waits, settings, approval_id, held)
+                )
+                assert held.wait(10)
             else:
                 with service.store.transaction() as transaction:
                     assert transaction.claim_execution(
@@ -924,9 +963,12 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
             pytest.raises(OperationConflict, match="changed during execution"),
         ):
             service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
+        for holder in holding:
+            holder.result(10)
         tried = _not_sent(service, "run-a")
         left = service.store.get_proposal(approval_id)
     finally:
+        pool.shutdown()
         service.store.close()
 
     assert tried == []
@@ -936,8 +978,60 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
         "another execution": "executing",
         "its expiry": "approved",
         "a new approval": "approved",
+        "its expiry while it waited for another replica": "approved",
     }
     assert left.state.value == states[settled_by]
+
+
+@pytest.mark.named_runs
+def test_an_attempt_whose_record_is_not_committed_is_not_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Approves a proposal, and has the agent repeat its call while the adapter cannot obtain a
+    token from Linear, with the database set to refuse to commit a transaction that records an
+    attempt as `not_sent`.
+
+    Checks the retry fails with the commit, that neither the trail nor the log tells of the
+    attempt, and that the operation stays approved and unclaimed.
+    """
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        change_state(
+            settings,
+            "CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql "
+            "AS $$ BEGIN RAISE EXCEPTION 'commit refused'; END $$",
+        )
+        change_state(
+            settings,
+            "CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON run_events "
+            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+            "WHEN (NEW.event_type = 'tool.create_linear_issue.not_sent') "
+            "EXECUTE FUNCTION refuse_commit()",
+        )
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()),
+            caplog.at_level(logging.WARNING, logger="proxy.core.execution"),
+            pytest.raises(DBAPIError, match="commit refused"),
+        ):
+            service.proposals.answer(
+                request=CreateLinearIssueRequest(
+                    **proposal_payload(
+                        run_id="run-a", approval={"approval_request_id": approval_id}
+                    )
+                ),
+                caller=CallerIdentity(user_id="agent"),
+            )
+        tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        service.store.close()
+
+    assert tried == []
+    assert [message for message in caplog.messages if message.startswith("Nothing was sent")] == []
+    assert left is not None and left.state.value == "approved" and left.used_at is None
 
 
 @pytest.mark.named_runs

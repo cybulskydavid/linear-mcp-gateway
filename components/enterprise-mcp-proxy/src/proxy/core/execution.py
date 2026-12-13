@@ -18,6 +18,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -353,7 +354,11 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         self, transaction: StoreTransaction, unreachable: NotSent, attempt: _Attempt
     ) -> None:
         """Record an attempt that sent nothing, under its key, with the reason and who made it, in a
-        transaction that finds or leaves its approval standing."""
+        transaction that finds or leaves its approval standing.
+
+        The log says so once that transaction has committed: a line for an event the database then
+        threw away would tell of an attempt the trail does not have.
+        """
         reason = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
         record_event(
             transaction,
@@ -363,12 +368,15 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             details={"idempotency_key": attempt.key, "reason": reason, "attempted_by": attempt.by},
             protocol_version=attempt.caller.protocol_version,
         )
-        _logger.warning(
-            "Nothing was sent to %s; the approval stands reason=%s run_id=%s key=%s",
-            self._kind.integration_name,
-            reason,
-            attempt.run_id,
-            attempt.key,
+        transaction.after_commit(
+            partial(
+                _logger.warning,
+                "Nothing was sent to %s reason=%s run_id=%s key=%s",
+                self._kind.integration_name,
+                reason,
+                attempt.run_id,
+                attempt.key,
+            )
         )
 
     def _sent_after_closing(

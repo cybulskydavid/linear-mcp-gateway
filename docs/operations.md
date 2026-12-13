@@ -373,11 +373,12 @@ obtain a token, the connection was refused or did not open in time, or Linear re
 credential, which it checks first. Each such attempt, the operator's at their approval, an agent's
 retry or the gateway's own, is in the audit trail as `not_sent`, with the reason (`not_reached`,
 `credential_refused` or `rate_limited`) and `attempted_by` (`agent` for an agent's retry, `gateway`
-otherwise, as `executed_by` is for an execution), and in the log. An attempt held back while a rate
-limit or a refused credential holds Linear records nothing, as it asked nobody; nor does a pass that
-finds Linear cannot be called, which logs it, or an attempt whose approval an operator or another
-execution settled while it waited, which is told the operation changed. Any other failure leaves
-the outcome `unknown`, and an operator reconciles it.
+otherwise, as `executed_by` is for an execution), and, once that is committed, in the log. An
+attempt held back while a rate limit or a refused credential holds Linear records nothing, as it
+asked nobody; nor does a pass that finds Linear cannot be called, which logs it, or an attempt whose
+approval an operator or another execution settled, or that expired, while it waited, which is told
+the operation changed. Any other failure leaves the outcome `unknown`, and an operator reconciles
+it.
 
 An approval is refused, with the reason, if the gateway would not carry it out: it was proposed for
 another team than this gateway now serves. A rejection is always possible.

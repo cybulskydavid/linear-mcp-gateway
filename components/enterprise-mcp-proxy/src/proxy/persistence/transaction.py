@@ -262,12 +262,16 @@ class StoreTransaction:
         request_hash: str,
         approval_request_id: str,
     ) -> bool:
-        """Whether the approval could still be claimed: the row `claim_execution` would update."""
+        """Whether the approval could still be claimed: the row `claim_execution` would update.
+
+        Its expiry is judged when this statement runs, not when the transaction began: the
+        transaction may have waited for another replica's write, and the approval expired then.
+        """
         found = self._run(
             "SELECT 1 FROM operations "
             "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
-            "AND caller_id = :caller AND request_hash = :hash AND expires_at > now() "
-            "AND state = 'approved'",
+            "AND caller_id = :caller AND request_hash = :hash "
+            "AND expires_at > statement_timestamp() AND state = 'approved'",
             {
                 "key": idempotency_key,
                 "approval_id": approval_request_id,
