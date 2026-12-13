@@ -136,8 +136,9 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 
 - **More integrations, Sentry first,** each as new kinds of operation on the same core.
 - **Operator roles per kind of operation, in 2.0.0.** Today one role decides everything.
-- **Redact sensitive data before it enters the audit trail, in 2.0.0.** Today the trail keeps
-  queries, proposals and justifications as they were sent, and nothing may change it.
+- **Keep sensitive data out of the audit trail's readable text, in 2.0.0.** Today the trail
+  keeps queries, proposals, justifications and operators' names as they were sent, and nothing may
+  change it.
 - **Retry an unknown outcome safely.** A real team refused a second creation with an id it already
   held, which would let the gateway resend one instead of waiting for an operator. Its schema still
   does not promise it.
