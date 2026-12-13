@@ -89,6 +89,12 @@ deployment of an earlier build stops every replica, and then:
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
+- **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or
+  the operator's pages, still gets FastAPI's `{"detail": [...]}` with each parameter's `type`,
+  `loc` and `msg`, but without `input` or `ctx`. Each `msg` is the gateway's own: a malformed
+  approval id is "Input should be a valid UUID", a page size above the largest "Input should be
+  less than or equal to 200", and a check the gateway has no text for "Input is not valid here".
+  A `loc` stops before a key the caller named, such as a field a model forbids.
 - **An operator's rejection or closing is shown as its own transaction left it.** Before, the page
   read the operation again once the decision was committed; a failure of that read reported an
   error for a decision that stood, and a retry was refused as already decided.
