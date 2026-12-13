@@ -21,7 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from proxy.core.decisions import ApprovalDecision
-from proxy.core.errors import NotSent, NotSentCredentialRefused
+from proxy.core.errors import NotSent, NotSentCredentialRefused, OperationConflict
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
@@ -46,6 +46,7 @@ from support.gateway_helpers import (
     change_state,
     create_issue,
     decide,
+    expire_all_proposals,
     gateway_app,
     gateway_client,
     gateway_service,
@@ -827,10 +828,10 @@ def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
     """Approves a proposal while the adapter cannot obtain a token from Linear, which shows
     before anything is claimed, then has the agent repeat its call.
 
-    Checks the operator's attempt is in the audit trail as `not_sent`, under the operation's key
-    and with the reason, and in the log; that the operation stays approved and unclaimed; and that
-    the agent's retry is recorded the same way, unless the refusal holds Linear back and the
-    gateway asked nobody.
+    Checks the operator's attempt is in the audit trail as `not_sent`, under the operation's key,
+    with the reason and as the gateway's, and in the log; that the operation stays approved and
+    unclaimed; and that the agent's retry is recorded the same way, as the agent's, unless the
+    refusal holds Linear back and the gateway asked nobody.
     """
     service = gateway_service(gateway_settings(tmp_path))
     try:
@@ -854,11 +855,77 @@ def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
 
     assert left is not None and left.state.value == "approved" and left.used_at is None
     key = left.idempotency_key
-    recorded = {"caller_id": "agent", "details": {"idempotency_key": key, "reason": reason}}
-    assert operator_tried == [recorded]
-    assert agent_tried == [recorded] * (2 if retry_asks else 1)
+    gateway, agent = (
+        {
+            "caller_id": "agent",
+            "details": {"idempotency_key": key, "reason": reason, "attempted_by": by},
+        }
+        for by in ("gateway", "agent")
+    )
+    assert operator_tried == [gateway]
+    assert agent_tried == ([gateway, agent] if retry_asks else [gateway])
     logged = f"Nothing was sent to Linear; the approval stands reason={reason} run_id=run-a key="
     assert caplog.messages.count(logged + key) == len(agent_tried)
+
+
+@pytest.mark.parametrize("settled_by", ["an operator", "another execution", "its expiry"])
+@pytest.mark.named_runs
+def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
+    tmp_path: Path, settled_by: str
+) -> None:
+    """Has the agent repeat its call for an approved proposal while the adapter cannot obtain a
+    token, and settles the approval while the adapter is being asked for one: an operator
+    withdraws it, another execution claims it, or it expires.
+
+    Checks the agent is told the operation changed rather than that the approval stands, that the
+    audit trail records no attempt that sent nothing, and that the operation is as the settlement
+    left it.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        approved = service.store.get_proposal(approval_id)
+        assert approved is not None
+        request = CreateLinearIssueRequest(
+            **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+        )
+
+        def settle_then_refuse() -> None:
+            if settled_by == "an operator":
+                service.decisions.reject(
+                    approval_request_id=approval_id,
+                    decision=ApprovalDecision(
+                        request_hash=approved.request_hash, justification="No longer needed"
+                    ),
+                    approver_id=OPERATOR_ID,
+                )
+            elif settled_by == "its expiry":
+                expire_all_proposals(tmp_path)
+            else:
+                with service.store.transaction() as transaction:
+                    assert transaction.claim_execution(
+                        idempotency_key=approved.idempotency_key,
+                        caller_id=approved.caller_id,
+                        request_hash=approved.request_hash,
+                        approval_request_id=approval_id,
+                    )
+            raise LinearUnavailable()
+
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=settle_then_refuse),
+            pytest.raises(OperationConflict, match="changed during execution"),
+        ):
+            service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
+        tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        service.store.close()
+
+    assert tried == []
+    assert left is not None
+    states = {"an operator": "rejected", "another execution": "executing", "its expiry": "approved"}
+    assert left.state.value == states[settled_by]
 
 
 @pytest.mark.named_runs
