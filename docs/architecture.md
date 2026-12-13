@@ -817,6 +817,14 @@ State them rather than let them be discovered.
 - **The audit trail is never pruned.** Run events and completed operations accumulate in the
   database for as long as it exists. How long evidence must be kept is a policy decision, so
   no retention is applied on the gateway's own initiative.
+- **The audit trail keeps text as it was sent, sensitive data included.** `run_events` holds each
+  search's query, operators' justifications, the name an operator signed in with (a username or
+  an email address) and the accounts that acted; each proposal's request, with its title,
+  description and source case, stays in `operations`, and in `past_proposals` once set aside.
+  Nothing may change `run_events` or `past_proposals`, and every event is a span as well. Personal
+  data or a secret that an agent or an operator puts in that text stays for as long as the
+  database does, and cannot be erased from the trail on request. Redacting sensitive data before
+  it is written to the trail is required, and planned for 2.0.0.
 - **Linear's application tokens reach every public team** unless the application's team access
   is limited in Linear. The gateway keeps to its configured team by itself, but the narrower grant
   has to be set in Linear.
