@@ -375,10 +375,17 @@ conditional update, so the issue is created once whichever comes first, on which
 
 An approval that nothing has executed, because a stop cut it off or Linear could not be called, is
 carried out by the gateway itself: when a replica starts, and every 30 seconds while the approval
-is valid. Only a creation Linear certainly did not act on is tried again: the connection was refused
-or did not open in time, or Linear refused the gateway's credential, which it checks first. Each
-such attempt is in the audit trail as `not_sent`, with the reason. Any other failure leaves the
-outcome `unknown`, and an operator reconciles it.
+is valid. Only a creation Linear certainly did not act on is tried again: the gateway could not
+obtain a token, the connection was refused or did not open in time, or Linear refused the gateway's
+credential, which it checks first. Each such attempt, the operator's at their approval, an agent's
+retry or the gateway's own, is in the audit trail as `not_sent`, with the reason (`not_reached`,
+`credential_refused` or `rate_limited`) and `attempted_by` (`agent` for an agent's retry, `gateway`
+otherwise, as `executed_by` is for an execution), and, once that is committed, in the log. An
+attempt held back while a rate limit or a refused credential holds Linear records nothing, as it
+asked nobody; nor does a pass that finds Linear cannot be called, which logs it, or an attempt whose
+approval an operator or another execution settled, or that expired, while it waited, which is told
+the operation changed. Any other failure leaves the outcome `unknown`, and an operator reconciles
+it.
 
 An approval is refused, with the reason, if the gateway would not carry it out: it was proposed for
 another team than this gateway now serves, or it holds text the gateway now refuses from agents,
@@ -671,6 +678,12 @@ account as well.
 its backups and the spans in the collector for the period your use requires: under Articles 19 and
 26 of the AI Act, at least six months, unless other law says otherwise. The spans carry operators'
 justifications, so the collector's store is held like the database.
+
+Until 2.0.0 nothing keeps sensitive data out of the trail: search queries, proposals, justifications
+and the names operators sign in with are kept as they were sent, and cannot be erased from it later
+([Known gaps](architecture.md#known-gaps)). Ask the agents' owners and the operators to leave
+personal data and secrets out of them, and keep the database, its backups and the collector as
+private as what they hold.
 
 **Watch what the agents do.** Notifications say what waits on an operator. [Measure the
 decisions](#measure-the-decisions) shows how often operators turn proposals down and how long they

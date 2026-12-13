@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -47,7 +49,7 @@ from proxy.core.operation import (
     stored_request,
 )
 from proxy.identity.persons import CallerIdentity
-from proxy.persistence import OperationState, ProxyStore, StoredOperation
+from proxy.persistence import OperationState, ProxyStore, StoredOperation, StoreTransaction
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
@@ -66,6 +68,17 @@ _NOT_SENT_REASONS = {
 }
 _HELD_BY = {reason: refusal for refusal, reason in _NOT_SENT_REASONS.items()}
 CHANGED_MEANWHILE = "Operation changed during {}; inspect its current state"
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """One try at carrying out an approval: in which run, for whom, under which key, and whether an
+    agent's retry or the gateway made it, as the event of an execution says."""
+
+    run_id: str
+    caller: CallerIdentity
+    key: str
+    by: Literal["agent", "gateway"]
 
 
 def record_outcome(  # noqa: PLR0913 - each part of the record is a keyword argument
@@ -193,7 +206,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
 
         The claim is committed before the external call, so at most one execution per key ever
         reaches the integration, and a crash during the call leaves the claim to say so. The kind is
-        made ready first: a credential it cannot obtain leaves the operation approved, not claimed.
+        made ready first: a credential it cannot obtain leaves the operation approved, not claimed,
+        and the trail records the attempt as one that sent nothing, unless the approval was settled
+        meanwhile. An attempt the hold keeps back records nothing, as it asked nobody.
         """
         approved = stored_request(proposal, self._kind)
         if not self._kind.accepted(approved):
@@ -201,10 +216,15 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         waits_for = self._waits_for()
         if waits_for is not None:
             raise waits_for(self._kind.integration_name)
+        attempt = _Attempt(
+            run_id=approved["run_id"], caller=caller, key=identity.key, by=executed_by
+        )
         try:
             self._kind.ready()
         except IntegrationUnavailable as exc:
-            raise self._unreachable(exc) from None
+            raise self._not_ready(
+                self._unreachable(exc), proposal=proposal, identity=identity, attempt=attempt
+            ) from None
         with self._store.transaction() as transaction:
             claimed = transaction.claim_execution(
                 idempotency_key=identity.key,
@@ -215,9 +235,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         if not claimed:
             raise OperationInFlight()
 
-        found = self._create_issue_once(
-            proposal=proposal, approved=approved, caller=caller, operation_key=identity.key
-        )
+        found = self._create_issue_once(proposal=proposal, approved=approved, attempt=attempt)
         outcome = self._kind.outcome(found, run_id=approved["run_id"])
 
         # The completion and the event recording the decision it carried out commit together. If
@@ -244,13 +262,38 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             )
             raise
 
+    def _not_ready(
+        self,
+        unreachable: NotSent,
+        *,
+        proposal: StoredOperation,
+        identity: OperationIdentity,
+        attempt: _Attempt,
+    ) -> OperationConflict:
+        """What to raise for an attempt the kind could not make ready, recorded if the approval it
+        was for still stands.
+
+        The approval was read before the integration was asked, and another execution or an
+        operator may have settled it since. What they recorded stands: this attempt then records
+        nothing, and is told the operation changed.
+        """
+        with self._store.transaction() as transaction:
+            stands = transaction.approval_stands(
+                idempotency_key=identity.key,
+                caller_id=attempt.caller.user_id,
+                request_hash=identity.request_hash,
+                approval_request_id=proposal.approval_request_id or "",
+            )
+            if stands:
+                self._record_not_sent(transaction, unreachable, attempt)
+        return unreachable if stands else OperationConflict(CHANGED_MEANWHILE.format("execution"))
+
     def _create_issue_once(
         self,
         *,
         proposal: StoredOperation,
         approved: Mapping[str, Any],
-        caller: CallerIdentity,
-        operation_key: str,
+        attempt: _Attempt,
     ) -> FoundT:
         """Call the kind exactly once, and decide whether a failure may be tried again.
 
@@ -259,7 +302,7 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         so a second attempt could carry it out twice.
         """
         try:
-            found = self._kind.execute(proposal, approved, operation_key=operation_key)
+            found = self._kind.execute(proposal, approved, operation_key=attempt.key)
         except Exception as exc:  # noqa: BLE001 - any other failure leaves the outcome unknown
             unreachable = (
                 self._unreachable(exc) if isinstance(exc, IntegrationUnavailable) else None
@@ -274,8 +317,8 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
                     self._kind.integration_name,
                     self._kind.client_name,
                     type(exc).__name__,
-                    approved["run_id"],
-                    operation_key,
+                    attempt.run_id,
+                    attempt.key,
                 )
         else:
             self._credential_accepted()
@@ -287,23 +330,22 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             )
             # An operator may have settled it while this call waited. What they recorded stands, and
             # an event that contradicts it would be false.
-            left = leave(operation_key)
-            if left:
-                details: dict[str, str | None] = {"idempotency_key": operation_key}
-                if unreachable is not None:
-                    details["reason"] = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
+            left = leave(attempt.key)
+            if left and unreachable is None:
                 record_event(
                     transaction,
-                    self._events.unknown if unreachable is None else self._events.not_sent,
-                    run_id=approved["run_id"],
-                    caller_id=caller.user_id,
-                    details=details,
-                    protocol_version=caller.protocol_version,
+                    self._events.unknown,
+                    run_id=attempt.run_id,
+                    caller_id=attempt.caller.user_id,
+                    details={"idempotency_key": attempt.key},
+                    protocol_version=attempt.caller.protocol_version,
                 )
+            elif left and unreachable is not None:
+                self._record_not_sent(transaction, unreachable, attempt)
         if not left:
             if unreachable is None:
                 self._sent_after_closing(
-                    proposal=proposal, operation_key=operation_key, reference=None
+                    proposal=proposal, operation_key=attempt.key, reference=None
                 )
             raise OperationConflict(CHANGED_MEANWHILE.format("execution"))
         if unreachable is not None:
@@ -311,6 +353,35 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         raise OperationConflict(
             "Execution outcome is unknown. Do not retry creation; reconcile with "
             f"{self._kind.integration_name}."
+        )
+
+    def _record_not_sent(
+        self, transaction: StoreTransaction, unreachable: NotSent, attempt: _Attempt
+    ) -> None:
+        """Record an attempt that sent nothing, under its key, with the reason and who made it, in a
+        transaction that finds or leaves its approval standing.
+
+        The log says so once that transaction has committed: a line for an event the database then
+        threw away would tell of an attempt the trail does not have.
+        """
+        reason = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
+        record_event(
+            transaction,
+            self._events.not_sent,
+            run_id=attempt.run_id,
+            caller_id=attempt.caller.user_id,
+            details={"idempotency_key": attempt.key, "reason": reason, "attempted_by": attempt.by},
+            protocol_version=attempt.caller.protocol_version,
+        )
+        transaction.after_commit(
+            partial(
+                _logger.warning,
+                "Nothing was sent to %s reason=%s run_id=%s key=%s",
+                self._kind.integration_name,
+                reason,
+                attempt.run_id,
+                attempt.key,
+            )
         )
 
     def _sent_after_closing(

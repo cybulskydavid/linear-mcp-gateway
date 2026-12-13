@@ -6,10 +6,11 @@ shorten the schedule, so its passes follow each other within milliseconds.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,13 +19,18 @@ from unittest.mock import patch
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import DBAPIError
 
 from proxy.core.decisions import ApprovalDecision
-from proxy.core.errors import NotSent, NotSentCredentialRefused
+from proxy.core.errors import NotSent, NotSentCredentialRefused, OperationConflict
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.errors import LinearUnavailable
+from proxy.integrations.linear.errors import (
+    LinearRateLimited,
+    LinearRefusedCredential,
+    LinearUnavailable,
+)
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
@@ -41,6 +47,7 @@ from support.gateway_helpers import (
     change_state,
     create_issue,
     decide,
+    expire_all_proposals,
     gateway_app,
     gateway_client,
     gateway_service,
@@ -53,6 +60,7 @@ from support.gateway_helpers import (
     proposal_payload,
     propose,
     stored,
+    until_a_writer_waits,
     wait_for_state,
 )
 from support.simulated_linear import CLIENT_ID, CLIENT_SECRET, SimulatedLinear, refused_credential
@@ -792,6 +800,261 @@ def test_an_approval_waits_while_linear_cannot_be_called(client: TestClient) -> 
     assert state == "approved"
     created = call_tool(client, "create_linear_issue", retry)
     assert created["status"] == "ok" and created["idempotent_replay"] is False
+
+
+def _not_sent(service: ProxyService, run_id: str) -> list[dict[str, object]]:
+    """The run's `not_sent` events: whose operation they are filed under, and their details."""
+    return [
+        {"caller_id": event["caller_id"], "details": event["details"]}
+        for event in service.store.list_events_for_run(run_id)
+        if event["event_type"] == "tool.create_linear_issue.not_sent"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason", "retry_asks"),
+    [
+        (LinearUnavailable(), "not_reached", True),
+        (LinearRefusedCredential(), "credential_refused", False),
+        (LinearRateLimited(60), "rate_limited", False),
+    ],
+)
+@pytest.mark.named_runs
+def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    refusal: LinearUnavailable,
+    reason: str,
+    retry_asks: bool,
+) -> None:
+    """Approves a proposal while the adapter cannot obtain a token from Linear, which shows
+    before anything is claimed, then has the agent repeat its call.
+
+    Checks the operator's attempt is in the audit trail as `not_sent`, under the operation's key,
+    with the reason and as the gateway's, and in the log; that the operation stays approved and
+    unclaimed; and that the agent's retry is recorded the same way, as the agent's, unless the
+    refusal holds Linear back and the gateway asked nobody.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        request = CreateLinearIssueRequest(
+            **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+        )
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=refusal),
+            caplog.at_level(logging.WARNING, logger="proxy.core.execution"),
+        ):
+            assert service.decisions.carry_out(approval_id).status == "approved"
+            operator_tried = _not_sent(service, "run-a")
+            with pytest.raises(NotSent):
+                service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
+        agent_tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        service.store.close()
+
+    assert left is not None and left.state.value == "approved" and left.used_at is None
+    key = left.idempotency_key
+    gateway, agent = (
+        {
+            "caller_id": "agent",
+            "details": {"idempotency_key": key, "reason": reason, "attempted_by": by},
+        }
+        for by in ("gateway", "agent")
+    )
+    assert operator_tried == [gateway]
+    assert agent_tried == ([gateway, agent] if retry_asks else [gateway])
+    logged = f"Nothing was sent to Linear reason={reason} run_id=run-a key="
+    assert caplog.messages.count(logged + key) == len(agent_tried)
+
+
+def _expire_once_a_writer_waits(
+    settings: ProxySettings, approval_id: str, held: threading.Event
+) -> None:
+    """Holds the write lock, as another replica would, until a transaction waits for it, then has
+    the approval expire, and lets go."""
+    store = gateway_store(settings)
+    try:
+        with store.transaction():
+            held.set()
+            until_a_writer_waits(store)
+            change_state(
+                settings,
+                "UPDATE operations SET expires_at = clock_timestamp() "
+                "WHERE approval_request_id = :approval_id",
+                approval_id=approval_id,
+            )
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "settled_by",
+    [
+        "an operator",
+        "another execution",
+        "its expiry",
+        "a new approval",
+        "its expiry while it waited for another replica",
+    ],
+)
+@pytest.mark.named_runs
+def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
+    tmp_path: Path, settled_by: str
+) -> None:
+    """Has the agent repeat its call for an approved proposal while the adapter cannot obtain a
+    token, and settles the approval while the adapter is being asked for one: an operator
+    withdraws it, another execution claims it, it expires, it expires and the same request is
+    proposed and approved again, under the same key, or it expires once the attempt waits for
+    another replica's write.
+
+    Checks the agent is told the operation changed rather than that the approval stands, that the
+    audit trail records no attempt that sent nothing, and that the operation is as the settlement
+    left it.
+    """
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    pool = ThreadPoolExecutor(max_workers=1)
+    holding: list[Future[None]] = []
+    held = threading.Event()
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        approved = service.store.get_proposal(approval_id)
+        assert approved is not None
+        request = CreateLinearIssueRequest(
+            **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+        )
+
+        def settle_then_refuse() -> None:
+            if settled_by == "an operator":
+                service.decisions.reject(
+                    approval_request_id=approval_id,
+                    decision=ApprovalDecision(
+                        request_hash=approved.request_hash, justification="No longer needed"
+                    ),
+                    approver_id=OPERATOR_ID,
+                )
+            elif settled_by == "its expiry":
+                expire_all_proposals(tmp_path)
+            elif settled_by == "a new approval":
+                expire_all_proposals(tmp_path)
+                (renewed,) = _proposals(service, "run-a")
+                approve_in_store(service.store, renewed)
+            elif settled_by == "its expiry while it waited for another replica":
+                holding.append(
+                    pool.submit(_expire_once_a_writer_waits, settings, approval_id, held)
+                )
+                assert held.wait(10)
+            else:
+                with service.store.transaction() as transaction:
+                    assert transaction.claim_execution(
+                        idempotency_key=approved.idempotency_key,
+                        caller_id=approved.caller_id,
+                        request_hash=approved.request_hash,
+                        approval_request_id=approval_id,
+                    )
+            raise LinearUnavailable()
+
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=settle_then_refuse),
+            pytest.raises(OperationConflict, match="changed during execution"),
+        ):
+            service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
+        for holder in holding:
+            holder.result(10)
+        tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        pool.shutdown()
+        service.store.close()
+
+    assert tried == []
+    assert left is not None
+    states = {
+        "an operator": "rejected",
+        "another execution": "executing",
+        "its expiry": "approved",
+        "a new approval": "approved",
+        "its expiry while it waited for another replica": "approved",
+    }
+    assert left.state.value == states[settled_by]
+
+
+@pytest.mark.named_runs
+def test_an_attempt_whose_record_is_not_committed_is_not_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Approves a proposal, and has the agent repeat its call while the adapter cannot obtain a
+    token from Linear, with the database set to refuse to commit a transaction that records an
+    attempt as `not_sent`.
+
+    Checks the retry fails with the commit, that neither the trail nor the log tells of the
+    attempt, and that the operation stays approved and unclaimed.
+    """
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        change_state(
+            settings,
+            "CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql "
+            "AS $$ BEGIN RAISE EXCEPTION 'commit refused'; END $$",
+        )
+        change_state(
+            settings,
+            "CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON run_events "
+            "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+            "WHEN (NEW.event_type = 'tool.create_linear_issue.not_sent') "
+            "EXECUTE FUNCTION refuse_commit()",
+        )
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()),
+            caplog.at_level(logging.WARNING, logger="proxy.core.execution"),
+            pytest.raises(DBAPIError, match="commit refused"),
+        ):
+            service.proposals.answer(
+                request=CreateLinearIssueRequest(
+                    **proposal_payload(
+                        run_id="run-a", approval={"approval_request_id": approval_id}
+                    )
+                ),
+                caller=CallerIdentity(user_id="agent"),
+            )
+        tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        service.store.close()
+
+    assert tried == []
+    assert [message for message in caplog.messages if message.startswith("Nothing was sent")] == []
+    assert left is not None and left.state.value == "approved" and left.used_at is None
+
+
+@pytest.mark.named_runs
+def test_an_agents_retry_that_sent_nothing_records_its_protocol_version(client: TestClient) -> None:
+    """Approves a proposal while the adapter cannot obtain a token, then has the agent repeat its
+    call over MCP, and reads the run through `GET /trace/{run_id}`.
+
+    Checks the operator's attempt is recorded with no protocol version, and the agent's with the
+    one its request declared, as every event an MCP call causes is.
+    """
+    approval_id = propose(client)
+    retry = {**proposal_payload(), "approval": {"approval_request_id": approval_id}}
+    with patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()):
+        assert outcome(decide(client, approval_id)) == "approved"
+        call_tool(client, "create_linear_issue", retry, error="nothing was sent")
+    events = client.get("/trace/run-safety").json()["events"]
+
+    versions = [
+        event["details"].get("protocol_version")
+        for event in events
+        if event["event_type"] == "tool.create_linear_issue.not_sent"
+    ]
+    assert versions == [None, client.headers["MCP-Protocol-Version"]]
 
 
 # What the agent and the operator are told, word for word, when Linear could not be reached.

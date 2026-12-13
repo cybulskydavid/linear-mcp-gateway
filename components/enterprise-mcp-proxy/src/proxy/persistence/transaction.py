@@ -255,6 +255,33 @@ class StoreTransaction:
         )
         return result.rowcount == 1
 
+    def approval_stands(
+        self,
+        *,
+        idempotency_key: str,
+        caller_id: str,
+        request_hash: str,
+        approval_request_id: str,
+    ) -> bool:
+        """Whether the approval could still be claimed: the row `claim_execution` would update.
+
+        Its expiry is judged when this statement runs, not when the transaction began: the
+        transaction may have waited for another replica's write, and the approval expired then.
+        """
+        found = self._run(
+            "SELECT 1 FROM operations "
+            "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
+            "AND caller_id = :caller AND request_hash = :hash "
+            "AND expires_at > statement_timestamp() AND state = 'approved'",
+            {
+                "key": idempotency_key,
+                "approval_id": approval_request_id,
+                "caller": caller_id,
+                "hash": request_hash,
+            },
+        ).scalar_one_or_none()
+        return found is not None
+
     def release_execution(self, idempotency_key: str) -> bool:
         """Undo a claim whose creation was certainly never acted on: approved again, unused."""
         result = self._run(
