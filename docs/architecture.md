@@ -599,9 +599,11 @@ form without the session's own token is `403`.
 A request whose parameters do not parse, on REST or the operator's pages, is `422` in FastAPI's
 shape: for each parameter its place, the check it failed and a message. It never repeats what was
 sent: FastAPI's own answer would, in `input` and `ctx`, and some of Pydantic's messages quote the
-value, so the gateway keeps a message only where it says what the route expects, such as a limit,
-and gives its own otherwise. On the MCP mount, a tool's invalid arguments get one fixed message
-(`interfaces/mcp/errors.py`).
+value. Every message is the gateway's own, from a fixed list by the check's type, and holds at
+most a limit the route declares, when it is a number; a check not on the list gets a general
+message. A place stops before its first part the route does not declare, since a field a model
+forbids or a key of a mapping is named by the caller. On the MCP mount, a tool's invalid arguments
+get one fixed message (`interfaces/mcp/errors.py`).
 
 The operator's pages act through `OperatorActions`. A decision is
 recorded on the shared thread pool, and only then does carrying it out wait for one of the eight

@@ -91,5 +91,7 @@ deployment of an earlier build stops every replica, and then:
   builds it.
 - **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or
   the operator's pages, still gets FastAPI's `{"detail": [...]}` with each parameter's `type`,
-  `loc` and `msg`, but without `input` or `ctx`, and with the gateway's own `msg` where Pydantic's
-  could quote the value: a malformed approval id is "Input should be a valid UUID".
+  `loc` and `msg`, but without `input` or `ctx`. Each `msg` is the gateway's own: a malformed
+  approval id is "Input should be a valid UUID", a page size above the largest "Input should be
+  less than or equal to 200", and a check the gateway has no text for "Input is not valid here".
+  A `loc` stops before a key the caller named, such as a field a model forbids.
