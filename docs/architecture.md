@@ -384,7 +384,8 @@ The protocol defines the first and decides nothing about the second.
    connection that never opened, a credential that could not be obtained or that Linear refused with
    `401`, or Linear's own rate limiter. After the last two, no replica calls Linear to create an
    issue before a common time has passed, which is kept in the database. The approval then stands, unused, and the audit trail records
-   `not_sent`. Every other failure may follow a request Linear received, so it leaves the operation
+   `not_sent`, as it does when no credential could be obtained, which is found before anything is
+   claimed. Every other failure may follow a request Linear received, so it leaves the operation
    `unknown`, which nothing retries.
 
 | Channel | Carries | Trusted to authorize |

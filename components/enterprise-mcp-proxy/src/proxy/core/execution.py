@@ -46,7 +46,7 @@ from proxy.core.operation import (
     stored_request,
 )
 from proxy.identity.persons import CallerIdentity
-from proxy.persistence import OperationState, ProxyStore, StoredOperation
+from proxy.persistence import OperationState, ProxyStore, StoredOperation, StoreTransaction
 from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
@@ -190,7 +190,9 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
 
         The claim is committed before the external call, so at most one execution per key ever
         reaches the integration, and a crash during the call leaves the claim to say so. The kind is
-        made ready first: a credential it cannot obtain leaves the operation approved, not claimed.
+        made ready first: a credential it cannot obtain leaves the operation approved, not claimed,
+        and the trail records the attempt as one that sent nothing. An attempt the hold keeps back
+        records nothing, as it asked nobody.
         """
         approved = stored_request(proposal, self._kind)
         waits_for = self._waits_for()
@@ -199,7 +201,16 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         try:
             self._kind.ready()
         except IntegrationUnavailable as exc:
-            raise self._unreachable(exc) from None
+            unreachable = self._unreachable(exc)
+            with self._store.transaction() as transaction:
+                self._record_not_sent(
+                    transaction,
+                    unreachable,
+                    run_id=approved["run_id"],
+                    caller=caller,
+                    operation_key=identity.key,
+                )
+            raise unreachable from None
         with self._store.transaction() as transaction:
             claimed = transaction.claim_execution(
                 idempotency_key=identity.key,
@@ -283,17 +294,22 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             # An operator may have settled it while this call waited. What they recorded stands, and
             # an event that contradicts it would be false.
             left = leave(operation_key)
-            if left:
-                details: dict[str, str | None] = {"idempotency_key": operation_key}
-                if unreachable is not None:
-                    details["reason"] = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
+            if left and unreachable is None:
                 record_event(
                     transaction,
-                    self._events.unknown if unreachable is None else self._events.not_sent,
+                    self._events.unknown,
                     run_id=approved["run_id"],
                     caller_id=caller.user_id,
-                    details=details,
+                    details={"idempotency_key": operation_key},
                     protocol_version=caller.protocol_version,
+                )
+            elif left and unreachable is not None:
+                self._record_not_sent(
+                    transaction,
+                    unreachable,
+                    run_id=approved["run_id"],
+                    caller=caller,
+                    operation_key=operation_key,
                 )
         if not left:
             if unreachable is None:
@@ -306,6 +322,34 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         raise OperationConflict(
             "Execution outcome is unknown. Do not retry creation; reconcile with "
             f"{self._kind.integration_name}."
+        )
+
+    def _record_not_sent(
+        self,
+        transaction: StoreTransaction,
+        unreachable: NotSent,
+        *,
+        run_id: str,
+        caller: CallerIdentity,
+        operation_key: str,
+    ) -> None:
+        """Record an attempt that sent nothing, under its key and with the reason, in the
+        transaction that leaves the approval standing."""
+        reason = _NOT_SENT_REASONS.get(type(unreachable), "not_reached")
+        record_event(
+            transaction,
+            self._events.not_sent,
+            run_id=run_id,
+            caller_id=caller.user_id,
+            details={"idempotency_key": operation_key, "reason": reason},
+            protocol_version=caller.protocol_version,
+        )
+        _logger.warning(
+            "Nothing was sent to %s; the approval stands reason=%s run_id=%s key=%s",
+            self._kind.integration_name,
+            reason,
+            run_id,
+            operation_key,
         )
 
     def _sent_after_closing(

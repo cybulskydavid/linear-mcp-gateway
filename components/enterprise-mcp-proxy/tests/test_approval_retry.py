@@ -6,6 +6,7 @@ shorten the schedule, so its passes follow each other within milliseconds.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -24,7 +25,11 @@ from proxy.core.errors import NotSent, NotSentCredentialRefused
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
-from proxy.integrations.linear.errors import LinearUnavailable
+from proxy.integrations.linear.errors import (
+    LinearRateLimited,
+    LinearRefusedCredential,
+    LinearUnavailable,
+)
 from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
@@ -792,6 +797,91 @@ def test_an_approval_waits_while_linear_cannot_be_called(client: TestClient) -> 
     assert state == "approved"
     created = call_tool(client, "create_linear_issue", retry)
     assert created["status"] == "ok" and created["idempotent_replay"] is False
+
+
+def _not_sent(service: ProxyService, run_id: str) -> list[dict[str, object]]:
+    """The run's `not_sent` events: whose operation they are filed under, and their details."""
+    return [
+        {"caller_id": event["caller_id"], "details": event["details"]}
+        for event in service.store.list_events_for_run(run_id)
+        if event["event_type"] == "tool.create_linear_issue.not_sent"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason", "retry_asks"),
+    [
+        (LinearUnavailable(), "not_reached", True),
+        (LinearRefusedCredential(), "credential_refused", False),
+        (LinearRateLimited(60), "rate_limited", False),
+    ],
+)
+@pytest.mark.named_runs
+def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    refusal: LinearUnavailable,
+    reason: str,
+    retry_asks: bool,
+) -> None:
+    """Approves a proposal while the adapter cannot obtain a token from Linear, which shows
+    before anything is claimed, then has the agent repeat its call.
+
+    Checks the operator's attempt is in the audit trail as `not_sent`, under the operation's key
+    and with the reason, and in the log; that the operation stays approved and unclaimed; and that
+    the agent's retry is recorded the same way, unless the refusal holds Linear back and the
+    gateway asked nobody.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    try:
+        (approval_id,) = _proposals(service, "run-a")
+        _approve(service, approval_id)
+        request = CreateLinearIssueRequest(
+            **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
+        )
+        with (
+            patch.object(MockLinearAdapter, "ensure_ready", side_effect=refusal),
+            caplog.at_level(logging.WARNING, logger="proxy.core.execution"),
+        ):
+            assert service.decisions.carry_out(approval_id).status == "approved"
+            operator_tried = _not_sent(service, "run-a")
+            with pytest.raises(NotSent):
+                service.proposals.answer(request=request, caller=CallerIdentity(user_id="agent"))
+        agent_tried = _not_sent(service, "run-a")
+        left = service.store.get_proposal(approval_id)
+    finally:
+        service.store.close()
+
+    assert left is not None and left.state.value == "approved" and left.used_at is None
+    key = left.idempotency_key
+    recorded = {"caller_id": "agent", "details": {"idempotency_key": key, "reason": reason}}
+    assert operator_tried == [recorded]
+    assert agent_tried == [recorded] * (2 if retry_asks else 1)
+    logged = f"Nothing was sent to Linear; the approval stands reason={reason} run_id=run-a key="
+    assert caplog.messages.count(logged + key) == len(agent_tried)
+
+
+@pytest.mark.named_runs
+def test_an_agents_retry_that_sent_nothing_records_its_protocol_version(client: TestClient) -> None:
+    """Approves a proposal while the adapter cannot obtain a token, then has the agent repeat its
+    call over MCP, and reads the run through `GET /trace/{run_id}`.
+
+    Checks the operator's attempt is recorded with no protocol version, and the agent's with the
+    one its request declared, as every event an MCP call causes is.
+    """
+    approval_id = propose(client)
+    retry = {**proposal_payload(), "approval": {"approval_request_id": approval_id}}
+    with patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()):
+        assert outcome(decide(client, approval_id)) == "approved"
+        call_tool(client, "create_linear_issue", retry, error="nothing was sent")
+    events = client.get("/trace/run-safety").json()["events"]
+
+    versions = [
+        event["details"].get("protocol_version")
+        for event in events
+        if event["event_type"] == "tool.create_linear_issue.not_sent"
+    ]
+    assert versions == [None, client.headers["MCP-Protocol-Version"]]
 
 
 # What the agent and the operator are told, word for word, when Linear could not be reached.
