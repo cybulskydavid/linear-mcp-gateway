@@ -384,7 +384,8 @@ The protocol defines the first and decides nothing about the second.
    connection that never opened, a credential that could not be obtained or that Linear refused with
    `401`, or Linear's own rate limiter. After the last two, no replica calls Linear to create an
    issue before a common time has passed, which is kept in the database. The approval then stands, unused, and the audit trail records
-   `not_sent`. Every other failure may follow a request Linear received, so it leaves the operation
+   `not_sent`, as it does when no credential could be obtained, which is found before anything is
+   claimed. Every other failure may follow a request Linear received, so it leaves the operation
    `unknown`, which nothing retries.
 
 | Channel | Carries | Trusted to authorize |
@@ -448,22 +449,22 @@ released, and reconciliation.
 - The request is stored and hashed with its priority on Linear's scale, as Linear is sent it, so a
   priority named `high` is the same operation as one proposed as `2` before the names were offered.
 - **A source case is answered by one operation.** Every creation names the case it answers in the
-  system that reported it, as `source` (`system`, `case_id`). Each case is bound to the
-  operation first proposed for it: one row in `source_cases`, scoped like an operation key to the
-  caller and the team. While that operation can still execute, or already has, a
-  proposal from any other run for the same case is not made. The caller gets `existing_case`,
-  which points at the bound operation, its state, and its issue once it exists. The check and
-  the binding share one write transaction, so two runs racing on a case bind it once, on one
-  replica or two. A proposal that expired before it executed, decided or not, authorizes nothing
-  and releases the case. The transaction that binds the case to a new proposal also sets the
-  earlier one aside, to `past_proposals`, where no claim finds it. That does not rest on the
-  clock: one set back, or a replica of an earlier gateway judging by its own during an upgrade,
-  would take an expired approval for valid again. Anything that reached `executing` keeps the
-  case, because only an operator can say whether it created the issue. A rejection keeps it as
-  well: the operator decided the case, and its next alert returns that
-  decision and its reason rather than asking again. An operation closed without an issue lets the
-  case go, because the case still needs one. The source is part of the request hash, so a
-  decision covers the case it was made for.
+  system that reported it, as `source` (`system`, `case_id`). Each case is bound to the operation
+  first proposed for it: one row in `source_cases`, scoped like an operation key to the caller and
+  the team. While that operation can still execute, or already has, a proposal from any other run
+  for the same case is not made. The caller gets `existing_case`, which points at the bound
+  operation, its state, and its issue once it exists. The check and the binding share one write
+  transaction, so two runs racing on a case bind it once, on one replica or two. A proposal that
+  expired before it executed, decided or not, authorizes nothing and releases the case. So does one
+  stored before a rule that refuses part of its request now, which can be neither approved nor
+  carried out. The transaction that binds the case to a new proposal also sets the earlier one
+  aside, to `past_proposals`, where no claim finds it. That does not rest on the clock: one set
+  back, or a replica of an earlier gateway judging by its own during an upgrade, would take an
+  expired approval for valid again. Anything that reached `executing` keeps the case, because only
+  an operator can say whether it created the issue. A rejection keeps it as well: the operator
+  decided the case, and its next alert returns that decision and its reason rather than asking
+  again. An operation closed without an issue lets the case go, because the case still needs one.
+  The source is part of the request hash, so a decision covers the case it was made for.
 - The execution claim is committed before the external call, without holding a transaction across
   network I/O. Only the winning claimant may invoke the adapter. This is **at-most-once dispatch per
   persisted key, not exactly-once**.
@@ -499,11 +500,14 @@ released, and reconciliation.
   ends, whichever way, the operation stays settled, and nothing is recorded after the decision.
 - Proposals expire (`MCP_APPROVAL_TTL_SECONDS`, 600 by default, counted from when the proposal was
   made). The database's clock sets the expiry and judges it, so every replica agrees on it whatever
-  its own clock says. A decision lives exactly as long as its proposal: an expired proposal can be
-  neither approved nor executed, even when it was approved before it expired. One that never started
-  executing is replaced by a fresh one when the same caller repeats the same request, of the same
-  kind, and the replacement needs a new decision. The replaced one moves to `past_proposals`, where
-  it can be read under its own approval id and nothing decides or executes it.
+  its own clock says. An operator's approval or rejection, and the claim that carries an approval
+  out, judge it when they run, after any wait for the write lock another replica holds: one that
+  comes after the expiry takes no effect. A decision lives exactly as long as its proposal: an
+  expired proposal can be neither approved nor executed, even when it was approved before it
+  expired. One that never started executing is replaced by a fresh one when the same caller repeats
+  the same request, of the same kind, and the replacement needs a new decision. The replaced one
+  moves to `past_proposals`, where it can be read under its own approval id and nothing decides or
+  executes it.
 
 The database therefore has to outlive the process: an execution claim, a completed result and the
 audit trail must survive a restart, which is also what makes reconciliation possible. It does not
@@ -732,7 +736,7 @@ the consolidated text of 27 July 2026).
 |---|---|---|
 | Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
 | Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and the database role it runs as can only add to it. Triggers also refuse a change of rows by the schema's owner, who can still disable them on purpose or alter the tables. | The retention period, backups, where the spans are kept, and who owns the database or is a superuser. |
-| Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
+| Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. The page shows all the text that would be sent: text with control characters, characters that reorder it, or characters that display nothing where writing does not use them is refused, and one stored before that rule shows each as its code point. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
 | Article 14(4)(e): intervene, or interrupt the system with a stop button or a similar procedure | No switch in the gateway: an agent can change nothing without a person's approval of that operation. | Withdrawing an agent's client in the identity provider, or stopping the gateway. |
 | Article 26(2): assign oversight to people with the competence, training and authority it needs | An operator role in the identity provider, which no agent's token may carry. Until 2.0.0 every operator may decide every operation. | Choosing those people and training them. |
 | Article 26(5): monitor operation, and suspend use if there is a risk | Notifications of what waits on an operator, the decision summary, the trace endpoint. | Monitoring, and suspending use. |
@@ -772,6 +776,25 @@ State them rather than let them be discovered.
   superuser. Who holds those is the deployer's.
 - **Every operator may decide every operation.** One operator role covers all of them. Roles per
   kind of operation are planned for 2.0.0.
+- **What writing needs of the characters that show nothing can still carry data.** The gateway
+  keeps them only where writing uses them, so text in a script that needs none, English among
+  them, hides nothing. Where writing does use them, whether one stands there, and which, can still
+  encode data an operator approving the text does not see, though it spells no letters: about a
+  byte for each ideograph, which 243 variation selectors may follow, and a few bits at each place
+  a joiner, a direction mark or another selector may stand: each Mongolian letter, each character
+  with a text and an emoji form, each pair of pictographs, each virama, each boundary between
+  letters of Arabic-script text, and each place beside a space, punctuation or a digit in
+  right-to-left text. Lookalike characters and spaces of other widths are visible, and carry a
+  choice the same way; telling them apart is not a rule of the gateway. So do code points Unicode
+  had not assigned in the version the gateway's Python knows (15.0 in the image), which are let
+  through so that newer emoji pass: a page shows each as its browser's fonts do, usually an empty
+  box that does not tell which one it is.
+- **An emoji newer than Unicode 18.0 may be refused.** A joiner is kept between two pictographs as
+  Unicode 18.0 lists them, its Extended_Pictographic property, which the gateway holds a copy of:
+  Python's Unicode data has no such property, and it changes between versions, 18.0 having taken
+  707 code points no emoji uses out of it. An emoji a later version makes by joining a pictograph
+  outside that list is refused as hidden text until the list is copied again, and nothing in the
+  gateway or its checks says when that is due.
 - **Nothing in the gateway halts an agent.** This is a decision, not an oversight: an agent cannot
   change anything without a person's approval of that operation. Halting one is done in the
   identity provider.
@@ -817,6 +840,19 @@ State them rather than let them be discovered.
 - **The audit trail is never pruned.** Run events and completed operations accumulate in the
   database for as long as it exists. How long evidence must be kept is a policy decision, so
   no retention is applied on the gateway's own initiative.
+- **The audit trail keeps text as it was sent, sensitive data included.** `run_events` holds each
+  search's query, operators' justifications, the accounts that acted, and the name each operator
+  signed in with: the identity provider's preferred username, else their email address, else their
+  full name, else the account's identifier. Each proposal's request, with its title, description and
+  source case, stays in `operations`, and in `past_proposals` once set aside. Nothing may change
+  `run_events` or `past_proposals`, and every event is a span as well. Personal data or a secret
+  that an agent or an operator puts in that text stays for as long as the database does, and cannot
+  be erased from the trail on request. Keeping such data out of what the trail holds in readable
+  form is a requirement this project sets for 2.0.0. How is still to be decided: removing it before
+  it is written, recording a keyed hash in place of a name, or encrypting it under a key for each
+  person that can be destroyed later. Each one trades against what the trail is for, to reconstruct
+  a run: a query or a justification with its sensitive parts removed no longer shows all that was
+  asked, or why.
 - **Linear's application tokens reach every public team** unless the application's team access
   is limited in Linear. The gateway keeps to its configured team by itself, but the narrower grant
   has to be set in Linear.

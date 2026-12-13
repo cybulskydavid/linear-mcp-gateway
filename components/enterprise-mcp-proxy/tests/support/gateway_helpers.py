@@ -602,3 +602,22 @@ def wait_for_state(client: TestClient, approval_id: str, state: str) -> None:
             return
         time.sleep(0.05)
     raise AssertionError(f"{approval_id} never reached {state}; last seen {current}")
+
+
+def until_a_writer_waits(store: ProxyStore) -> None:
+    """Returns once a transaction on this database waits for the write lock another one holds."""
+    deadline = time.monotonic() + 10
+    with store.engine.connect() as connection:
+        while time.monotonic() < deadline:
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+                    "AND database = "
+                    "(SELECT oid FROM pg_database WHERE datname = current_database())"
+                )
+            ).scalar_one()
+            connection.rollback()
+            if waiting:
+                return
+            time.sleep(0.02)
+    raise AssertionError("no transaction waited for the write lock")

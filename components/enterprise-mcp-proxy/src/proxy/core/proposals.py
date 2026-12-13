@@ -24,7 +24,7 @@ from proxy.core.errors import (
     OperationInFlight,
 )
 from proxy.core.execution import OperationExecution
-from proxy.core.kinds import GovernedRequest, MadeT, SourceCase
+from proxy.core.kinds import GovernedRequest, MadeT, OperationKind, SourceCase
 from proxy.core.operation import (
     IN_FLIGHT_STATES,
     OTHER_KIND,
@@ -32,6 +32,7 @@ from proxy.core.operation import (
     created,
     identify,
     of_kind,
+    readable_request,
 )
 from proxy.core.runs import Runs
 from proxy.identity.errors import AuthorizationError
@@ -160,19 +161,26 @@ class ReadyToExecute:
     identity: OperationIdentity
 
 
-def _still_answers(operation: StoredOperation) -> bool:
+def _still_answers(operation: StoredOperation, kind: OperationKind[Any, Any, Any, Any]) -> bool:
     """True while the operation still answers its source case.
 
     A proposal that expired before anything executed it, decided or not, authorizes nothing any
-    more, so it lets the case go; the proposal that takes the case over retires it for good.
-    Anything that started executing keeps the case: it may have created the issue, and only an
-    operator can say whether it did. A rejection keeps it too: the operator decided the case, and
-    its next alert should not ask them again. One closed without an issue lets it go: the case
-    still needs one.
+    more, so it lets the case go; the proposal that takes the case over retires it for good. So
+    does one stored before a rule that refuses part of its request now, which can be neither
+    approved nor carried out: a request without that part takes the case over. One whose request
+    cannot be read keeps the case, for an operator to look at. Anything that started executing
+    keeps the case: it may have created the issue, and only an operator can say whether it did. A
+    rejection keeps it too: the operator decided the case, and its next alert should not ask them
+    again. One closed without an issue lets it go: the case still needs one.
     """
     if operation.state is OperationState.closed:
         return False
-    return operation.state not in _PROPOSABLE_STATES or not operation.expired
+    if operation.state not in _PROPOSABLE_STATES:
+        return True
+    if operation.expired:
+        return False
+    request = readable_request(operation, kind)
+    return request is None or kind.accepted(request)
 
 
 def _source_details(request: GovernedRequest) -> dict[str, str]:
@@ -325,9 +333,9 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
 
         A request whose source case another operation still answers is not proposed: the caller
         is pointed at that operation. Looking up the case and binding it happen in
-        the same write transaction, so two runs racing on one case cannot both bind it. A lapsed
-        proposal the case was bound to is retired in that transaction too, so no replica can still
-        approve or claim it once another answers the case.
+        the same write transaction, so two runs racing on one case cannot both bind it. A proposal
+        the case was bound to that lapsed, or that a rule refuses now, is retired in that
+        transaction too, so no replica can still approve or claim it once another answers the case.
 
         The answer and the event follow from the state that transaction read. An operator may have
         decided this very request since it was last looked at, and then no approval is required.
@@ -344,7 +352,7 @@ class ProposalIntake(Generic[RequestT, MadeT, ResultT]):
             if (
                 bound is not None
                 and bound.idempotency_key != identity.key
-                and _still_answers(bound)
+                and _still_answers(bound, self.execution.kind)
             ):
                 return self._existing_case(
                     request=request, caller=caller, case=case, bound=bound, into=transaction

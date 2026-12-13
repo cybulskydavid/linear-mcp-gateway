@@ -8,9 +8,11 @@ from pydantic import BaseModel, Field
 
 from proxy.core.runs import RunId
 from proxy.integrations.linear.models import LinearIssue
-from proxy.shared.validation import READABLE
+from proxy.shared.validation import READABLE, READABLE_TEXT
 
-SearchQuery = Annotated[str, Field(min_length=1, max_length=300, pattern=r"\S"), READABLE]
+SearchQuery = Annotated[
+    str, Field(min_length=1, max_length=300, pattern=r"\S", description=READABLE_TEXT), READABLE
+]
 SearchLimit = Annotated[int, Field(ge=1, le=20)]
 
 

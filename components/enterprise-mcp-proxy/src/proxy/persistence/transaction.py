@@ -1,8 +1,14 @@
 """The statements that change an operation's state, inside one transaction.
 
-Whether a proposal's time is up is judged by the database's clock, `now()`, never by the replica's
-own: two replicas whose clocks differ would otherwise disagree about one proposal. Within one
-transaction `now()` is a single moment, so everything it decides about expiry agrees.
+Whether a proposal's time is up is judged by the database's clock, never by the replica's own: two
+replicas whose clocks differ would otherwise disagree about one proposal.
+
+A statement that decides a proposal, an operator's approval or rejection, or that claims an approval
+to carry it out, judges the proposal's expiry when the statement runs, `statement_timestamp()`. A
+transaction waits for the write lock after it begins, and `now()` is when it began: a proposal that
+expired during the wait would still look open. Everything else a transaction decides about expiry
+uses `now()`, one moment, so those decisions agree with each other; if they take a proposal for open
+when it expired during the wait, the statement that decides it refuses it.
 """
 
 from __future__ import annotations
@@ -122,10 +128,11 @@ class StoreTransaction:
     def retire_unclaimed(self, idempotency_key: str) -> None:
         """Set aside the proposal or approval under this key, if nothing has claimed it.
 
-        For one whose source case another proposal takes over in this transaction. It lapsed by
-        this transaction's reading of the clock, but a replica whose transaction read an earlier
-        moment could still find it open, and approve or claim it. Moved where nothing decides or
-        executes from, it never is, whatever any clock says.
+        For one whose source case another proposal takes over in this transaction: one that
+        lapsed by this transaction's reading of the clock, which a replica whose transaction read
+        an earlier moment could still find open, and approve or claim; or one that holds what a
+        rule refuses now. Moved where nothing decides or executes from, it never is, whatever any
+        clock says.
         """
         self._set_aside(f"{_CLAIMABLE} AND idempotency_key = :key", {"key": idempotency_key})
 
@@ -185,7 +192,7 @@ class StoreTransaction:
             "UPDATE operations SET approver_id = :approver, justification = :justification, "
             "approved_at = :now, state = 'approved' "
             "WHERE approval_request_id = :approval_id AND request_hash = :hash "
-            "AND expires_at > now() AND state = 'pending_approval'",
+            "AND expires_at > statement_timestamp() AND state = 'pending_approval'",
             {
                 "approver": approver_id,
                 "justification": justification,
@@ -219,7 +226,7 @@ class StoreTransaction:
             "UPDATE operations SET approver_id = :approver, justification = :justification, "
             "rejected_at = :now, state = 'rejected' "
             "WHERE approval_request_id = :approval_id AND request_hash = :hash "
-            "AND expires_at > now() AND state IN ('pending_approval', 'approved') "
+            "AND expires_at > statement_timestamp() AND state IN ('pending_approval', 'approved') "
             "AND used_at IS NULL",
             {
                 "approver": approver_id,
@@ -242,8 +249,8 @@ class StoreTransaction:
         result = self._run(
             "UPDATE operations SET state = 'executing', used_at = :now "
             "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
-            "AND caller_id = :caller AND request_hash = :hash AND expires_at > now() "
-            "AND state = 'approved'",
+            "AND caller_id = :caller AND request_hash = :hash "
+            "AND expires_at > statement_timestamp() AND state = 'approved'",
             {
                 "now": datetime.now(UTC),
                 "key": idempotency_key,
@@ -253,6 +260,33 @@ class StoreTransaction:
             },
         )
         return result.rowcount == 1
+
+    def approval_stands(
+        self,
+        *,
+        idempotency_key: str,
+        caller_id: str,
+        request_hash: str,
+        approval_request_id: str,
+    ) -> bool:
+        """Whether the approval could still be claimed: the row `claim_execution` would update.
+
+        Its expiry is judged when this statement runs, not when the transaction began: the
+        transaction may have waited for another replica's write, and the approval expired then.
+        """
+        found = self._run(
+            "SELECT 1 FROM operations "
+            "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
+            "AND caller_id = :caller AND request_hash = :hash "
+            "AND expires_at > statement_timestamp() AND state = 'approved'",
+            {
+                "key": idempotency_key,
+                "approval_id": approval_request_id,
+                "caller": caller_id,
+                "hash": request_hash,
+            },
+        ).scalar_one_or_none()
+        return found is not None
 
     def release_execution(self, idempotency_key: str) -> bool:
         """Undo a claim whose creation was certainly never acted on: approved again, unused."""

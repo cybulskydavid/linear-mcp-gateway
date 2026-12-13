@@ -137,6 +137,12 @@ class OperationKind(Protocol[RequestT_contra, FoundT, MadeT_co, ResultT_co]):
         """Whether a stored request holds every field the kind reads from it, of its type. One that
         does not is neither decided nor carried out."""
 
+    def accepted(self, request: Mapping[str, Any]) -> bool:
+        """Whether a stored request, one `readable` takes, holds nothing the rules for an agent's
+        request refuse today. One stored before a rule refused part of it can be shown and
+        rejected, but is neither approved nor carried out, whoever approved it before, and a
+        request without that part takes its source case over."""
+
     # -- Carrying an operation out ---------------------------------------------------------------
 
     def ready(self) -> None:
