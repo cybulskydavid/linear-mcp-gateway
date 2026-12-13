@@ -868,14 +868,17 @@ def test_an_attempt_that_could_not_get_a_token_is_in_the_trail(
     assert caplog.messages.count(logged + key) == len(agent_tried)
 
 
-@pytest.mark.parametrize("settled_by", ["an operator", "another execution", "its expiry"])
+@pytest.mark.parametrize(
+    "settled_by", ["an operator", "another execution", "its expiry", "a new approval"]
+)
 @pytest.mark.named_runs
 def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
     tmp_path: Path, settled_by: str
 ) -> None:
     """Has the agent repeat its call for an approved proposal while the adapter cannot obtain a
     token, and settles the approval while the adapter is being asked for one: an operator
-    withdraws it, another execution claims it, or it expires.
+    withdraws it, another execution claims it, it expires, or it expires and the same request is
+    proposed and approved again, under the same key.
 
     Checks the agent is told the operation changed rather than that the approval stands, that the
     audit trail records no attempt that sent nothing, and that the operation is as the settlement
@@ -902,6 +905,10 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
                 )
             elif settled_by == "its expiry":
                 expire_all_proposals(tmp_path)
+            elif settled_by == "a new approval":
+                expire_all_proposals(tmp_path)
+                (renewed,) = _proposals(service, "run-a")
+                approve_in_store(service.store, renewed)
             else:
                 with service.store.transaction() as transaction:
                     assert transaction.claim_execution(
@@ -924,7 +931,12 @@ def test_an_attempt_whose_approval_was_settled_while_it_waited_records_nothing(
 
     assert tried == []
     assert left is not None
-    states = {"an operator": "rejected", "another execution": "executing", "its expiry": "approved"}
+    states = {
+        "an operator": "rejected",
+        "another execution": "executing",
+        "its expiry": "approved",
+        "a new approval": "approved",
+    }
     assert left.state.value == states[settled_by]
 
 
