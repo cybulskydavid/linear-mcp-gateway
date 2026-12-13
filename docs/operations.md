@@ -77,12 +77,32 @@ It needs:
 docker run --rm -e MCP_DATABASE_URL "$image" python -m proxy.admin check
 ```
 
-`check` signs in as the gateway's role. If that succeeds, the database is already at the release's revision: replace the replicas one at a
-time, as step 2 below. If it fails, the release brings a migration, and **the replicas of the
-earlier version have to be stopped first**, every one of them. A replica checks the revision only
-when it starts, so one still running would go on writing what its own revision knew: a run it
-starts after `0002` is never entered in the table of runs, so the new replicas refuse it, and a
-proposal it stores after `0003` has no issue id. Then:
+`check` signs in as the gateway's role and prints what it found. Read what it prints: it fails
+for more than one reason, and only one of them calls for a migration.
+
+- **`The state database is up to date.`** The database is at the release's revision: replace the
+  replicas one at a time, as step 2 below.
+- **`Not ready: The state database is at revision ...; this gateway needs revision ...`**, or
+  **`Not ready: The state database has no schema; ...`** on a first deployment, each followed by the
+  `migrate` command to run first. The database needs migrating: take steps 1 and 2 below. On an
+  upgrade, **the replicas of the earlier version have to be stopped first**, every one of them. A
+  replica checks the revision only when it starts, so one still running would go on writing what
+  its own revision knew: a run it starts after `0002` is never entered in the table of runs, so the
+  new replicas refuse it, and a proposal it stores after `0003` has no issue id.
+- **Any other answer** does not mean the release brings a migration. Fix what it names, then run
+  `check` again:
+  - `Not done:` and an error of the database's driver, such as `OperationalError`: `check` got no
+    answer about the schema. The database was not reached, or it refused the role: correct
+    `MCP_DATABASE_URL`, the network or the role. A `Not done:` that names `MCP_DATABASE_URL` says
+    what is wrong with the setting.
+  - `which this gateway's image does not hold`: the database is at a revision this release does
+    not know, such as one a later version migrated it to. `migrate` refuses it too; the message
+    says what to do.
+  - `can change or delete the audit trail`, or `The trigger that keeps ... append-only is missing`:
+    the audit trail is not protected as it has to be. The message says what fixes it, and
+    [the state database](#the-state-database) explains the roles and the triggers.
+
+The steps:
 
 1. Bring the schema up to date with a one-off job, such as a Kubernetes `Job` or a pre-deploy
    hook. It takes a lock, so two jobs started together run one after the other.
@@ -569,9 +589,11 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 | `check` | exits with an error unless the schema is at this version's revision, the gateway's role cannot change the audit trail and both audit triggers fire always |
 | `retire-open-proposals` | after a restore, sets aside everything that could still execute |
 
-**Upgrades.** When `check` with the new image fails, stop every replica of the earlier version, run
-`migrate` with the new image, then start the new replicas; otherwise roll them one at a time (see
-[Deploy the gateway](#deploy-the-gateway)). No replica of an earlier version may write while or after the schema
+**Upgrades.** When `check` with the new image says the database needs migrating, stop every
+replica of the earlier version, run `migrate` with the new image, then start the new replicas; when
+it succeeds, roll them one at a time. Its other failures have fixes of their own: [Deploy the
+gateway](#deploy-the-gateway) says what each one means. No replica of an earlier version may
+write while or after the schema
 changes. A revision is one transaction, so a migration that fails changes nothing and can be run
 again. A replica refuses a
 database at a revision it does not know, older or newer. To roll back to an earlier image, restore
