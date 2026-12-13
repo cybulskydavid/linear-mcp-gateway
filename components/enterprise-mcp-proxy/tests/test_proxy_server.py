@@ -15,7 +15,7 @@ from starlette.routing import Mount
 
 import proxy.server
 from proxy import __version__
-from proxy.interfaces.mcp_layer import ADAPTER_CONCURRENCY
+from proxy.interfaces.mcp.server import ADAPTER_CONCURRENCY
 from proxy.interfaces.operator_web.views import UNFINISHED_LISTS
 from proxy.server import MAX_REQUEST_BODY_BYTES
 from support.gateway_helpers import (

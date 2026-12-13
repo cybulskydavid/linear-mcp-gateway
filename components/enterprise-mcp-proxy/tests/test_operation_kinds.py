@@ -20,27 +20,26 @@ from pydantic import BaseModel
 
 from proxy.background.resumption import ApprovalResumer
 from proxy.core.audit import OperationEvents
-from proxy.core.decisions import Decisions, OperatorDecisions
+from proxy.core.decisions import ApprovalDecision, Decisions, OperatorDecisions
+from proxy.core.errors import OperationConflict, OwnProposal
 from proxy.core.execution import OperationExecution
 from proxy.core.kinds import ByKind, Routed
 from proxy.core.operation import OTHER_KIND, identify
-from proxy.core.settlement import OperationSettlement, Settlements
-from proxy.errors import OperationConflict, OwnProposal
+from proxy.core.settlement import (
+    ClosingDecision,
+    OperationSettlement,
+    ReconciliationDecision,
+    ReconciliationOutcome,
+    Settlements,
+)
 from proxy.integrations.linear.errors import LinearUnavailable
-from proxy.integrations.linear.models import AdapterIssue
+from proxy.integrations.linear.models import AdapterIssue, LinearIssue
 from proxy.integrations.linear.operation_identity import operation_description
-from proxy.interfaces import mcp_layer
+from proxy.interfaces.mcp.tools import create_linear_issue as creation_tool
 from proxy.interfaces.operator_web import kinds as operator_kinds
 from proxy.interfaces.operator_web import views
 from proxy.interfaces.operator_web.actions import OperatorActions
 from proxy.interfaces.operator_web.kinds.create_linear_issue import CreationPages
-from proxy.models import (
-    ApprovalDecision,
-    ClosingDecision,
-    LinearIssue,
-    ReconciliationDecision,
-    ReconciliationOutcome,
-)
 from proxy.operations.create_linear_issue.kind import CreateLinearIssue
 from proxy.persistence import ProxyStore, StoredOperation
 from proxy.settings import ProxySettings
@@ -786,7 +785,7 @@ def test_a_renamed_tool_keeps_its_approvals_and_its_report(tmp_path: Path) -> No
         assert stored(before, approval_id).state.value == "approved"
 
     with (
-        patch.object(mcp_layer, "CREATE_LINEAR_ISSUE", "file_linear_issue"),
+        patch.object(creation_tool, "CREATE_LINEAR_ISSUE", "file_linear_issue"),
         agent_client(settings) as after,
     ):
         names = [tool["name"] for tool in rpc(after, "tools/list", {})["tools"]]

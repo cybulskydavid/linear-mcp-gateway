@@ -1,0 +1,91 @@
+# Changelog
+
+What changes for those who deploy the gateway. Versions follow
+[Semantic Versioning](https://semver.org/).
+
+## 1.0.0 (unreleased)
+
+The first release. What the gateway does, and what it has been checked against, is in the
+[README](README.md); how to deploy and run it is in [docs/operations.md](docs/operations.md).
+
+The image is published as `ghcr.io/cybulskydavid/enterprise-mcp-proxy:1.0.0`, with an attestation of
+the workflow and commit that built it. [Deploy the gateway](docs/operations.md#deploy-the-gateway)
+shows how to check it and deploy that very image by its digest; in short:
+
+```shell
+gh attestation verify oci://ghcr.io/cybulskydavid/enterprise-mcp-proxy:1.0.0 \
+  --repo cybulskydavid/linear-mcp-gateway \
+  --signer-workflow cybulskydavid/linear-mcp-gateway/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.0.0
+```
+
+### For a deployment of an earlier build
+
+The sections below compare 1.0.0 with the first build of the release branch, `e9acfb9`. A
+deployment of an earlier build stops every replica, and then:
+
+1. creates a second database role, for the replicas, and keeps the one it had as the schema's owner
+   ([The state database](docs/operations.md#the-state-database));
+2. runs `migrate` with `MCP_MIGRATION_DATABASE_URL` set to the owner and `MCP_DATABASE_URL` to the
+   new role;
+3. starts the replicas with `MCP_DATABASE_URL` set to the new role.
+
+#### Breaking
+
+- **The gateway runs as a database role that can only add to the audit trail.**
+  `MCP_DATABASE_URL` is that role. `MCP_MIGRATION_DATABASE_URL`, the schema's owner, is read by
+  `migrate` alone, which grants the gateway's role what it needs. A replica refuses to start as a
+  role that could change or delete `run_events` or `past_proposals`.
+- **The database refuses any change to the audit trail** (revisions `0004` and `0005`). A trigger
+  on each audit table refuses `UPDATE`, `DELETE` and `TRUNCATE` in every session, the owner's
+  included. A replica, and `check`, refuse a database where one is missing or does not fire
+  always; a data-only restore with `pg_restore --disable-triggers` leaves them so, and
+  [The state database](docs/operations.md#the-state-database) has the SQL that sets them up again.
+- **Schema names that say nothing of Linear** (revision `0006`), for queries of your own:
+
+  | Before | Now |
+  |---|---|
+  | `operations.linear_issue_id`, `past_proposals.linear_issue_id` | `target_id` |
+  | `source_cases.linear_team_id` | `target_scope` |
+  | `linear_backoff`, one row | `integration_backoff`, one row per integration (`integration = 'linear'`) |
+
+  The audit events are unchanged: their details still name `linear_issue_id`.
+- **The `read_audit_trail` tool is removed.** A host reads a run's trail with
+  `GET /trace/{run_id}`, or from the spans. `/docs`, `/redoc` and `/openapi.json` are no longer
+  served.
+- **Text an operator could read differently from what is sent is refused.** Titles,
+  descriptions, justifications and search queries may not hold bidirectional embeddings,
+  overrides or isolates; text made only of Hangul fillers or blank Braille patterns counts as
+  empty; a title is one line. A retried call whose text breaks these rules is refused as input.
+- **Logger names follow the packages.** A filter on one of these needs the new name:
+
+  | Before | Now |
+  |---|---|
+  | `proxy.governance.decisions`, `.execution`, `.settlement` | `proxy.core.decisions`, `.execution`, `.settlement` |
+  | `proxy.interfaces.mcp_layer` | `proxy.interfaces.mcp.errors` |
+  | `proxy.server`, for resuming approvals | `proxy.background.resumption` |
+
+  Two are new: `proxy.core.audit`, for an audit span that could not be recorded, and
+  `proxy.operations.search_linear_issues.search`. Span names and the tracer's name,
+  `enterprise-mcp-proxy`, are unchanged. A span's `exception` event names the failure's class by
+  its module, which moved: `proxy.errors.ApprovalPending` is now
+  `proxy.core.errors.ApprovalPending`, and so on for each package's failures.
+
+#### Added
+
+- **The audit trail is in the spans too.** Each run event is also a span, `audit <event type>`,
+  under the span of what caused it, started once its transaction has committed. It carries every
+  detail of the event, the approving operator and their justification included, so the trace
+  backend receives what the audit trail holds: give it the same access.
+
+#### Changed
+
+- **A search keeps the hold Linear's refusals put on the gateway.** While Linear is held, after a
+  rate limit or a refused credential, `search_linear_issues` sends nothing and tells the agent why,
+  and a refusal a search meets holds the gateway's other calls to Linear too. Before, a search
+  called Linear regardless, and the agent was told only that the operation failed, with a
+  reference to the logs.
+- **A database at a revision the image does not know is refused with what to do,** at start, in
+  `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
+- **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
+  builds it.

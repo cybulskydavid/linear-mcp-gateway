@@ -7,7 +7,7 @@ import anyio
 import httpx2
 import jwt
 
-from proxy.errors import (
+from proxy.identity.errors import (
     AuthenticationError,
     IdentityProviderUnavailable,
     InsufficientScope,

@@ -19,7 +19,7 @@ from mcp import Client
 from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
-from proxy.models import POLICY_URI, PolicyResourceResponse
+from proxy.core.policy import POLICY_URI, PolicyResourceResponse
 from pydantic import AnyUrl
 
 KEYCLOAK = "http://127.0.0.1:8080"
