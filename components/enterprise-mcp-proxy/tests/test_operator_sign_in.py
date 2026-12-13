@@ -31,6 +31,7 @@ from support.gateway_helpers import (
     call_tool,
     change_state,
     create_issue,
+    decide,
     expire_all_proposals,
     form_fields,
     gateway_app,
@@ -40,6 +41,7 @@ from support.gateway_helpers import (
     proposal_payload,
     propose,
     sign_in,
+    stored,
 )
 
 
@@ -74,6 +76,130 @@ def test_an_approval_whose_stored_title_is_not_text_is_listed_as_one_that_cannot
 
     assert link is not None and link.group(1) == "(cannot be read)"
     assert "cannot be read" in client.get(f"/operator/proposals/{approval_id}").text
+
+
+@pytest.mark.named_runs
+def test_text_stored_before_a_rule_refused_it_is_shown_with_what_it_hides(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation, then stores tag characters in its title, and a variation selector after
+    a letter and a private-use character in its description, as a gateway before the rule that
+    refuses them stored them. Reads the queue and the proposal's page, then approves it without
+    carrying it out and reads the list of approvals not carried out.
+
+    Checks each of those characters is shown as its code point, marked, where it stands in the
+    text, on every page that shows the text.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || jsonb_build_object("
+            "'title', CAST(:title AS text), 'description', CAST(:description AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            title="Checkout fails\U000e0068\U000e0069",
+            description="Update the READ\ufe00ME\ue000 now",
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    sign_in(client)
+    listed = rf'<a href="/operator/proposals/{re.escape(approval_id)}">(.*?)</a>'
+    title = "Checkout fails<mark>[U+E0068]</mark><mark>[U+E0069]</mark>"
+
+    waiting = re.search(listed, client.get("/operator").text)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    approve_without_executing(tmp_path, approval_id)
+    not_carried_out = re.search(listed, client.get("/operator").text)
+
+    assert waiting is not None and waiting.group(1) == title
+    assert f"<p><strong>{title}</strong></p>" in page
+    assert "<pre>Update the READ<mark>[U+FE00]</mark>ME<mark>[U+E000]</mark> now</pre>" in page
+    assert not_carried_out is not None and not_carried_out.group(1) == title
+
+
+# A zero-width space between two letters of English, which the rules for readable text refuse.
+_HIDDEN = {"title": "Checkout fails\u200bin EU", "description": "Update the READ\u200bME now"}
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("field", ["title", "description"])
+def test_text_stored_before_a_rule_refused_it_can_be_rejected_but_not_approved(
+    client: TestClient, tmp_path: Path, field: str
+) -> None:
+    """Proposes a creation, then stores a zero-width space in its title or description, as a
+    gateway before the rule that refuses it stored it. Opens its page, approves it there, then
+    rejects it.
+
+    Checks the page says why it cannot be approved, that a proposal without that text takes its
+    source case over while a rejection closes the case, and offers only the rejection; the approval
+    is refused as a conflict that leaves the proposal waiting, and the rejection is recorded.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || "
+            "jsonb_build_object(CAST(:field AS text), CAST(:text AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            field=field,
+            text=_HIDDEN[field],
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    refusal = "now refuses from agents, so it can be neither approved nor carried out"
+    advice = "without that text takes the case over; a rejection of this one closes the case"
+    sign_in(client)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    approved = decide(client, approval_id)
+    waiting = stored(client, approval_id).state.value
+    rejected = decide(client, approval_id, reject=True)
+
+    assert refusal in page and advice in page and "<mark>[U+200B]</mark>" in page
+    assert 'value="approve"' not in page and 'value="reject"' in page
+    assert approved.status_code == 409 and refusal in approved.text
+    assert waiting == "pending_approval"
+    assert rejected.status_code == 200
+    assert stored(client, approval_id).state.value == "rejected"
+
+
+@pytest.mark.named_runs
+def test_an_approval_of_text_a_rule_now_refuses_is_shown_as_never_carried_out(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """Proposes a creation, stores a zero-width space in its title, as a gateway before the rule
+    that refuses it stored it, and approves it without carrying it out, as an approval given
+    before that rule. Opens its page, then withdraws the approval there.
+
+    Checks the page says it will not be carried out, that a proposal without that text takes its
+    source case over, and that withdrawing closes the case, and does not say the gateway keeps
+    trying; the withdrawal is recorded as a rejection.
+    """
+    approval_id = propose(client)
+    assert (
+        change_state(
+            _settings(tmp_path),
+            "UPDATE operations SET request = request || "
+            "jsonb_build_object('title', CAST(:title AS text)) "
+            "WHERE approval_request_id = :approval_id",
+            title=_HIDDEN["title"],
+            approval_id=approval_id,
+        )
+        == 1
+    )
+    approve_without_executing(tmp_path, approval_id)
+    sign_in(client)
+    page = client.get(f"/operator/proposals/{approval_id}").text
+    withdrawn = decide(client, approval_id, reject=True)
+
+    assert "Approved, but it will not be carried out" in page
+    assert "without that text takes the case over; withdrawing this approval closes" in page
+    assert "A withdrawal counts as a rejection, and is final: it closes the proposal's" in page
+    assert "keeps trying" not in page and "as soon as it can" not in page
+    assert 'value="approve"' not in page and 'value="reject"' in page
+    assert withdrawn.status_code == 200
+    assert stored(client, approval_id).state.value == "rejected"
 
 
 @contextmanager

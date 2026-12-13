@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from proxy.core import measures
 from proxy.core.audit import record_event
 from proxy.core.errors import (
+    NoLongerAccepted,
     NotSentCredentialRefused,
     NotSentRateLimited,
     NotServed,
@@ -30,6 +31,7 @@ from proxy.core.operation import (
     Justification,
     created,
     is_served,
+    readable_request,
     stored_request,
 )
 from proxy.core.paging import parse_queue_cursor, queue_cursor
@@ -116,9 +118,16 @@ _EXPIRED_APPROVAL = (
 )
 
 _SET_ASIDE = (
-    "Set aside, so it can be neither decided nor carried out: the same request was proposed again "
-    "after this one expired, or the gateway's state was restored from a backup, which authorizes "
-    "nothing. The agent has to propose it again."
+    "Set aside, so it can be neither decided nor carried out: a later proposal of the same request "
+    "or for the same source case took its place, once this one had expired or because it holds "
+    "text this gateway now refuses from agents; or the gateway's state was restored from a backup, "
+    "which authorizes nothing, and the agent has to propose it again."
+)
+
+_REFUSED_NOW = (
+    "Approved, but it will not be carried out, and nothing was created: it holds text this "
+    "gateway now refuses from agents. A proposal for its source case without that text takes the "
+    "case over; withdrawing this approval closes the case, as any rejection does."
 )
 
 _CREDENTIAL_REFUSED = (
@@ -233,8 +242,11 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         if self.is_own_proposal(proposal, approver_id):
             return OwnProposal()
         kind = self.execution.kind
-        if not is_served(stored_request(proposal, kind), kind.served_target):
+        request = stored_request(proposal, kind)
+        if not is_served(request, kind.served_target):
             return NotServed(kind.describe_target(kind.served_target))
+        if not kind.accepted(request):
+            return NoLongerAccepted()
         return None
 
     def carry_out(self, approval_request_id: str) -> ApprovalOutcome[MadeT]:
@@ -357,12 +369,21 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
             message = _SET_ASIDE
         elif proposal.status == "expired" and proposal.state is OperationState.approved:
             message = _EXPIRED_APPROVAL
+        elif proposal.status == "approved" and self._holds_refused_text(proposal):
+            message = _REFUSED_NOW
         return ApprovalOutcome[MadeT](
             status=proposal.status,
             approval_request_id=proposal.approval_request_id,
             issue=created(proposal, self.execution.kind),
             message=message,
         )
+
+    def _holds_refused_text(self, proposal: StoredOperation) -> bool:
+        """Whether the proposal's stored request holds what the rules for an agent's request refuse
+        today, so that an approval of it is never carried out."""
+        kind = self.execution.kind
+        request = readable_request(proposal, kind)
+        return request is not None and not kind.accepted(request)
 
 
 class Decisions(Generic[MadeT, QueuedT]):

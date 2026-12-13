@@ -53,10 +53,28 @@ deployment of an earlier build stops every replica, and then:
 - **The `read_audit_trail` tool is removed.** A host reads a run's trail with
   `GET /trace/{run_id}`, or from the spans. `/docs`, `/redoc` and `/openapi.json` are no longer
   served.
-- **Text an operator could read differently from what is sent is refused.** Titles,
-  descriptions, justifications and search queries may not hold bidirectional embeddings,
-  overrides or isolates; text made only of Hangul fillers or blank Braille patterns counts as
-  empty; a title is one line. A retried call whose text breaks these rules is refused as input.
+- **Text an operator could read differently from what is sent is refused.** Titles, descriptions,
+  justifications and search queries may not hold bidirectional embeddings, overrides or isolates,
+  control characters other than a tab, a line feed and a carriage return, private-use characters,
+  noncharacters or interlinear annotation characters, nor the characters Unicode says display
+  nothing, such as tag characters, zero-width spaces, soft hyphens, byte order marks and Hangul
+  fillers, except where writing uses them: a variation selector after a character Unicode gives that
+  variant, such as an emoji or an ideograph; a joiner beside a virama or between two letters of
+  Arabic-script text, and a zero-width joiner beside one such letter, or between two pictographs,
+  which it makes one emoji: two of Unicode 18.0's Extended_Pictographic characters, the first
+  followed by nothing but U+FE0F or a skin tone; a direction mark (U+200E, U+200F, U+061C) beside a
+  character with no direction of its own, such as a space, punctuation or a digit, or at an end of
+  the text, where the nearest letter before or after it is right-to-left, and not beside another
+  mark; and the Mongolian vowel separator before a final A or E. The flags of England, Scotland and
+  Wales, written with tag characters, are refused. Text made only of blank Braille patterns counts
+  as empty; a title is one line. The schema of each field says so. A retried call whose text breaks
+  these rules is refused as input, and an operator whose justification does is told what to do. A
+  proposal stored before the upgrade keeps its text and its hash: its pages show each character
+  these rules refuse as its code point, marked, and one that holds such a character can be rejected
+  but not approved. An approval of one, given before the upgrade, is not carried out: it stays
+  approved until an operator withdraws it or it expires; its page says so. A proposal for its
+  source case without those characters takes the case over from it, as from an expired proposal;
+  a rejection of it, or a withdrawal of its approval, closes the case, as any rejection does.
 - **Logger names follow the packages.** A filter on one of these needs the new name:
 
   | Before | Now |

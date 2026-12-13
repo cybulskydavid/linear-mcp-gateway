@@ -19,7 +19,13 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from proxy.core.errors import IN_FLIGHT_DETAIL, OperationConflict, OperationInFlight
+from proxy.core.decisions import ApprovalDecision
+from proxy.core.errors import (
+    IN_FLIGHT_DETAIL,
+    NoLongerAccepted,
+    OperationConflict,
+    OperationInFlight,
+)
 from proxy.core.kinds import ApprovalPayload
 from proxy.core.operation import identify
 from proxy.core.service import ProxyService
@@ -787,6 +793,64 @@ def test_an_operation_is_not_reconciled_by_a_gateway_for_another_team(
     assert str(refused.value) == naming(
         "Could not verify the existing Linear issue; operation remains blocked", integration
     )
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize(
+    ("field", "hidden"),
+    [("title", "Checkout fails\u200bin EU"), ("description", "Update the READ\u200bME now")],
+)
+def test_an_approval_of_text_a_rule_now_refuses_is_not_carried_out(
+    tmp_path: Path, field: str, hidden: str
+) -> None:
+    """Proposes a creation, stores a zero-width space in its title or description, as a gateway
+    before the rule that refuses it stored it, and approves it without carrying it out, as a stop
+    leaves an approval. Runs the gateway's pass over it, retries it as the agent with the request
+    whose hash it still has, and withdraws it.
+
+    Checks neither the pass nor the retry claims it or sends anything to Linear, the retry is told
+    why, and the withdrawal is recorded.
+    """
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    caller = CallerIdentity(user_id=AGENT_ID)
+    request = CreateLinearIssueRequest(**proposal_payload())
+    try:
+        approval_id = service.proposals.answer(request=request, caller=caller).approval_request_id
+        assert (
+            change_state(
+                settings,
+                "UPDATE operations SET request = request || "
+                "jsonb_build_object(CAST(:field AS text), CAST(:text AS text)) "
+                "WHERE approval_request_id = :approval_id",
+                field=field,
+                text=hidden,
+                approval_id=approval_id,
+            )
+            == 1
+        )
+        approve_in_store(service.store, approval_id)
+        retry = request.model_copy(
+            update={"approval": ApprovalPayload(approval_request_id=approval_id)}
+        )
+
+        with patch.object(MockLinearAdapter, "create_issue") as create:
+            passed = service.execution.run_stored(approval_id)
+            with pytest.raises(NoLongerAccepted, match="neither approved nor carried out"):
+                service.proposals.answer(request=retry, caller=caller)
+        left = service.decisions.inspect_approval(approval_id)
+        withdrawn = service.decisions.reject(
+            approval_request_id=approval_id,
+            decision=ApprovalDecision(request_hash=left.request_hash, justification="Hidden text"),
+            approver_id=OPERATOR_ID,
+        )
+    finally:
+        service.store.close()
+
+    create.assert_not_called()
+    assert passed is None
+    assert left.state.value == "approved" and left.used_at is None
+    assert withdrawn.status == "rejected"
 
 
 def _target_of(service: Any, approval_id: str) -> str:

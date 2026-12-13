@@ -43,6 +43,7 @@ from proxy.operations.create_linear_issue.models import (
     PendingProposal,
 )
 from proxy.persistence import SourceCaseKey, StoredOperation
+from proxy.shared.validation import refused_at
 
 _tracer = trace.get_tracer("enterprise-mcp-proxy")
 
@@ -136,6 +137,11 @@ class CreateLinearIssue:
     def readable(self, request: Mapping[str, Any]) -> bool:
         texts = all(isinstance(request.get(field), str) for field in ("title", "description"))
         return texts and isinstance(request.get("priority"), int)
+
+    def accepted(self, request: Mapping[str, Any]) -> bool:
+        """Whether the title and description hold no character the rules for readable text refuse
+        today: the characters the operator's pages mark in text stored before those rules."""
+        return not any(refused_at(request[field]) for field in ("title", "description"))
 
     def ready(self) -> None:
         try:
