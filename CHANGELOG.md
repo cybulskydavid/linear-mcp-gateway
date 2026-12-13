@@ -98,3 +98,7 @@ deployment of an earlier build stops every replica, and then:
 - **An operator's rejection or closing is shown as its own transaction left it.** Before, the page
   read the operation again once the decision was committed; a failure of that read reported an
   error for a decision that stood, and a retry was refused as already decided.
+- **An approval that expires while another replica writes is neither approved nor carried out.**
+  An operator's approval and the claim that carries one out judge the expiry when they run.
+  Before, they judged it by when their transaction began, before it waited for the write lock
+  another replica held, so either could take effect up to that wait after the expiry.

@@ -32,11 +32,14 @@ from proxy.persistence import (
 from proxy.persistence.schema import current_revision, head_revision
 from support import postgres
 from support.gateway_helpers import (
+    OPERATOR_ID,
     MockLinearAdapter,
     add_event,
     agent_client,
+    approve_in_store,
     approve_without_executing,
     change_state,
+    commit,
     create_issue,
     decide,
     gateway_app,
@@ -46,6 +49,7 @@ from support.gateway_helpers import (
     propose,
     read_state,
     service_of,
+    until_a_writer_waits,
     wait_for_state,
 )
 
@@ -471,6 +475,72 @@ def test_writes_from_two_replicas_run_one_at_a_time(tmp_path: Path) -> None:
     first.close()
     second.close()
     assert order == ["first", "second"]
+
+
+@pytest.mark.named_runs
+@pytest.mark.parametrize("statement", ["approve_proposal", "claim_execution"])
+def test_an_approval_that_expires_while_waiting_for_another_replica_takes_no_effect(
+    tmp_path: Path, statement: str
+) -> None:
+    """Holds a write transaction open on one store, as another replica would, while a second store
+    approves a proposal, or claims an approved one to carry it out, and has the proposal expire
+    while the second waits for the first.
+
+    Checks the approval or the claim is refused and the proposal stays as it was: its expiry is
+    judged when the statement runs, after the wait, not when its transaction began.
+    """
+    settings = gateway_settings(tmp_path)
+    with agent_client(settings) as client:
+        approval_id = propose(client)
+    holder, waiter = gateway_store(settings), gateway_store(settings)
+    inside, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with holder.transaction():
+            inside.set()
+            release.wait(10)
+
+    try:
+        if statement == "claim_execution":
+            approve_in_store(waiter, approval_id)
+        proposal = waiter.get_proposal(approval_id)
+        assert proposal is not None
+        arguments = (
+            {"approver_id": OPERATOR_ID, "justification": "Reviewed it"}
+            if statement == "approve_proposal"
+            else {"idempotency_key": proposal.idempotency_key, "caller_id": proposal.caller_id}
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            held = pool.submit(hold)
+            try:
+                assert inside.wait(10)
+                attempt = pool.submit(
+                    commit,
+                    waiter,
+                    statement,
+                    approval_request_id=approval_id,
+                    request_hash=proposal.request_hash,
+                    **arguments,
+                )
+                until_a_writer_waits(holder)
+                change_state(
+                    settings,
+                    "UPDATE operations SET expires_at = clock_timestamp() "
+                    "WHERE approval_request_id = :approval_id",
+                    approval_id=approval_id,
+                )
+            finally:
+                release.set()
+            held.result(10)
+            assert attempt.result(10) is False
+    finally:
+        holder.close()
+        waiter.close()
+    assert read_state(
+        settings,
+        "SELECT state, used_at FROM operations WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    ) == [("pending_approval" if statement == "approve_proposal" else "approved", None)]
 
 
 def test_reads_in_a_snapshot_see_one_moment(tmp_path: Path) -> None:

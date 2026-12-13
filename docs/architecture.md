@@ -499,7 +499,9 @@ released, and reconciliation.
   ends, whichever way, the operation stays settled, and nothing is recorded after the decision.
 - Proposals expire (`MCP_APPROVAL_TTL_SECONDS`, 600 by default, counted from when the proposal was
   made). The database's clock sets the expiry and judges it, so every replica agrees on it whatever
-  its own clock says. A decision lives exactly as long as its proposal: an expired proposal can be
+  its own clock says. An operator's approval, and the claim that carries one out, judge it when they
+  run, after any wait for the write lock another replica holds: an approval that expired during the
+  wait takes no effect. A decision lives exactly as long as its proposal: an expired proposal can be
   neither approved nor executed, even when it was approved before it expired. One that never started
   executing is replaced by a fresh one when the same caller repeats the same request, of the same
   kind, and the replacement needs a new decision. The replaced one moves to `past_proposals`, where
