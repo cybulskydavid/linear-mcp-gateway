@@ -25,7 +25,9 @@ class OperatorActions(Generic[MadeT]):
     """What the operator's pages do, kept apart from how a page asks for it.
 
     Each returns what it led to with the name of the operation's kind, as the core routed it, so a
-    page shows it as that kind's pages do without reading the operation once it is recorded.
+    page shows it as that kind's pages do without reading the operation once it is recorded. A
+    rejection and a closing read what they led to inside their own transaction: no read after the
+    commit can fail and leave a decision that stands reported as a failure.
     """
 
     def __init__(
@@ -48,19 +50,18 @@ class OperatorActions(Generic[MadeT]):
     async def reject(
         self, approval_request_id: str, **decision: Any
     ) -> Routed[ApprovalOutcome[MadeT]]:
-        await self._record(
-            self._decisions.reject, approval_request_id=approval_request_id, **decision
+        return await self._record(
+            self._decisions.reject_routed, approval_request_id=approval_request_id, **decision
         )
-        return await self._status(approval_request_id)
 
     async def close(
         self, approval_request_id: str, **decision: Any
     ) -> Routed[ApprovalOutcome[MadeT]]:
         """Looks for the issue in Linear first, so it waits for a place too."""
-        await self._call_linear(
+        closed = await self._call_linear(
             self._settlement.close, approval_request_id=approval_request_id, **decision
         )
-        return await self._status(approval_request_id)
+        return self._decisions.outcome_routed(closed)
 
     async def reconcile(
         self, approval_request_id: str, **decision: Any
@@ -69,9 +70,6 @@ class OperatorActions(Generic[MadeT]):
         return await self._call_linear(
             self._settlement.reconcile_routed, approval_request_id=approval_request_id, **decision
         )
-
-    async def _status(self, approval_request_id: str) -> Routed[ApprovalOutcome[MadeT]]:
-        return await self._record(self._decisions.approval_status_routed, approval_request_id)
 
     async def _record(self, call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Run what only needs the gateway's state, on the shared pool."""

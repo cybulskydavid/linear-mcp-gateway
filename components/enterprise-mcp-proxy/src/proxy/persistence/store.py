@@ -11,8 +11,8 @@ from typing import Any
 from sqlalchemy import Connection, Engine, create_engine, make_url, text
 
 from proxy.persistence.records import (
-    OPERATION_COLUMNS,
     PAST_EXPIRY,
+    PROPOSAL_BY_APPROVAL_ID,
     Attention,
     AttentionReason,
     AttentionWindow,
@@ -161,14 +161,7 @@ class ProxyStore:
 
     def get_proposal(self, approval_request_id: str) -> StoredOperation | None:
         """The proposal under this approval id, also one that was set aside since."""
-        rows = self._fetch(
-            f"SELECT {OPERATION_COLUMNS}, NULL::timestamptz AS replaced_at, {PAST_EXPIRY} "
-            "FROM operations WHERE approval_request_id = :approval_id "
-            "UNION ALL "
-            f"SELECT {OPERATION_COLUMNS}, replaced_at, {PAST_EXPIRY} FROM past_proposals "
-            "WHERE approval_request_id = :approval_id",
-            {"approval_id": approval_request_id},
-        )
+        rows = self._fetch(PROPOSAL_BY_APPROVAL_ID, {"approval_id": approval_request_id})
         return StoredOperation.from_row(rows[0]) if rows else None
 
     def get_operation(self, idempotency_key: str) -> StoredOperation | None:
