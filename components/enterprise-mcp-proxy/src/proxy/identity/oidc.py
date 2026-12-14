@@ -41,18 +41,21 @@ class OidcError(Exception):
 
 def _secure(url: str, *, issuer: str) -> bool:
     """Whether the gateway may call `url`, an endpoint `issuer` names: an https URL with a host, or
-    loopback http when the issuer is loopback http itself, and in either case a URL that can be
-    read, port included."""
+    loopback http when the issuer is loopback http itself, as the gateway's HTTP client reads it,
+    with a port from 0 to 65535."""
     try:
-        parts = urlsplit(url)
-        # Read only to fail here: a port that is not a number from 0 to 65535 raises when read,
-        # and would otherwise raise in whatever reads it first, or reach the browser as it is.
-        _ = parts.port
-    except ValueError:
+        # The client's own reading, so that a URL it would refuse when called is refused here,
+        # where the refusal is a page or a 503: `urlsplit` lets control characters through, and
+        # drops a leading space the client keeps. Reading a host that is not valid IDNA raises.
+        parsed = httpx2.URL(url)
+        scheme, host = parsed.scheme, parsed.host
+        # Read only to fail here: the client takes any port that is a number, 70000 as well.
+        _ = urlsplit(url).port
+    except (httpx2.InvalidURL, ValueError):
         return False
-    if parts.scheme == "https" and parts.hostname:
+    if scheme == "https" and host:
         return True
-    return is_loopback_http(url) and is_loopback_http(issuer)
+    return scheme == "http" and is_loopback_http(url) and is_loopback_http(issuer)
 
 
 @dataclass(frozen=True)
