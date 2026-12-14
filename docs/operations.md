@@ -162,7 +162,7 @@ limit or two equal secrets stop the gateway rather than fall back to a default.
 | Variable | Required | Meaning |
 |---|---|---|
 | `MCP_PUBLIC_BASE_URL` | yes | the address people and MCP hosts open the gateway at, `https://` with no path |
-| `MCP_DATABASE_URL` | yes | the state database as the [gateway's role](#the-state-database), `postgresql://user:password@host:5432/database` (or `postgres://`); percent-encode a password's `@`, `:`, `/`, `%` and the like, as `p%40ss` for `p@ss` |
+| `MCP_DATABASE_URL` | yes | the state database as the [gateway's role](#the-state-database), `postgresql://user:password@host:5432/database` (or `postgres://`); percent-encode a password's `@`, `:`, `/`, `%` and the like, as `p%40ss` for `p@ss`. An attempt to connect gives up after 10 seconds unless the URL sets its own, as `?connect_timeout=30`, or `PGCONNECT_TIMEOUT` does |
 | `MCP_DATABASE_POOL_SIZE` | no | connections each replica keeps open (`10`) |
 | `MCP_OAUTH_ISSUER` | yes | the realm MCP hosts get access tokens from, `https://<host>/realms/<realm>` |
 | `MCP_OAUTH_SCOPE` | no | the scope an access token must carry (`linear-gateway`) |
@@ -588,6 +588,9 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 | `migrate` | brings the schema to this version's revision; run once per release, before the replicas |
 | `check` | exits with an error unless the schema is at this version's revision, the gateway's role cannot change the audit trail and both audit triggers fire always |
 | `retire-open-proposals` | after a restore, sets aside everything that could still execute |
+
+A command's connection gives up after 10 seconds, as a replica's does, unless its URL sets
+`connect_timeout` or the environment `PGCONNECT_TIMEOUT`.
 
 **Upgrades.** When `check` with the new image says the database needs migrating, stop every
 replica of the earlier version, run `migrate` with the new image, then start the new replicas; when

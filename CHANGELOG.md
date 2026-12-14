@@ -105,6 +105,12 @@ deployment of an earlier build stops every replica, and then:
   reference to the logs.
 - **A database at a revision the image does not know is refused with what to do,** at start, in
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
+- **An error of the state database no longer carries the values of its statement.** Before, a
+  write that failed put what it was writing, such as an operator's justification, in the server's
+  log and in the span that recorded the failure.
+- **A connection to the state database gives up after 10 seconds,** unless the database's URL sets
+  `connect_timeout` or the environment `PGCONNECT_TIMEOUT`. Before, psycopg waited 130 seconds, and
+  a replica's request, `check` or `migrate` waited with it.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
 - **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or

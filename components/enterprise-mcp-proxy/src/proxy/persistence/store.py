@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -39,19 +40,32 @@ _UNFINISHED: dict[Unfinished, tuple[str, str]] = {
 }
 
 
+# How long an attempt to connect to the state database may take, unless its URL sets
+# `connect_timeout` or the environment `PGCONNECT_TIMEOUT`, which psycopg reads as libpq does.
+# psycopg would wait 130 seconds, while a request of a replica that cannot reach its database waits
+# with it, and `check` or `migrate` seem to hang.
+CONNECT_TIMEOUT_SECONDS = 10
+
+
 def database_engine(url: str, *, pool_size: int = 10) -> Engine:
     """An engine for a `postgresql://` URL, or its `postgres://` spelling, through psycopg.
 
     The settings accept both, and a library that no longer knows the short name must not refuse
-    a URL the configuration let through.
+    a URL the configuration let through. An attempt to connect gives up after
+    `CONNECT_TIMEOUT_SECONDS`, unless the URL or the environment sets its own. A statement's
+    values are left out of the errors it raises: they hold what agents and operators wrote, and an
+    error reaches the server's log and the span that recorded it.
     """
     parsed = make_url(url)
     if parsed.get_backend_name() not in ("postgresql", "postgres"):
         raise ValueError("the state database must be PostgreSQL")
+    if "connect_timeout" not in parsed.query and "PGCONNECT_TIMEOUT" not in os.environ:
+        parsed = parsed.update_query_dict({"connect_timeout": str(CONNECT_TIMEOUT_SECONDS)})
     return create_engine(
         parsed.set(drivername="postgresql+psycopg"),
         pool_size=pool_size,
         pool_pre_ping=True,
+        hide_parameters=True,
     )
 
 
