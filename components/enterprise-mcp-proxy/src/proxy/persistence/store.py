@@ -9,7 +9,9 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, create_engine, make_url, text
+import psycopg
+from sqlalchemy import Connection, Engine, create_engine, event, make_url, text
+from sqlalchemy.engine import ExceptionContext
 
 from proxy.persistence.records import (
     PAST_EXPIRY,
@@ -53,20 +55,52 @@ def database_engine(url: str, *, pool_size: int = 10) -> Engine:
     The settings accept both, and a library that no longer knows the short name must not refuse
     a URL the configuration let through. An attempt to connect gives up after
     `CONNECT_TIMEOUT_SECONDS`, unless the URL or the environment sets its own. A statement's
-    values are left out of the errors it raises: they hold what agents and operators wrote, and an
-    error reaches the server's log and the span that recorded it.
+    values are left out of the errors it raises, and so are the database's own words: both can
+    hold what agents and operators wrote, and an error reaches the server's log and the span that
+    recorded it.
     """
     parsed = make_url(url)
     if parsed.get_backend_name() not in ("postgresql", "postgres"):
         raise ValueError("the state database must be PostgreSQL")
     if "connect_timeout" not in parsed.query and "PGCONNECT_TIMEOUT" not in os.environ:
         parsed = parsed.update_query_dict({"connect_timeout": str(CONNECT_TIMEOUT_SECONDS)})
-    return create_engine(
+    engine = create_engine(
         parsed.set(drivername="postgresql+psycopg"),
         pool_size=pool_size,
         pool_pre_ping=True,
         hide_parameters=True,
     )
+    event.listen(engine, "handle_error", _withhold_what_the_database_said)
+    return engine
+
+
+def _withhold_what_the_database_said(context: ExceptionContext) -> None:
+    """Replace the words of an error the database reported with its SQLSTATE and the names of the
+    objects it was about.
+
+    The database quotes what it was given: the whole row that broke a constraint, a value it could
+    not read. Its words would reach the server's log and the span that recorded the error, outside
+    the audit trail. The error keeps its type, and `diag` keeps everything the database reported,
+    for code that has to tell one error from another. An error psycopg raises itself, such as a
+    connection that failed, has no SQLSTATE and keeps its words: they name the host and the user,
+    never the password, and `check` shows them to the operator.
+    """
+    error = context.original_exception
+    if not isinstance(error, psycopg.Error) or error.sqlstate is None:
+        return
+    named = (
+        ("table", error.diag.table_name),
+        ("column", error.diag.column_name),
+        ("constraint", error.diag.constraint_name),
+    )
+    parts = [f"SQLSTATE {error.sqlstate}"]
+    parts += (f"{kind} {name}" for kind, name in named if name)
+    said = ", ".join(parts)
+    error.args = (said,)
+    wrapper = context.sqlalchemy_exception
+    if wrapper is not None:
+        # SQLAlchemy copied the database's words into its own error before this hook ran.
+        wrapper.args = (f"({type(error).__module__}.{type(error).__name__}) {said}",)
 
 
 class AdvisoryLock:

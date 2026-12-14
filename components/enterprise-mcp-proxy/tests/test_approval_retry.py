@@ -35,6 +35,7 @@ from proxy.integrations.linear.linear import LinearGraphQLAdapter
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.persistence import ProxyStore
 from proxy.settings import ProxySettings
+from support import postgres
 from support.gateway_helpers import (
     ANOTHER_TEAM,
     INTEGRATIONS,
@@ -1014,7 +1015,7 @@ def test_an_attempt_whose_record_is_not_committed_is_not_logged(
         with (
             patch.object(MockLinearAdapter, "ensure_ready", side_effect=LinearUnavailable()),
             caplog.at_level(logging.WARNING, logger="proxy.core.execution"),
-            pytest.raises(DBAPIError, match="commit refused"),
+            pytest.raises(DBAPIError) as refused,
         ):
             service.proposals.answer(
                 request=CreateLinearIssueRequest(
@@ -1029,6 +1030,7 @@ def test_an_attempt_whose_record_is_not_committed_is_not_logged(
     finally:
         service.store.close()
 
+    assert postgres.said(refused.value) == "commit refused"
     assert tried == []
     assert [message for message in caplog.messages if message.startswith("Nothing was sent")] == []
     assert left is not None and left.state.value == "approved" and left.used_at is None

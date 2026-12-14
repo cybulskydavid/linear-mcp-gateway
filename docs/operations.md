@@ -592,6 +592,12 @@ and to migrate also `MCP_MIGRATION_DATABASE_URL`, and nothing else:
 A command's connection gives up after 10 seconds, as a replica's does, unless its URL sets
 `connect_timeout` or the environment `PGCONNECT_TIMEOUT`.
 
+An error the database reports, to a command or to a replica, names the statement, its SQLSTATE and
+the table, column or constraint the database named. It never repeats the values the statement
+carried or the database's own message, which can quote them: the database's own log has that
+message, if the database logs errors. An error in connecting, such as a password refused, keeps its
+words: they name the host and the user, never the password.
+
 **Upgrades.** When `check` with the new image says the database needs migrating, stop every
 replica of the earlier version, run `migrate` with the new image, then start the new replicas; when
 it succeeds, roll them one at a time. Its other failures have fixes of their own: [Deploy the
