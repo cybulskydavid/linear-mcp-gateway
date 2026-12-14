@@ -41,8 +41,15 @@ class OidcError(Exception):
 
 def _secure(url: str, *, issuer: str) -> bool:
     """Whether the gateway may call `url`, an endpoint `issuer` names: an https URL with a host, or
-    loopback http when the issuer is loopback http itself."""
-    parts = urlsplit(url)
+    loopback http when the issuer is loopback http itself, and in either case a URL that can be
+    read, port included."""
+    try:
+        parts = urlsplit(url)
+        # Read only to fail here: a port that is not a number from 0 to 65535 raises when read,
+        # and would otherwise raise in whatever reads it first, or reach the browser as it is.
+        _ = parts.port
+    except ValueError:
+        return False
     if parts.scheme == "https" and parts.hostname:
         return True
     return is_loopback_http(url) and is_loopback_http(issuer)
@@ -207,7 +214,8 @@ class IssuerKeys:
             # settings allow only to test, may name endpoints on loopback http too.
             if not _secure(metadata[endpoint], issuer=self._issuer):
                 raise OidcError(
-                    "The identity provider's configuration names an endpoint that is not https."
+                    "The identity provider's configuration names an endpoint that is not a valid "
+                    "https URL."
                 )
         self._metadata = metadata
         return metadata

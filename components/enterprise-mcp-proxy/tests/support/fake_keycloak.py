@@ -47,6 +47,8 @@ class FakeKeycloak:
         self.subject = OPERATOR_SUBJECT
         # Changes to the signing key as the realm publishes it; a value of None leaves a member out.
         self.published: dict[str, Any] = {}
+        # Changes to the configuration as the realm publishes it.
+        self.configuration: dict[str, Any] = {}
         self._codes: dict[str, tuple[str, str, dict[str, Any], Any]] = {}
 
     def access_token(
@@ -99,6 +101,7 @@ class FakeKeycloak:
                     "authorization_endpoint": f"{self.issuer}/protocol/openid-connect/auth",
                     "token_endpoint": f"{self.issuer}/protocol/openid-connect/token",
                     "jwks_uri": f"{self.issuer}/protocol/openid-connect/certs",
+                    **self.configuration,
                 },
             )
         if url == f"{self.issuer}/protocol/openid-connect/certs":

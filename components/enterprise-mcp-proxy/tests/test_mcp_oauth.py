@@ -615,21 +615,25 @@ def _discovered(issuer: str, **endpoints: str) -> dict[str, Any]:
         "http://127.0.0.1:8080/realms/acme/endpoint",
         "ftp://sso.example.test/realms/acme/endpoint",
         "https:///realms/acme/endpoint",
+        "https://[::1/realms/acme/endpoint",
+        "https://sso.example.test:port/realms/acme/endpoint",
+        "https://sso.example.test:70000/realms/acme/endpoint",
     ],
 )
-def test_an_endpoint_the_provider_names_must_be_https(endpoint: str, url: str) -> None:
+def test_an_endpoint_the_provider_names_must_be_a_valid_https_url(endpoint: str, url: str) -> None:
     """Has an https issuer name one of its endpoints as plain http, as http to this machine, with
-    another scheme, or as https without a host. Checks the configuration is refused, saying an
-    endpoint is not https."""
-    with pytest.raises(OidcError, match="not https"):
+    another scheme, as https without a host, with an IPv6 address left open, or with a port that is
+    not a number from 0 to 65535. Checks the configuration is refused, saying an endpoint is not a
+    valid https URL."""
+    with pytest.raises(OidcError, match="not a valid https URL"):
         _discovered(ISSUER, **{endpoint: url})
 
 
 def test_a_sign_in_sends_no_secret_to_a_token_endpoint_in_clear(tmp_path: Path) -> None:
     """Has the provider name its token endpoint as plain http, then completes an operator's sign-in.
 
-    Checks the sign-in is refused, saying an endpoint is not https, and the gateway asked for the
-    configuration and nothing else: the client secret was not sent.
+    Checks the sign-in is refused, saying an endpoint is not a valid https URL, and the gateway
+    asked for the configuration and nothing else: the client secret was not sent.
     """
     published = _published(
         ISSUER, token_endpoint="http://sso.example.test/realms/acme/protocol/openid-connect/token"
@@ -644,7 +648,7 @@ def test_a_sign_in_sends_no_secret_to_a_token_endpoint_in_clear(tmp_path: Path) 
 
     client = OidcClient(_settings(tmp_path), transport=httpx2.MockTransport(provider))
     try:
-        with pytest.raises(OidcError, match="not https"):
+        with pytest.raises(OidcError, match="not a valid https URL"):
             client.sign_in(code="code", code_verifier="verifier", nonce="nonce")
     finally:
         client.close()
@@ -657,5 +661,5 @@ def test_a_provider_on_this_machine_may_name_endpoints_on_it_in_clear() -> None:
     first configuration is taken and the second refused."""
     local = "http://127.0.0.1:8080/realms/linear-local"
     assert _discovered(local) == _published(local)
-    with pytest.raises(OidcError, match="not https"):
+    with pytest.raises(OidcError, match="not a valid https URL"):
         _discovered(local, token_endpoint="http://sso.example.test/realms/acme/token")
