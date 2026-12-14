@@ -107,6 +107,13 @@ deployment of an earlier build stops every replica, and then:
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
+- **The image's dependencies are past the advisories published against them.** OpenTelemetry is
+  1.45.2: before, parsing a request's `traceparent` took time quadratic in its length, and parsing
+  its `tracestate` had no bound, and the MCP SDK parses both from every request an agent sends.
+  certifi is 2026.11.20, without the
+  emSign roots whose intermediate keys were compromised; the OTLP exporter trusts its bundle.
+  urllib3 is 2.8.0 and PyJWT 2.15.1. OpenTelemetry's exporter brings two packages of its own,
+  `opentelemetry-exporter-http-transport` and `opentelemetry-exporter-otlp-common`.
 - **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or
   the operator's pages, still gets FastAPI's `{"detail": [...]}` with each parameter's `type`,
   `loc` and `msg`, but without `input` or `ctx`. Each `msg` is the gateway's own: a malformed
