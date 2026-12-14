@@ -109,8 +109,10 @@ def main() -> None:
         print(f"Not ready: {error}", file=sys.stderr)
         raise SystemExit(1) from None
     except (RuntimeError, SQLAlchemyError) as error:
-        # The driver's own message, which names the host and the user but never the password,
-        # rather than SQLAlchemy's, which quotes the statement and its parameters as well.
+        # The driver's own message rather than SQLAlchemy's, which adds the statement. For a
+        # connection that failed, it names the host and the user but never the password; for a
+        # statement the database refused, it is the SQLSTATE and the objects the database named,
+        # all the engine keeps of what the database said.
         detail = getattr(error, "orig", None) or error
         print(f"Not done: {type(detail).__name__}: {detail}", file=sys.stderr)
         raise SystemExit(1) from None

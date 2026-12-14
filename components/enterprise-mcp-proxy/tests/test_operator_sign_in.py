@@ -682,6 +682,31 @@ def test_the_cookies_are_secure_on_an_https_address_however_it_is_written(
     assert ("secure" in flags) is secure
 
 
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://[::1/realms/acme/protocol/openid-connect/auth",
+        "https://sso.example.test:auth/realms/acme/protocol/openid-connect/auth",
+    ],
+)
+def test_a_sign_in_is_refused_with_a_page_when_an_endpoint_cannot_be_read(
+    tmp_path: Path, realm: FakeKeycloak, endpoint: str
+) -> None:
+    """Has the realm name its authorization endpoint with an IPv6 address left open, or with a port
+    that is not a number, then starts an operator's sign-in.
+
+    Checks the gateway answers with its page for a sign-in it cannot start, saying why, rather than
+    failing or sending the browser to the endpoint.
+    """
+    realm.configuration["authorization_endpoint"] = endpoint
+    app = gateway_app(_settings(tmp_path), realm=realm)
+    with TestClient(app, base_url="http://localhost:8000", raise_server_exceptions=False) as client:
+        started = client.get("/operator/login", follow_redirects=False)
+    assert started.status_code == 502
+    assert "Sign-in unavailable" in started.text
+    assert "not a valid https URL" in started.text
+
+
 class _Lines(logging.Handler):
     """Keeps the lines a logger writes."""
 
