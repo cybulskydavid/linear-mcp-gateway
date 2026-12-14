@@ -140,6 +140,9 @@ recommended extensions and choose this repository's `.venv` as the interpreter.
 - **Keep sensitive data out of the audit trail's readable text, in 2.0.0.** Today the trail
   keeps queries, proposals, justifications and operators' names as they were sent, and nothing may
   change it.
+- **Record each execution's claim in the audit trail, in 2.0.0,** in the transaction that claims
+  it. Today an operation that stops between its claim and its outcome shows `executing`, while its
+  trail ends at `approved`.
 - **Retry an unknown outcome safely.** A real team refused a second creation with an id it already
   held, which would let the gateway resend one instead of waiting for an operator. Its schema still
   does not promise it.

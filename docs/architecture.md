@@ -737,7 +737,7 @@ the consolidated text of 27 July 2026).
 
 | Obligation | What the gateway gives | What stays with the deployer |
 |---|---|---|
-| Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
+| Article 12: logs recorded automatically over the system's lifetime, enough to trace risk situations and monitor operation | A run event for every proposal, decision and outcome, written in the transaction of the change it records; until 2.0.0, none for the claim that starts an execution. Spans of the same events. The trace endpoint. | What the agent and its host record on their side. |
 | Articles 19(1) and 26(6): keep the logs for at least six months | The gateway never prunes the trail, and the database role it runs as can only add to it. Triggers also refuse a change of rows by the schema's owner, who can still disable them on purpose or alter the tables. | The retention period, backups, where the spans are kept, and who owns the database or is a superuser. |
 | Article 14(4)(d): the people overseeing can decide not to use the output, or disregard, override or reverse it | Every change in Linear waits for an operator's approval or rejection, made in the gateway's own pages and not in the agent's client. The page shows all the text that would be sent: text with control characters, characters that reorder it, or characters that display nothing where writing does not use them is refused, and one stored before that rule shows each as its code point. An unknown outcome waits for an operator to reconcile or close it. | Who is given the operator role. |
 | Article 14(4)(e): intervene, or interrupt the system with a stop button or a similar procedure | No switch in the gateway: an agent can change nothing without a person's approval of that operation. | Withdrawing an agent's client in the identity provider, or stopping the gateway. |
@@ -856,6 +856,12 @@ State them rather than let them be discovered.
   person that can be destroyed later. Each one trades against what the trail is for, to reconstruct
   a run: a query or a justification with its sensitive parts removed no longer shows all that was
   asked, or why.
+- **The audit trail does not record that an execution was claimed.** The claim commits before the
+  call to Linear, and the outcome's event after it, so a replica that stops between the two leaves
+  an operation that shows `executing` while its trail ends at `approved`. The trail alone then does
+  not tell an approval never carried out from one whose call may have reached Linear; the
+  operation's state does. Recording the claim in the trail, in the transaction that claims it, is
+  planned for 2.0.0.
 - **Linear's application tokens reach every public team** unless the application's team access
   is limited in Linear. The gateway keeps to its configured team by itself, but the narrower grant
   has to be set in Linear.
