@@ -26,6 +26,8 @@ from proxy.identity.oidc import (
     KEYS_MAX_AGE_SECONDS,
     KEYS_STALE_LIMIT_SECONDS,
     IssuerKeys,
+    OidcClient,
+    OidcError,
     ProviderUnavailable,
 )
 from proxy.identity.persons import CallerIdentity
@@ -583,3 +585,77 @@ def test_oauth_settings_need_an_exact_https_issuer(tmp_path: Path) -> None:
     for issuer in ("http://sso.example.test/realms/acme", f"{ISSUER}/"):
         with pytest.raises(ValidationError):
             _settings(tmp_path, oauth_issuer=issuer)
+
+
+def _published(issuer: str, **endpoints: str) -> dict[str, str]:
+    """The configuration a provider at `issuer` publishes: `endpoints`, and its own for the
+    others."""
+    return {
+        "issuer": issuer,
+        "authorization_endpoint": f"{issuer}/protocol/openid-connect/auth",
+        "token_endpoint": f"{issuer}/protocol/openid-connect/token",
+        "jwks_uri": f"{issuer}/protocol/openid-connect/certs",
+        **endpoints,
+    }
+
+
+def _discovered(issuer: str, **endpoints: str) -> dict[str, Any]:
+    """What the gateway takes from a provider at `issuer` that publishes `endpoints`."""
+    published = _published(issuer, **endpoints)
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json=published))
+    with httpx2.Client(transport=transport) as http:
+        return IssuerKeys(issuer, http).metadata()
+
+
+@pytest.mark.parametrize("endpoint", ["authorization_endpoint", "token_endpoint", "jwks_uri"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://sso.example.test/realms/acme/endpoint",
+        "http://127.0.0.1:8080/realms/acme/endpoint",
+        "ftp://sso.example.test/realms/acme/endpoint",
+        "https:///realms/acme/endpoint",
+    ],
+)
+def test_an_endpoint_the_provider_names_must_be_https(endpoint: str, url: str) -> None:
+    """Has an https issuer name one of its endpoints as plain http, as http to this machine, with
+    another scheme, or as https without a host. Checks the configuration is refused, saying an
+    endpoint is not https."""
+    with pytest.raises(OidcError, match="not https"):
+        _discovered(ISSUER, **{endpoint: url})
+
+
+def test_a_sign_in_sends_no_secret_to_a_token_endpoint_in_clear(tmp_path: Path) -> None:
+    """Has the provider name its token endpoint as plain http, then completes an operator's sign-in.
+
+    Checks the sign-in is refused, saying an endpoint is not https, and the gateway asked for the
+    configuration and nothing else: the client secret was not sent.
+    """
+    published = _published(
+        ISSUER, token_endpoint="http://sso.example.test/realms/acme/protocol/openid-connect/token"
+    )
+    asked: list[str] = []
+
+    def provider(request: httpx2.Request) -> httpx2.Response:
+        asked.append(str(request.url))
+        if str(request.url).endswith("/.well-known/openid-configuration"):
+            return httpx2.Response(200, json=published)
+        return httpx2.Response(404)
+
+    client = OidcClient(_settings(tmp_path), transport=httpx2.MockTransport(provider))
+    try:
+        with pytest.raises(OidcError, match="not https"):
+            client.sign_in(code="code", code_verifier="verifier", nonce="nonce")
+    finally:
+        client.close()
+    assert asked == [f"{ISSUER}/.well-known/openid-configuration"]
+
+
+def test_a_provider_on_this_machine_may_name_endpoints_on_it_in_clear() -> None:
+    """Has a provider at a loopback http issuer, as the development stack runs one, name its
+    endpoints on loopback http, then name its token endpoint as http on another host. Checks the
+    first configuration is taken and the second refused."""
+    local = "http://127.0.0.1:8080/realms/linear-local"
+    assert _discovered(local) == _published(local)
+    with pytest.raises(OidcError, match="not https"):
+        _discovered(local, token_endpoint="http://sso.example.test/realms/acme/token")

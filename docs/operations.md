@@ -241,6 +241,11 @@ Agents and operators are people of one realm, by default, and they hold disjoint
 with the operator role cannot act as an agent. That is what keeps a person from approving their own
 agent's proposal. These steps are for Keycloak.
 
+The gateway reads the realm's configuration from `<issuer>/.well-known/openid-configuration`, and
+refuses one whose authorization, token or key set endpoint is not `https`: the token endpoint
+receives the client secret, and the key set says which tokens to trust. Only an issuer on loopback
+`http`, which the settings allow to test, may name endpoints on loopback `http`.
+
 **For operators.** The gateway signs operators in with the authorization code flow and PKCE, and
 trusts an ID token only after checking its signature against the realm's published keys, its issuer
 and audience, its expiry, and the nonce of the sign-in it started.

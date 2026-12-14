@@ -113,6 +113,11 @@ deployment of an earlier build stops every replica, and then:
   approval id is "Input should be a valid UUID", a page size above the largest "Input should be
   less than or equal to 200", and a check the gateway has no text for "Input is not valid here".
   A `loc` stops before a key the caller named, such as a field a model forbids.
+- **The identity provider's endpoints must be `https`.** A configuration that names its
+  authorization, token or key set endpoint without `https` is refused, and so is the sign-in or the
+  token that needed it. Before, the gateway sent its client secret to, and took signing keys from,
+  whatever URL the configuration named. An issuer on loopback `http`, to test, may still name
+  endpoints on loopback `http`.
 - **An attempt that could not obtain Linear's token is in the audit trail.** The operator's
   attempt at their approval, or an agent's retry, that stopped because the gateway could not get a
   token is recorded as `not_sent`, with its reason, as an attempt Linear refused already was, and
