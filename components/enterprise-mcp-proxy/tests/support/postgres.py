@@ -13,8 +13,10 @@ import os
 import uuid
 from pathlib import Path
 
+import psycopg
 from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.engine import URL, Connection, Engine
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
 from proxy.persistence import database_engine, migrate
@@ -89,6 +91,13 @@ def gateway_url(url: str) -> str:
 def owner_url(url: str) -> str:
     """The same database, signed in as the schema's owner."""
     return _signed_in_as(url, str(_server_url().username), _server_url().password)
+
+
+def said(error: DBAPIError) -> str:
+    """What the database said of `error`, which the gateway's engine keeps out of its message."""
+    reported = error.orig
+    assert isinstance(reported, psycopg.Error), error
+    return reported.diag.message_primary or ""
 
 
 def empty_database() -> str:

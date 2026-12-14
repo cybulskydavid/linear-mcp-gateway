@@ -18,13 +18,13 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx2
 import jwt
 
 from proxy.observability.outbound import outbound_client, traced_request
-from proxy.settings import ProxySettings
+from proxy.settings import ProxySettings, is_loopback_http
 
 _logger = logging.getLogger(__name__)
 
@@ -37,6 +37,25 @@ _LEEWAY_SECONDS = 30
 
 class OidcError(Exception):
     """A sign-in the gateway refuses. The message is safe to show the person signing in."""
+
+
+def _secure(url: str, *, issuer: str) -> bool:
+    """Whether the gateway may call `url`, an endpoint `issuer` names: an https URL with a host, or
+    loopback http when the issuer is loopback http itself, as the gateway's HTTP client reads it,
+    with a port from 0 to 65535."""
+    try:
+        # The client's own reading, so that a URL it would refuse when called is refused here,
+        # where the refusal is a page or a 503: `urlsplit` lets control characters through, and
+        # drops a leading space the client keeps. Reading a host that is not valid IDNA raises.
+        parsed = httpx2.URL(url)
+        scheme, host = parsed.scheme, parsed.host
+        # Read only to fail here: the client takes any port that is a number, 70000 as well.
+        _ = urlsplit(url).port
+    except (httpx2.InvalidURL, ValueError):
+        return False
+    if scheme == "https" and host:
+        return True
+    return scheme == "http" and is_loopback_http(url) and is_loopback_http(issuer)
 
 
 @dataclass(frozen=True)
@@ -193,6 +212,14 @@ class IssuerKeys:
         for endpoint in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not isinstance(metadata.get(endpoint), str):
                 raise OidcError("The identity provider's configuration is incomplete.")
+            # The token endpoint receives the client secret, and the key set says which tokens
+            # are trusted: neither may travel in clear. An issuer on loopback http, which the
+            # settings allow only to test, may name endpoints on loopback http too.
+            if not _secure(metadata[endpoint], issuer=self._issuer):
+                raise OidcError(
+                    "The identity provider's configuration names an endpoint that is not a valid "
+                    "https URL."
+                )
         self._metadata = metadata
         return metadata
 

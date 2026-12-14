@@ -99,7 +99,7 @@ class ProxySettings(BaseSettings):
             parts.port  # noqa: B018 - raises for a non-numeric or out-of-range port
         except ValueError:
             raise ValueError(message) from None
-        if not (parts.scheme == "https" and parts.hostname) and not _is_loopback_http(value):
+        if not (parts.scheme == "https" and parts.hostname) and not is_loopback_http(value):
             raise ValueError(message)
         if parts.username is not None or parts.password is not None:
             raise ValueError("MCP_PUBLIC_BASE_URL must not contain credentials")
@@ -167,7 +167,7 @@ class ProxySettings(BaseSettings):
         if self.notify_webhook_url is not None:
             webhook = self.notify_webhook_url.get_secret_value()
             parts = urlsplit(webhook)
-            if not (parts.scheme == "https" and parts.hostname) and not _is_loopback_http(webhook):
+            if not (parts.scheme == "https" and parts.hostname) and not is_loopback_http(webhook):
                 # The URL carries the webhook's credential; it is not sent in the clear.
                 raise ValueError("MCP_NOTIFY_WEBHOOK_URL must be an https URL")
         secrets = [
@@ -184,13 +184,14 @@ class ProxySettings(BaseSettings):
 def validate_issuer(issuer: str, name: str) -> None:
     """An issuer is compared with what tokens name, character for character."""
     parts = urlsplit(issuer)
-    if not (parts.scheme == "https" and parts.hostname) and not _is_loopback_http(issuer):
+    if not (parts.scheme == "https" and parts.hostname) and not is_loopback_http(issuer):
         raise ValueError(f"{name} must be an https URL (or loopback http to test)")
     if issuer.endswith("/") or parts.query or parts.fragment:
         raise ValueError(f"{name} must be the issuer exactly, as tokens name it")
 
 
-def _is_loopback_http(url: str) -> bool:
+def is_loopback_http(url: str) -> bool:
+    """Whether `url` is plain http to this machine, which a URL may be only to test."""
     parts = urlsplit(url)
     return parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost", "::1"}
 

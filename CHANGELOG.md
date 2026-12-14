@@ -109,14 +109,38 @@ deployment of an earlier build stops every replica, and then:
   a run when it named none.
 - **A database at a revision the image does not know is refused with what to do,** at start, in
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
+- **An error of the state database no longer carries what was being written.** It names its
+  statement, its SQLSTATE and the table, column or constraint the database reported, never the
+  statement's values or the database's own message, which can quote them; `check` and `migrate`
+  print the same. Before, a write that failed put what it was writing, such as an operator's
+  justification, in the server's log and in the span that recorded the failure.
+- **A connection to the state database gives up after 10 seconds,** unless the database's URL sets
+  `connect_timeout` or the environment `PGCONNECT_TIMEOUT`. Before, psycopg waited 130 seconds, and
+  a replica's request, `check` or `migrate` waited with it.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow
   builds it.
+- **The image's dependencies are past the advisories published against them.** OpenTelemetry is
+  1.45.2: before, parsing a request's `traceparent` took time quadratic in its length, and parsing
+  its `tracestate` had no bound, and the MCP SDK parses both from every request an agent sends.
+  certifi is 2026.11.20, without the
+  emSign roots whose intermediate keys were compromised; the OTLP exporter trusts its bundle.
+  urllib3 is 2.8.0 and PyJWT 2.15.1. OpenTelemetry's exporter brings two packages of its own,
+  `opentelemetry-exporter-http-transport` and `opentelemetry-exporter-otlp-common`.
 - **A `422` no longer repeats what was sent.** A request whose parameters do not parse, on REST or
   the operator's pages, still gets FastAPI's `{"detail": [...]}` with each parameter's `type`,
   `loc` and `msg`, but without `input` or `ctx`. Each `msg` is the gateway's own: a malformed
   approval id is "Input should be a valid UUID", a page size above the largest "Input should be
   less than or equal to 200", and a check the gateway has no text for "Input is not valid here".
   A `loc` stops before a key the caller named, such as a field a model forbids.
+- **The identity provider's endpoints must be `https`.** A configuration that names its
+  authorization, token or key set endpoint without `https`, with a port that is not a number from 0
+  to 65535, or as a URL the gateway's HTTP client cannot read, such as one with a control character,
+  is refused, and so is the sign-in or the token that needed it: an operator sees a page that says
+  the sign-in is unavailable, and an agent's request is answered 503. Before, the gateway sent its
+  client secret to, and took signing keys from, whatever URL the configuration named, and sent the
+  browser to whatever authorization endpoint it named; a token or key set endpoint its client could
+  not read failed the sign-in or the request with a server error. An issuer on loopback `http`, to
+  test, may still name endpoints on loopback `http`.
 - **An attempt that could not obtain Linear's token is in the audit trail.** The operator's
   attempt at their approval, or an agent's retry, that stopped because the gateway could not get a
   token is recorded as `not_sent`, with its reason, as an attempt Linear refused already was, and

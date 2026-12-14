@@ -26,6 +26,8 @@ from proxy.identity.oidc import (
     KEYS_MAX_AGE_SECONDS,
     KEYS_STALE_LIMIT_SECONDS,
     IssuerKeys,
+    OidcClient,
+    OidcError,
     ProviderUnavailable,
 )
 from proxy.identity.persons import CallerIdentity
@@ -583,3 +585,121 @@ def test_oauth_settings_need_an_exact_https_issuer(tmp_path: Path) -> None:
     for issuer in ("http://sso.example.test/realms/acme", f"{ISSUER}/"):
         with pytest.raises(ValidationError):
             _settings(tmp_path, oauth_issuer=issuer)
+
+
+def _published(issuer: str, **endpoints: str) -> dict[str, str]:
+    """The configuration a provider at `issuer` publishes: `endpoints`, and its own for the
+    others."""
+    return {
+        "issuer": issuer,
+        "authorization_endpoint": f"{issuer}/protocol/openid-connect/auth",
+        "token_endpoint": f"{issuer}/protocol/openid-connect/token",
+        "jwks_uri": f"{issuer}/protocol/openid-connect/certs",
+        **endpoints,
+    }
+
+
+def _discovered(issuer: str, **endpoints: str) -> dict[str, Any]:
+    """What the gateway takes from a provider at `issuer` that publishes `endpoints`."""
+    published = _published(issuer, **endpoints)
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json=published))
+    with httpx2.Client(transport=transport) as http:
+        return IssuerKeys(issuer, http).metadata()
+
+
+@pytest.mark.parametrize("endpoint", ["authorization_endpoint", "token_endpoint", "jwks_uri"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://sso.example.test/realms/acme/endpoint",
+        "http://127.0.0.1:8080/realms/acme/endpoint",
+        "ftp://sso.example.test/realms/acme/endpoint",
+        "https:///realms/acme/endpoint",
+        "https://[::1/realms/acme/endpoint",
+        "https://sso.example.test:port/realms/acme/endpoint",
+        "https://sso.example.test:70000/realms/acme/endpoint",
+        "https://sso.example.test/realms/acme/end\u0001point",
+        "https://sso.example.test/realms/acme/endpoint\u007f",
+        "https://sso.example.test/realms/acme/end\npoint",
+        "https://sso.example.test%xn--a/realms/acme/endpoint",
+        " https://sso.example.test/realms/acme/endpoint",
+    ],
+)
+def test_an_endpoint_the_provider_names_must_be_a_valid_https_url(endpoint: str, url: str) -> None:
+    """Has an https issuer name one of its endpoints as plain http, as http to this machine, with
+    another scheme, as https without a host, with an IPv6 address left open, with a port that is
+    not a number from 0 to 65535, with a control character, with a host the HTTP client cannot
+    read, or after a space, which the HTTP client reads as a relative URL. Checks the configuration
+    is refused, saying an endpoint is not a valid https URL."""
+    with pytest.raises(OidcError, match="not a valid https URL"):
+        _discovered(ISSUER, **{endpoint: url})
+
+
+@pytest.mark.parametrize(
+    "token_endpoint",
+    [
+        "http://sso.example.test/realms/acme/protocol/openid-connect/token",
+        "https://sso.example.test/realms/acme/protocol/openid-connect/to\u0001ken",
+    ],
+)
+def test_a_sign_in_sends_no_secret_to_a_token_endpoint_it_refuses(
+    tmp_path: Path, token_endpoint: str
+) -> None:
+    """Has the provider name its token endpoint as plain http, or with a control character the HTTP
+    client refuses, then completes an operator's sign-in.
+
+    Checks the sign-in is refused, saying an endpoint is not a valid https URL, and the gateway
+    asked for the configuration and nothing else: the client secret was not sent.
+    """
+    published = _published(ISSUER, token_endpoint=token_endpoint)
+    asked: list[str] = []
+
+    def provider(request: httpx2.Request) -> httpx2.Response:
+        asked.append(str(request.url))
+        if str(request.url).endswith("/.well-known/openid-configuration"):
+            return httpx2.Response(200, json=published)
+        return httpx2.Response(404)
+
+    client = OidcClient(_settings(tmp_path), transport=httpx2.MockTransport(provider))
+    try:
+        with pytest.raises(OidcError, match="not a valid https URL"):
+            client.sign_in(code="code", code_verifier="verifier", nonce="nonce")
+    finally:
+        client.close()
+    assert asked == [f"{ISSUER}/.well-known/openid-configuration"]
+
+
+def test_a_provider_on_this_machine_may_name_endpoints_on_it_in_clear() -> None:
+    """Has a provider at a loopback http issuer, as the development stack runs one, name its
+    endpoints on loopback http, then name its token endpoint as http on another host, and then on
+    loopback http after a space, which the HTTP client reads as a relative URL. Checks the first
+    configuration is taken and the others refused."""
+    local = "http://127.0.0.1:8080/realms/linear-local"
+    assert _discovered(local) == _published(local)
+    for token_endpoint in (
+        "http://sso.example.test/realms/acme/token",
+        f" {local}/protocol/openid-connect/token",
+    ):
+        with pytest.raises(OidcError, match="not a valid https URL"):
+            _discovered(local, token_endpoint=token_endpoint)
+
+
+@pytest.mark.parametrize("endpoint", ["authorization_endpoint", "token_endpoint", "jwks_uri"])
+def test_an_endpoint_the_http_client_cannot_read_is_503_and_not_a_server_error(
+    tmp_path: Path, realm: FakeKeycloak, endpoint: str
+) -> None:
+    """Has the realm name one of its endpoints with a control character, which the HTTP client
+    refuses, then presents a good token to a gateway that has no keys yet.
+
+    Checks the MCP mount and the REST endpoints answer 503, as when the provider cannot be asked:
+    the configuration is refused whole, whichever endpoint it names so.
+    """
+    token = _access_token(realm, str(uuid.uuid4()))
+    realm.configuration[endpoint] = f"{ISSUER}/protocol/openid-connect/end\u0001point"
+    app = gateway_app(_settings(tmp_path), realm=realm)
+    with TestClient(app, base_url=PUBLIC_BASE_URL, raise_server_exceptions=False) as client:
+        answers = [
+            client.post("/mcp/", json={}, headers=bearer(token)),
+            client.get("/meta", headers=bearer(token)),
+        ]
+    assert [answer.status_code for answer in answers] == [503, 503]
