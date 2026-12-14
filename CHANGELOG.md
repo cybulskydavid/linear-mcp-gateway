@@ -103,6 +103,10 @@ deployment of an earlier build stops every replica, and then:
   and a refusal a search meets holds the gateway's other calls to Linear too. Before, a search
   called Linear regardless, and the agent was told only that the operation failed, with a
   reference to the logs.
+- **A resource read spends the caller's tool-call budget.** A read over it is refused with the
+  wait, as a tool call is, and reads nothing and records nothing. Before, reads were not counted,
+  and each read of the policy took the write lock, added an event to the audit trail, and started
+  a run when it named none.
 - **A database at a revision the image does not know is refused with what to do,** at start, in
   `check` and in `migrate`, which then changes nothing. Before, `migrate` failed with a traceback.
 - **The image carries the OCI labels `source`, `version` and `revision`** when the release workflow

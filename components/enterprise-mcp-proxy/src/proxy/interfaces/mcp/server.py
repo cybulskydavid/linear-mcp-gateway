@@ -64,8 +64,8 @@ class ProxyMCPServer(MCPServer):
     """MCP server that authenticates and audits resource reads, meters and redacts tool calls.
 
     The SDK does not inject context into static resource handlers, so resource reads are
-    authenticated and audited here. Every tool call spends the caller's budget before any
-    handler runs, and tool errors are redacted before reaching clients or logs.
+    authenticated and audited here. Every tool call and resource read spends the caller's budget
+    before any handler runs, and tool errors are redacted before reaching clients or logs.
     """
 
     def __init__(
@@ -88,6 +88,9 @@ class ProxyMCPServer(MCPServer):
         request: ReadPolicyRequest | None = None
         with operation_errors(ResourceError):
             caller = resolve_caller(context, self._authenticator)
+            # Spent as a tool call spends it, and before the read: reading the policy takes the
+            # write lock, adds to the audit trail, and may start a run.
+            await anyio.to_thread.run_sync(self._tool_calls.acquire, caller.user_id)
             if str(uri) == POLICY_URI:
                 # A host that names no run has the read filed under a run of its own.
                 request = ReadPolicyRequest(run_id=meta_value(context, RUN_ID_META_KEY))
