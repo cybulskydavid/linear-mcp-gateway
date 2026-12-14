@@ -9,8 +9,16 @@ from pathlib import Path
 import pytest
 
 from proxy.core.errors import RateLimited
+from proxy.core.policy import POLICY_URI
 from proxy.core.rate_limit import ToolCallLimiter
-from support.gateway_helpers import agent_client, call_tool, gateway_settings, gateway_store
+from support.gateway_helpers import (
+    agent_client,
+    call_tool,
+    gateway_settings,
+    gateway_store,
+    read_state,
+    rpc,
+)
 
 
 def test_tool_call_budget_is_a_token_bucket_per_caller(tmp_path: Path) -> None:
@@ -71,3 +79,27 @@ def test_a_tool_call_over_budget_is_refused_before_it_does_any_work(tmp_path: Pa
 
         trail = client.get("/trace/run-budget").json()
         assert [event["event_type"] for event in trail["events"]] == ["policy.read"]
+
+
+def test_a_resource_read_spends_the_callers_budget(tmp_path: Path) -> None:
+    """Gives the agent a budget of two calls, reads the policy resource and a resource that does
+    not exist, then calls a tool and reads the policy again.
+
+    Checks the reads spent the budget: the tool call is refused, and so is the read after it, with
+    the wait. Only the first read is in the audit trail, under the one run it started.
+    """
+    settings = gateway_settings(tmp_path, tool_calls_per_minute=2)
+    with agent_client(settings) as client:
+        rpc(client, "resources/read", {"uri": POLICY_URI})
+        rpc(
+            client,
+            "resources/read",
+            {"uri": "support://no-such-resource"},
+            error="Unknown resource",
+        )
+        call_tool(client, "read_policy", {}, error="rate limit exceeded")
+        refused = rpc(client, "resources/read", {"uri": POLICY_URI}, error="rate limit exceeded")
+    assert "Retry in" in refused["message"]
+
+    assert read_state(settings, "SELECT event_type FROM run_events") == [("policy.read",)]
+    assert read_state(settings, "SELECT count(*) FROM runs") == [(1,)]

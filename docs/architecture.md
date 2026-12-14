@@ -619,10 +619,13 @@ stands, and leave its retry refused as already decided.
 
 Every tool call spends one unit of its caller's budget before any handler runs, as the
 specification requires of a server: `MCP_TOOL_CALLS_PER_MINUTE` calls (60 by default) in a burst,
-refilled at that rate. The budget belongs to the caller the credential proves, not to a session,
-which `2026-07-28` no longer has, and lives in the database, so every replica spends from the same
-one. A call over budget is a tool error that names the wait; it does
-no validation, writes no audit event and takes no thread.
+refilled at that rate. A resource read spends from the same budget, first as well, because reading
+the policy takes the write lock, adds to the audit trail and may start a run. The budget belongs to
+the caller the credential proves, not to a session, which `2026-07-28` no longer has, and lives in
+the database, so every replica spends from the same one. Spending takes one of anyio's worker
+threads, since it writes the database. A call over budget is a tool error that names the wait, and
+a read over it a resource error that does; neither runs a handler, does validation or writes an
+audit event, and neither takes one of the threads that reach Linear.
 
 Every request body is capped at 64 KiB, twice the largest body the contracts allow, and refused
 with `413` before any route reads it. FastAPI parses a body before it checks the credential, so
@@ -803,8 +806,8 @@ State them rather than let them be discovered.
   system, and a case is per caller, so two credentials raising one case would each get an
   operation. A trusted feed from the reporting
   system (a webhook) and an operator view per case are the next steps.
-- **The tool-call budget meters tool calls only:** catalog reads, resource reads and the REST
-  endpoints are not counted.
+- **The tool-call budget meters tool calls and resource reads only:** catalog reads, prompts and
+  the REST endpoints are not counted.
 - **Access tokens are checked locally, not introspected.** A token the realm revokes stays
   usable until it expires, so token lifetimes in the realm bound how long a withdrawn client
   keeps access. A signing key the realm withdraws is trusted for up to ten minutes more, and up to

@@ -176,7 +176,7 @@ limit or two equal secrets stop the gateway rather than fall back to a default.
 | `LINEAR_TEAM_ID` | yes | the one team issues are created in, as a canonical UUID |
 | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | yes | the gateway's own [Linear application](#linear) |
 | `MCP_APPROVAL_TTL_SECONDS` | no | how long a proposal, and a decision on it, stays valid (`600`) |
-| `MCP_TOOL_CALLS_PER_MINUTE` | no | tool calls per minute per caller, in a burst or spread, across replicas (`60`) |
+| `MCP_TOOL_CALLS_PER_MINUTE` | no | tool calls and resource reads per minute per caller, in a burst or spread, across replicas (`60`) |
 | `MCP_NOTIFY_WEBHOOK_URL` | no | an incoming webhook [told about](#notifying-the-on-call-operator) operations waiting on an operator |
 | `MCP_POLICY_FILE` | no | your [routing rules](#the-routing-policy), in place of the built-in ones |
 | `MCP_EXTRA_HOSTS` | no | comma-separated further `Host` names the MCP endpoint answers to, such as a cluster-internal one |
@@ -189,8 +189,8 @@ them in your platform's secret store, and out of any environment an MCP host or 
 No error message or log line repeats them.
 
 **The tool-call budget belongs to the caller,** the person or service account an access token names,
-and every replica spends from the same one. A call over budget returns a tool error that says how
-long to wait. It does nothing and is not audited.
+and every replica spends from the same one. A resource read spends from it too. A call or a read
+over budget returns an error that says how long to wait. It does nothing and is not audited.
 
 ## Linear
 
