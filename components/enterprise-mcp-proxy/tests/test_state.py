@@ -916,11 +916,9 @@ def test_the_gateway_role_cannot_change_or_delete_the_audit_trail(
         gateway_settings(tmp_path).database_url.get_secret_value(), pool_size=1
     )
     try:
-        with (
-            pytest.raises(ProgrammingError, match="permission denied"),
-            engine.begin() as connection,
-        ):
+        with pytest.raises(ProgrammingError) as refused, engine.begin() as connection:
             connection.execute(text(statement.format(table)))
+        assert "permission denied" in postgres.said(refused.value)
     finally:
         engine.dispose()
 
@@ -1016,8 +1014,9 @@ def test_the_audit_trail_refuses_changes_even_from_its_owner(
     url = gateway_settings(tmp_path).database_url.get_secret_value()
     engine = database_engine(postgres.owner_url(url), pool_size=1)
     try:
-        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+        with pytest.raises(IntegrityError) as refused, engine.begin() as connection:
             connection.execute(text(statement.format(table)))
+        assert "append-only" in postgres.said(refused.value)
     finally:
         engine.dispose()
 
@@ -1034,9 +1033,10 @@ def test_the_audit_trail_refuses_changes_in_replication_mode(
     url = gateway_settings(tmp_path).database_url.get_secret_value()
     engine = database_engine(postgres.owner_url(url), pool_size=1)
     try:
-        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+        with pytest.raises(IntegrityError) as refused, engine.begin() as connection:
             connection.execute(text("SET LOCAL session_replication_role = replica"))
             connection.execute(text(statement.format(table)))
+        assert "append-only" in postgres.said(refused.value)
     finally:
         engine.dispose()
 
@@ -1074,8 +1074,9 @@ def test_a_trail_stored_before_it_was_guarded_stays_and_is_guarded() -> None:
         migrate(engine)
 
         for table, before in stored.items():
-            with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+            with pytest.raises(IntegrityError) as refused, engine.begin() as connection:
                 connection.execute(text(f"DELETE FROM {table}"))
+            assert "append-only" in postgres.said(refused.value), table
             assert len(before) == 1 and _rows(engine, table) == before, table
     finally:
         engine.dispose()
@@ -1127,7 +1128,8 @@ def test_a_database_whose_audit_guard_does_not_fire_is_refused(tmp_path: Path, d
                 _documented_trigger_repair()
             )
         ProxyStore(url).close()
-        with pytest.raises(IntegrityError, match="append-only"), engine.begin() as connection:
+        with pytest.raises(IntegrityError) as refused, engine.begin() as connection:
             connection.execute(text(f"DELETE FROM {table}"))
+        assert "append-only" in postgres.said(refused.value)
     finally:
         engine.dispose()
