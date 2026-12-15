@@ -345,11 +345,14 @@ class ProxyStore:
         event_types: tuple[str, str, str, str, str, str],
         *,
         since: datetime,
-        until: datetime,
     ) -> dict[str, Any]:
-        """The numbers of a report on the proposals first made in `[since, until]`, counted by the
+        """The numbers of a report on the proposals first made from `since` on, counted by the
         database in one statement, so from one moment: the keys are the fields of a
         `DecisionSummary`, without the window.
+
+        The window has no end in the statement. What it counts is what the database holds when it
+        runs, and an event dated later than the report's own clock, by a replica whose clock runs
+        ahead, belongs to it as much as one dated earlier.
 
         `event_types` are the names of the events of a proposal, an approval, a rejection, a
         creation carried out, one reconciled, and a request that an operation already answered.
@@ -359,7 +362,7 @@ class ProxyStore:
         """
         proposed, approved, rejected, executed, reconciled, existing_case = event_types
         approval_id = "COALESCE(details->>'approval_request_id', '')"
-        in_window = "created_at BETWEEN :since AND :until"
+        in_window = "created_at >= :since"
         rows = self._fetch(
             f"""
             WITH proposals AS (
@@ -374,7 +377,7 @@ class ProxyStore:
                         WHERE event_type = :proposed AND created_at >= :since
                     )
                     ORDER BY approval_id, id
-                ) AS first WHERE made_at BETWEEN :since AND :until
+                ) AS first WHERE made_at >= :since
             ), decisions AS (
                 SELECT {approval_id} AS approval_id,
                     (array_agg(event_type ORDER BY id DESC))[1] AS last_kind,
@@ -423,7 +426,6 @@ class ProxyStore:
                 "reconciled": reconciled,
                 "existing_case": existing_case,
                 "since": since,
-                "until": until,
             },
         )
         return dict(rows[0])

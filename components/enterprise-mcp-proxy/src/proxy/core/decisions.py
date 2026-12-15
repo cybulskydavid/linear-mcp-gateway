@@ -188,7 +188,7 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
         """The pilot's measures for the kind's proposals made from `since` until now."""
         since, until = _as_utc(since), datetime.now(UTC)
         counted = self.store.measure_decisions(
-            measures.event_types(self.execution.events), since=since, until=until
+            measures.event_types(self.execution.events), since=since
         )
         return DecisionSummary(since=since, until=until, **counted)
 

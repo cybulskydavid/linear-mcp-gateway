@@ -35,7 +35,8 @@ def summarize(
     since: datetime,
     until: datetime,
 ) -> DecisionSummary:
-    """Summarize the proposals made in `[since, until]` and the decisions taken on them.
+    """Summarize the proposals made from `since` on and the decisions taken on them. `until` only
+    labels the window: no event is left out for being dated after it.
 
     A proposal belongs to the window it was made in, and its decision and its issue count with
     it. A retry records the proposal again, so it was made when its id was first recorded, which
@@ -55,7 +56,7 @@ def summarize(
         kind = event["event_type"]
         if kind == names.proposed:
             made.setdefault(approval_id, at)
-        elif not since <= at <= until:
+        elif at < since:
             continue
         elif kind in (names.approved, names.rejected):
             # The outcome is the last decision, so a withdrawn approval counts as a rejection;
@@ -67,7 +68,7 @@ def summarize(
         elif kind == names.existing_case:
             prevented.add((event.get("run_id"), approval_id))
 
-    proposed = {key: at for key, at in made.items() if since <= at <= until}
+    proposed = {key: at for key, at in made.items() if since <= at}
     outcomes = {key: decided[key] for key in proposed if key in decided}
     approved = sum(1 for kind, _ in outcomes.values() if kind == names.approved)
     rejected = len(outcomes) - approved
