@@ -307,14 +307,6 @@ class ProxyStore:
         )
         return [(row["approved_at"], row["approval_request_id"]) for row in rows]
 
-    def open_approval_ids(self) -> set[str]:
-        """Every proposal still awaiting a decision and still possible to decide."""
-        rows = self._fetch(
-            "SELECT approval_request_id FROM operations "
-            "WHERE state = 'pending_approval' AND expires_at > now()",
-        )
-        return {row["approval_request_id"] for row in rows}
-
     # -- Runs --------------------------------------------------------------------------------
 
     def has_run(self, *, caller_id: str, run_id: str) -> bool:
@@ -348,31 +340,93 @@ class ProxyStore:
         )
         return [dict(row) for row in rows]
 
-    def list_events_of_types(
-        self, event_types: tuple[str, ...], *, since: datetime, with_earlier: str
-    ) -> list[dict[str, Any]]:
-        """Events of these types recorded from `since` on, in the order they were recorded.
+    def measure_decisions(
+        self,
+        event_types: tuple[str, str, str, str, str, str],
+        *,
+        since: datetime,
+        until: datetime,
+    ) -> dict[str, Any]:
+        """The numbers of a report on the proposals first made in `[since, until]`, counted by the
+        database in one statement, so from one moment: the keys are the fields of a
+        `DecisionSummary`, without the window.
 
-        An approval whose `with_earlier` event is among them comes with the earlier ones of that
-        type too: a retry records a proposal again, and only the first recording says when it was
-        made.
+        `event_types` are the names of the events of a proposal, an approval, a rejection, a
+        creation carried out, one reconciled, and a request that an operation already answered.
+        A proposal is made again by a retry, and was made when it was first recorded, which may be
+        before `since`. Its outcome is its last decision in the window, and the time to decide runs
+        to its first.
         """
-        approval_id = "details->>'approval_request_id'"
+        proposed, approved, rejected, executed, reconciled, existing_case = event_types
+        approval_id = "COALESCE(details->>'approval_request_id', '')"
+        in_window = "created_at BETWEEN :since AND :until"
         rows = self._fetch(
-            "SELECT id, run_id, event_type, details, created_at FROM run_events "
-            "WHERE event_type = ANY(:types) AND created_at >= :since "
-            "UNION ALL "
-            "SELECT id, run_id, event_type, details, created_at FROM run_events "
-            f"WHERE event_type = :earlier AND created_at < :since AND {approval_id} IN ("
-            f"SELECT {approval_id} FROM run_events "
-            "WHERE event_type = :earlier AND created_at >= :since) "
-            "ORDER BY id",
-            {"types": list(event_types), "since": since, "earlier": with_earlier},
+            f"""
+            WITH proposals AS (
+                SELECT approval_id, made_at FROM (
+                    SELECT DISTINCT ON (approval_id) approval_id, created_at AS made_at
+                    FROM (
+                        SELECT id, created_at, {approval_id} AS approval_id FROM run_events
+                        WHERE event_type = :proposed
+                    ) AS recorded
+                    WHERE approval_id IN (
+                        SELECT {approval_id} FROM run_events
+                        WHERE event_type = :proposed AND created_at >= :since
+                    )
+                    ORDER BY approval_id, id
+                ) AS first WHERE made_at BETWEEN :since AND :until
+            ), decisions AS (
+                SELECT {approval_id} AS approval_id,
+                    (array_agg(event_type ORDER BY id DESC))[1] AS last_kind,
+                    (array_agg(created_at ORDER BY id))[1] AS first_at
+                FROM run_events
+                WHERE event_type IN (:approved, :rejected) AND {in_window}
+                GROUP BY 1
+            ), carried_out AS (
+                SELECT DISTINCT {approval_id} AS approval_id FROM run_events
+                WHERE event_type IN (:executed, :reconciled) AND {in_window}
+            ), measured AS (
+                SELECT decisions.last_kind, carried_out.approval_id IS NOT NULL AS carried_out,
+                    EXTRACT(EPOCH FROM (decisions.first_at - proposals.made_at))::float8 AS wait,
+                    decisions.approval_id IS NULL AND EXISTS (
+                        SELECT 1 FROM operations
+                        WHERE approval_request_id = proposals.approval_id
+                        AND state = 'pending_approval' AND expires_at > now()
+                    ) AS open
+                FROM proposals
+                LEFT JOIN decisions USING (approval_id)
+                LEFT JOIN carried_out USING (approval_id)
+            )
+            SELECT count(*) AS proposals,
+                count(*) FILTER (WHERE last_kind = :approved) AS approved,
+                count(*) FILTER (WHERE last_kind = :rejected) AS rejected,
+                count(*) FILTER (WHERE open) AS open,
+                count(*) FILTER (WHERE last_kind IS NULL AND NOT open) AS expired_undecided,
+                count(*) FILTER (WHERE last_kind = :rejected)::float8
+                    / NULLIF(count(last_kind), 0) AS rejection_rate,
+                percentile_disc(0.5) WITHIN GROUP (ORDER BY wait) AS decision_seconds_median,
+                percentile_disc(0.9) WITHIN GROUP (ORDER BY wait) AS decision_seconds_p90,
+                (
+                    SELECT count(*) FROM (
+                        SELECT DISTINCT run_id, {approval_id} FROM run_events
+                        WHERE event_type = :existing_case AND {in_window}
+                    ) AS prevented
+                ) AS duplicates_prevented,
+                count(*) FILTER (WHERE carried_out) AS carried_out
+            FROM measured
+            """,
+            {
+                "proposed": proposed,
+                "approved": approved,
+                "rejected": rejected,
+                "executed": executed,
+                "reconciled": reconciled,
+                "existing_case": existing_case,
+                "since": since,
+                "until": until,
+            },
         )
-        return [
-            {key: row[key] for key in ("run_id", "event_type", "details", "created_at")}
-            for row in rows
-        ]
+        return dict(rows[0])
 
     # -- Notifications ------------------------------------------------------------------------
 
