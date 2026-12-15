@@ -799,6 +799,59 @@ def test_a_backlog_larger_than_a_batch_is_carried_out_whole_a_batch_at_a_time(
 
 
 @pytest.mark.named_runs
+def test_the_startup_pass_leaves_an_approval_given_after_it_began_to_the_next_pass(
+    tmp_path: Path, linear: Linear, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaves three approvals unexecuted, starts the gateway's passes with batches of two, and has
+    a fourth proposal approved as the first is carried out.
+
+    Checks the three are carried out by the startup pass, and the fourth, approved after it began,
+    by the next pass.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    waiting = _approved_proposals(service, "run-a", "run-b", "run-c")
+    (late,) = _proposals(service, "run-late")
+    monkeypatch.setattr("proxy.core.execution.RESUME_BATCH", 2)
+    real_sleep = anyio.sleep
+    startup_over = False
+    resumed: list[tuple[str, bool]] = []
+    resume = OperationExecution.resume
+
+    def noted(execution: OperationExecution[Any, Any, Any, Any], approval_request_id: str) -> bool:
+        resumed.append((approval_request_id, startup_over))
+        if len(resumed) == 1:
+            approve_in_store(service.store, late)
+        return resume(execution, approval_request_id)
+
+    async def sleeping(seconds: float) -> None:
+        nonlocal startup_over
+        startup_over = True
+        await real_sleep(0.05)
+
+    resumer = ApprovalResumer(
+        executions=service.executions,
+        limiter=anyio.CapacityLimiter(1),
+        monitor=None,
+        interval_seconds=0.05,
+        grace=timedelta(0),
+    )
+
+    async def start() -> None:
+        async with anyio.create_task_group() as group:
+            group.start_soon(resumer.run, group)
+            with anyio.fail_after(10):
+                while len(resumed) < 4:
+                    await real_sleep(0.01)
+            group.cancel_scope.cancel()
+
+    with patch.object(OperationExecution, "resume", noted), patch("anyio.sleep", sleeping):
+        anyio.run(start)
+
+    assert resumed == [(one, False) for one in waiting] + [(late, True)]
+
+
+@pytest.mark.named_runs
 def test_an_approval_that_stays_approved_is_tried_once_in_a_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

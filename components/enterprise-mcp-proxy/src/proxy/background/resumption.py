@@ -74,7 +74,7 @@ class ApprovalResumer:
         if self._monitor is not None:
             self._monitor.resuming = True
             background.start_soon(self._monitor.watch)
-        await self.resume_approvals()
+        await self.resume_approvals(approved_before=datetime.now(UTC))
         if self._monitor is not None:
             self._monitor.resuming = False
         while True:
