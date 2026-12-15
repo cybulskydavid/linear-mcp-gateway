@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -496,6 +496,49 @@ def test_writes_from_two_replicas_run_one_at_a_time(tmp_path: Path) -> None:
     first.close()
     second.close()
     assert order == ["first", "second"]
+
+
+@pytest.mark.named_runs
+def test_an_operation_is_closed_only_once_it_was_claimed_for_the_wait_by_the_databases_clock(
+    tmp_path: Path,
+) -> None:
+    """Claims an approved operation and tries to close it at once, then once it was claimed six
+    minutes ago by the database's clock, with a wait of five.
+
+    Checks the first is refused and leaves the operation executing, and the second closes it.
+    """
+    settings = gateway_settings(tmp_path)
+    with agent_client(settings) as client:
+        approval_id = propose(client)
+    store = gateway_store(settings)
+    try:
+        approve_in_store(store, approval_id)
+        proposal = store.get_proposal(approval_id)
+        assert proposal is not None
+        assert commit(
+            store,
+            "claim_execution",
+            idempotency_key=proposal.idempotency_key,
+            caller_id=proposal.caller_id,
+            request_hash=proposal.request_hash,
+            approval_request_id=approval_id,
+        )
+        closing = {
+            "approval_request_id": approval_id,
+            "approver_id": OPERATOR_ID,
+            "justification": "Looked in every team, none",
+            "claimed_for": timedelta(minutes=5),
+        }
+        assert commit(store, "close_operation", **closing) is False
+        change_state(
+            settings,
+            "UPDATE operations SET used_at = now() - interval '6 minutes' "
+            "WHERE approval_request_id = :approval_id",
+            approval_id=approval_id,
+        )
+        assert commit(store, "close_operation", **closing) is True
+    finally:
+        store.close()
 
 
 @pytest.mark.named_runs

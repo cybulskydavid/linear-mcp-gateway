@@ -453,6 +453,15 @@ class ProxyStore:
                 {"approval_id": attention.approval_request_id, "reason": attention.delivery_key},
             )
 
+    def claimed_for_at_least(self, approval_request_id: str, wait: timedelta) -> bool:
+        """Whether the operation was claimed at least `wait` ago, by the database's clock."""
+        rows = self._fetch(
+            "SELECT used_at <= now() - :wait AS long_enough FROM operations "
+            "WHERE approval_request_id = :approval_id",
+            {"approval_id": approval_request_id, "wait": wait},
+        )
+        return bool(rows and rows[0]["long_enough"])
+
     def postpone_notification(
         self, attention: Attention, *, first_wait: timedelta, longest: timedelta
     ) -> None:

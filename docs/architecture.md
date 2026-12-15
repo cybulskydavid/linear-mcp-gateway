@@ -487,8 +487,8 @@ released, and reconciliation.
   Descriptions are compared with Linear's markdown reformatting set aside: bullet characters, runs
   of blank lines, and a URL turned into a link to itself.
 - Without such an issue the operation stays blocked until an operator closes it. That takes a
-  justification, five minutes since the claim, which no call to Linear outlives on a replica that
-  keeps running, and Linear finding no issue under the id. Nothing tries a closed operation again.
+  justification, five minutes since the claim by the database's clock, which no call to Linear
+  outlives on a replica that keeps running, and Linear finding no issue under the id. Nothing tries a closed operation again.
   There is no reset.
 - **Closing cannot recall a request already on its way.** A replica paused between claiming the
   operation and sending it, for longer than the five minutes, sends it when it resumes, and no

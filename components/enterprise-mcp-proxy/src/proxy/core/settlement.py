@@ -12,7 +12,6 @@ request cannot create a second issue for the case.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel
@@ -155,12 +154,11 @@ class OperationSettlement(Generic[FoundT]):
         one issue for the case, whichever request comes first, and refuses the other.
         """
         proposal = self._in_flight(approval_request_id, "closed")
-        claimed_before = datetime.now(UTC) - LONGEST_CALL
         too_soon = OperationConflict(
             f"The operation was sent to {self._kind.integration_name} less than five minutes ago, "
             "and an answer may still come. Try again later."
         )
-        if proposal.used_at is None or proposal.used_at > claimed_before:
+        if not self._store.claimed_for_at_least(approval_request_id, LONGEST_CALL):
             raise too_soon
         try:
             issue = self._find_issue(proposal=proposal, issue_id=proposal.target_id)
@@ -177,7 +175,7 @@ class OperationSettlement(Generic[FoundT]):
                 approval_request_id=approval_request_id,
                 approver_id=approver_id,
                 justification=decision.justification,
-                claimed_before=claimed_before,
+                claimed_for=LONGEST_CALL,
             ):
                 raise OperationConflict(CHANGED_MEANWHILE.format("closing"))
             record_event(
