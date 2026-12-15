@@ -70,7 +70,8 @@ def _until_a_transaction_waits_for_a_row(store: ProxyStore) -> None:
         while time.monotonic() < deadline:
             waiting = connection.execute(
                 text(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted"
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
                 )
             ).scalar_one()
             connection.rollback()
@@ -620,6 +621,34 @@ def test_a_release_that_fails_does_not_keep_the_lock_on_a_pooled_connection(tmp_
         with pytest.raises(RuntimeError, match="the unlock failed"):
             held.release()
         event.remove(one.engine, "before_cursor_execute", refuse_unlock)
+        assert wanted.acquire() is True
+    finally:
+        wanted.release()
+        one.close()
+        other.close()
+
+
+def test_an_acquire_that_fails_after_taking_the_lock_does_not_keep_it_on_a_pooled_connection(
+    tmp_path: Path,
+) -> None:
+    """Has one replica's try for the sweep's lock fail at its commit, after the database granted
+    the lock, on a connection that stays usable, then another replica try for the lock.
+
+    Checks the failure reaches the caller and the physical connection is closed rather than
+    returned to the pool with the session lock, so the other replica gets the lock.
+    """
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    failing, wanted = one.lock(NOTIFICATION_SWEEP_LOCK), other.lock(NOTIFICATION_SWEEP_LOCK)
+
+    def refuse_commit(connection: Any) -> None:
+        raise RuntimeError("the commit failed")
+
+    try:
+        event.listen(one.engine, "commit", refuse_commit)
+        with pytest.raises(RuntimeError, match="the commit failed"):
+            failing.acquire()
+        event.remove(one.engine, "commit", refuse_commit)
         assert wanted.acquire() is True
     finally:
         wanted.release()

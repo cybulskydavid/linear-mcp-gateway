@@ -23,7 +23,7 @@ from support.gateway_helpers import (
 
 
 def _age_budget(settings: ProxySettings, caller_id: str, seconds: int) -> None:
-    """Sets a caller's budget back in time, as if its last spend were that much longer ago."""
+    """Moves a caller's last spend that many seconds back in time, or ahead of it if negative."""
     changed = change_state(
         settings,
         "UPDATE tool_call_budgets SET updated_at = updated_at - make_interval(secs => :seconds) "
@@ -57,6 +57,27 @@ def test_tool_call_budget_is_a_token_bucket_per_caller(tmp_path: Path) -> None:
             limiter.acquire("agent")
         _age_budget(settings, "agent", 1)
         limiter.acquire("agent")
+    finally:
+        store.close()
+
+
+def test_a_budget_last_spent_ahead_of_the_database_waits_until_it_refills(tmp_path: Path) -> None:
+    """Spends a caller's whole budget of three, sets its last spend a minute ahead of the
+    database's time, as a replica whose clock was early left it, and spends again.
+
+    Checks the call is refused and told to wait the minute until the budget starts to refill
+    and the twenty seconds the refill then takes, not the twenty seconds alone.
+    """
+    settings = gateway_settings(tmp_path)
+    store = gateway_store(settings)
+    limiter = ToolCallLimiter(store, per_minute=3)
+    try:
+        for _ in range(3):
+            limiter.acquire("agent")
+        _age_budget(settings, "agent", -60)
+        with pytest.raises(RateLimited) as refused:
+            limiter.acquire("agent")
+        assert refused.value.retry_after_seconds == 80
     finally:
         store.close()
 

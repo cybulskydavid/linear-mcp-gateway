@@ -120,6 +120,9 @@ class AdvisoryLock:
             ).scalar_one()
             connection.commit()
         except BaseException:
+            # The lock may be taken already, and it belongs to the session: a connection the pool
+            # kept would hold it, as in `release`.
+            connection.invalidate()
             connection.close()
             raise
         if not taken:
@@ -496,7 +499,8 @@ class ProxyStore:
         Time is the database's, as everywhere: a replica's clock may differ from another's, and a
         bucket one of them set back would give the next a refill that never happened. The bucket's
         time never goes back either: a transaction that began before another one's spend commits
-        after it.
+        after it. Until the database's time reaches a bucket's, which a replica whose clock ran
+        early may have left ahead of it, nothing refills it, and the wait includes that time.
         """
         refilled = (
             "LEAST(:capacity, budget.tokens + "
@@ -516,13 +520,15 @@ class ProxyStore:
             ).one_or_none()
             if spent is not None:
                 return None
-            tokens = connection.execute(
+            tokens, ahead = connection.execute(
                 text(
-                    f"SELECT {refilled} FROM tool_call_budgets AS budget WHERE caller_id = :caller"
+                    f"SELECT {refilled}, "
+                    "GREATEST(0, EXTRACT(EPOCH FROM (budget.updated_at - now())))::float8 "
+                    "FROM tool_call_budgets AS budget WHERE caller_id = :caller"
                 ),
                 parameters,
-            ).scalar_one()
-        return max(0.0, (1.0 - tokens) / per_second)
+            ).one()
+        return ahead + max(0.0, (1.0 - tokens) / per_second)
 
     def backoff(self, integration: str) -> IntegrationBackoff:
         """What holds the integration back. One that has no row yet was never held."""
