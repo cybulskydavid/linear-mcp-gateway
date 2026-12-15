@@ -197,8 +197,8 @@ the service names no kind and no integration, and the boundaries see it through 
 (`LinearGateway` in `interfaces/__init__.py`), with the search given to the MCP tools apart.
 Resumption and startup go through every kind's execution, kind after kind and a hundred approvals
 at a time, so a backlog of any size is never held whole, and an integration that cannot be called
-ends only its own kind's pass. The pass at startup takes the approvals given before it began, so a
-steady stream of new ones cannot keep it going. A reconciliation or a closing reaches the settlement
+ends only its own kind's pass. The pass at startup takes the approvals there are when it reads the last of each kind, whichever
+replica's clock dated them, so a steady stream of new ones cannot keep it going. A reconciliation or a closing reaches the settlement
 of the operation's own kind; one stored under a name no kind registered is refused. The operators
 have one queue (`Decisions` in `core/decisions.py`): every kind's waiting proposals, oldest first,
 each listed by its own kind, and none of a kind this gateway does not have, which is logged instead.

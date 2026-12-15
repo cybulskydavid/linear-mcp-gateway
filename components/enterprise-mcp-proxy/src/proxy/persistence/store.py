@@ -307,6 +307,18 @@ class ProxyStore:
         )
         return [(row["approved_at"], row["approval_request_id"]) for row in rows]
 
+    def last_unexecuted_approval(self, *, tool_name: str) -> datetime | None:
+        """When the latest of the approvals `list_unexecuted_approvals` lists was given, or None
+        for none. Whatever the clock of the replica that gave it said, it is among those listed up
+        to this time."""
+        rows = self._fetch(
+            "SELECT max(approved_at) AS last FROM operations "
+            "WHERE state = 'approved' AND used_at IS NULL AND expires_at > now() "
+            "AND tool_name = :tool",
+            {"tool": tool_name},
+        )
+        return rows[0]["last"]
+
     # -- Runs --------------------------------------------------------------------------------
 
     def has_run(self, *, caller_id: str, run_id: str) -> bool:
