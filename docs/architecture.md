@@ -520,9 +520,9 @@ reading a proposal and claiming it, never interleaves with another writer. Write
 never wait on the network, so the price is a queue of milliseconds. Reads run on their own; a page
 that reads several things at once reads them in one snapshot. What replicas otherwise share is in
 the database too: each caller's tool-call budget, spent in one statement so two replicas cannot both
-spend its last unit, and the hold on Linear after a rate limit or a refused credential. Only one
-replica sweeps for notifications at a time, under a second advisory lock it tries for and does not
-wait on.
+spend its last unit, and the hold on Linear after a rate limit or a refused credential, and the wait before a refused
+notification is tried again; the database's clock times each, not a replica's. Only one replica
+sweeps for notifications at a time, under a second advisory lock it tries for and does not wait on.
 
 The schema is a sequence of Alembic revisions under `proxy/migrations`. `python -m proxy.admin
 migrate` runs them in one transaction, under a third lock so two deploy jobs started together run

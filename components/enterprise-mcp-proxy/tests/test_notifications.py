@@ -39,6 +39,9 @@ from support.gateway_helpers import (
     gateway_app,
     gateway_service,
     gateway_settings,
+    pass_time,
+    read_state,
+    replica_clock_ahead,
     wait_for_state,
     with_source,
 )
@@ -251,26 +254,79 @@ def test_a_message_the_receiver_never_accepts_does_not_hold_up_the_others(tmp_pa
     others = [gateway.propose("run-two"), gateway.propose("run-three")]
     accept = gateway.receiver.handle
     refused_at: list[float] = []
-    started = gateway.now
+    passed = 0
 
     def refusing(request: httpx2.Request) -> httpx2.Response:
         if poison.encode() not in request.content:
             return accept(request)
-        refused_at.append((gateway.now - started).total_seconds() / 60)
+        refused_at.append(passed / 60)
         return httpx2.Response(400)
 
     gateway.receiver.handle = refusing
     assert gateway.sweep() == 2
     assert all(any(other in text for text in gateway.receiver.texts) for other in others)
     for _ in range(40):
-        gateway.now += timedelta(seconds=30)
+        pass_time(gateway.settings, 30)
+        passed += 30
         gateway.sweep()
     assert refused_at == [0, 1, 3, 7, 15]
 
     gateway.receiver.handle = accept
-    gateway.now += timedelta(hours=1)
+    pass_time(gateway.settings, 3600)
     assert (gateway.sweep(), gateway.sweep()) == (1, 0)
     assert sum(poison in text for text in gateway.receiver.texts) == 1
+
+
+@pytest.mark.named_runs
+def test_a_message_set_aside_waits_by_the_databases_clock_not_a_replicas(tmp_path: Path) -> None:
+    """Has the receiver refuse a message to a monitor whose clock is ten minutes ahead of the
+    database's, lets 61 seconds pass, and sweeps again with a monitor whose clock is right.
+
+    Checks the message is tried again after its first wait, a minute, not ten minutes later.
+    """
+    gateway = Gateway(tmp_path, 400)
+    gateway.propose()
+    gateway.now = datetime.now(UTC) + timedelta(minutes=10)
+    assert gateway.sweep() == 0
+    assert gateway.receiver.attempts == 1
+    gateway.now = datetime.now(UTC)
+    pass_time(gateway.settings, 61)
+    assert gateway.sweep() == 1
+    assert gateway.receiver.attempts == 2
+
+
+@pytest.mark.named_runs
+def test_a_replica_whose_clock_runs_ahead_does_not_tell_a_message_set_aside_early(
+    tmp_path: Path,
+) -> None:
+    """Has the receiver refuse a message, then has a monitor whose clock is ten minutes ahead of the
+    database's sweep at once.
+
+    Checks the message is not tried again before the database's clock says its wait is over.
+    """
+    gateway = Gateway(tmp_path, 400)
+    gateway.propose()
+    assert gateway.sweep() == 0
+    gateway.now = datetime.now(UTC) + timedelta(minutes=10)
+    assert gateway.sweep() == 0
+    assert gateway.receiver.attempts == 1
+
+
+@pytest.mark.named_runs
+def test_a_message_told_is_recorded_at_the_databases_time(tmp_path: Path) -> None:
+    """Tells a message through a replica whose clock is ten minutes ahead of the database's.
+
+    Checks the time recorded for it is the database's.
+    """
+    gateway = Gateway(tmp_path)
+    gateway.propose()
+    with replica_clock_ahead(10, "proxy.persistence.store"):
+        assert gateway.sweep() == 1
+    (told,) = read_state(
+        gateway.settings,
+        "SELECT EXTRACT(EPOCH FROM notified_at - now())::float8 FROM notifications",
+    )
+    assert told[0] < 60
 
 
 @pytest.mark.parametrize("status", [0, 401, 403, 404, 410, 429, 500, 503])
@@ -561,7 +617,7 @@ def test_what_was_settled_before_its_turn_is_not_told(tmp_path: Path) -> None:
     # Made within one tick of the clock, any of them may be told first.
     now = gateway.now
     first = gateway.store.list_needing_attention(
-        AttentionWindow(now=now, unexecuted_before=now, stuck_before=now),
+        AttentionWindow(unexecuted_before=now, stuck_before=now),
         limit=1,
         kinds=["create_linear_issue"],
     )[0].approval_request_id

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx2
@@ -20,6 +19,7 @@ from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
 from proxy.operations.search_linear_issues import SearchLinearIssues
 from proxy.operations.search_linear_issues.errors import NotSearched
 from proxy.operations.search_linear_issues.models import SearchLinearIssuesRequest
+from proxy.settings import ProxySettings
 from proxy.shared.errors import ProxyError
 from support.gateway_helpers import (
     agent_client,
@@ -29,6 +29,7 @@ from support.gateway_helpers import (
     gateway_service,
     gateway_settings,
     linear_settings,
+    pass_time,
     proposal_payload,
 )
 from support.simulated_linear import CLIENT_ID, CLIENT_SECRET, SimulatedLinear, refused_credential
@@ -73,8 +74,9 @@ _LINEAR = {
 @contextmanager
 def _searching(
     tmp_path: Path, linear: SimulatedLinear
-) -> Iterator[tuple[ProxyService, SearchLinearIssues, list[datetime]]]:
-    """The gateway's rules and its search, over the simulated team, both on one clock."""
+) -> Iterator[tuple[ProxyService, SearchLinearIssues, ProxySettings]]:
+    """The gateway's rules and its search, over the simulated team, and the settings that reach its
+    database."""
     settings = gateway_settings(
         tmp_path,
         linear=linear_settings(team_id=TEAM, client_id=CLIENT_ID, client_secret=CLIENT_SECRET),
@@ -85,10 +87,7 @@ def _searching(
         service = gateway_service(settings, adapter=adapter)
         opened.callback(service.store.close)
         search = SearchLinearIssues(adapter=adapter, store=service.store)
-        now = [datetime.now(UTC)]
-        search.clock = lambda: now[0]
-        service.execution.clock = lambda: now[0]
-        yield service, search, now
+        yield service, search, settings
 
 
 def _refused(search: SearchLinearIssues) -> str:
@@ -134,13 +133,12 @@ def test_linears_rate_limit_holds_every_call_to_linear_until_it_ends(tmp_path: P
     wait is answered.
     """
     linear = SimulatedLinear(answer=_limiting("30"))
-    with _searching(tmp_path, linear) as (service, search, now):
+    with _searching(tmp_path, linear) as (service, search, settings):
         assert _refused(search) == _AGENT_TOLD["rate_limit"]
         held = service.store.backoff("linear")
-        assert held.refusal == "rate_limited"
-        assert held.retry_at == now[0] + timedelta(seconds=30)
+        assert held.refusal == "rate_limited" and held.held
 
-        now[0] += timedelta(seconds=29)
+        pass_time(settings, 29)
         assert _refused(search) == _AGENT_TOLD["rate_limit"]
         approval_id = service.proposals.answer(
             request=CreateLinearIssueRequest(**proposal_payload(run_id="run-b")), caller=CALLER
@@ -150,7 +148,7 @@ def test_linears_rate_limit_holds_every_call_to_linear_until_it_ends(tmp_path: P
         assert linear.requests == 1
 
         linear.answer = None
-        now[0] += timedelta(seconds=1)
+        pass_time(settings, 1)
         assert search.search_linear_issues(request=REQUEST, caller=CALLER).issues == []
         assert linear.requests == 2  # the refused search and this one
 
@@ -166,17 +164,17 @@ def test_a_refused_credential_holds_searches_and_is_counted_afresh_once_taken(
     answers starts the count of refusals afresh, as a creation Linear takes does.
     """
     linear = SimulatedLinear(answer=refused_credential)
-    with _searching(tmp_path, linear) as (service, search, now):
+    with _searching(tmp_path, linear) as (service, search, settings):
         assert _refused(search) == _AGENT_TOLD["credential"]
         asked = linear.requests
-        now[0] += timedelta(seconds=59)
+        pass_time(settings, 59)
         assert _refused(search) == _AGENT_TOLD["credential"]
         assert linear.requests == asked
         held = service.store.backoff("linear")
         assert held.refusal == "credential_refused" and held.credential_refusals == 1
 
         linear.answer = None
-        now[0] += timedelta(seconds=1)
+        pass_time(settings, 1)
         assert search.search_linear_issues(request=REQUEST, caller=CALLER).issues == []
         assert service.store.backoff("linear").credential_refusals == 0
 
@@ -194,8 +192,8 @@ def test_a_hold_an_operation_met_keeps_the_search_from_linear(
     Checks the agent is told why, and Linear is not asked.
     """
     linear = SimulatedLinear()
-    with _searching(tmp_path, linear) as (service, search, now):
-        service.store.hold("linear", refusal, until=now[0] + timedelta(seconds=300), now=now[0])
+    with _searching(tmp_path, linear) as (service, search, _):
+        service.store.hold("linear", refusal, seconds=300)
         assert _refused(search) == _AGENT_TOLD[told]
     assert linear.requests == 0
 

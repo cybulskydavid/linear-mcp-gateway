@@ -142,9 +142,8 @@ class AttentionReason(StrEnum):
 class AttentionWindow:
     """What counts as waiting on an operator, by the monitor's clock: an approval given before
     `unexecuted_before` that nothing has claimed, and an execution claimed before `stuck_before`
-    that never finished. A notice its receiver refused waits until after `now`."""
+    that never finished."""
 
-    now: datetime
     unexecuted_before: datetime
     stuck_before: datetime
 
@@ -180,3 +179,5 @@ class IntegrationBackoff:
     refusal: str | None
     retry_at: datetime | None
     credential_refusals: int
+    # Whether `retry_at` had not come when it was read, by the database's clock.
+    held: bool

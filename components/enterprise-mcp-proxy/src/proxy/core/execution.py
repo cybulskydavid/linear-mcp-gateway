@@ -15,9 +15,9 @@ Whether a failed call may be tried again is decided in one place, `_create_issue
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from functools import partial
 from typing import Any, Generic, Literal, TypeVar
 
@@ -125,14 +125,12 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         settings: ProxySettings,
         store: ProxyStore,
         kind: OperationKind[RequestT, FoundT, MadeT, ResultT],
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._settings = settings
         self._store = store
         self._kind = kind
         self._events = audit.OperationEvents(kind.name)
         self._hold = IntegrationHold(store, kind.integration)
-        self.clock = clock
 
     @property
     def kind(self) -> OperationKind[RequestT, FoundT, MadeT, ResultT]:
@@ -150,22 +148,21 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
         The hold is in the shared database, so a rate limit or a refused credential one replica
         met keeps the others from asking Linear too.
         """
-        refusal = self._hold.refusal(self.clock())
+        refusal = self._hold.refusal()
         if refusal is None:
             return None
         return _HELD_BY.get(refusal, NotSent)
 
     def _unreachable(self, error: IntegrationUnavailable) -> NotSent:
         """The refusal to report, noting when the integration should next be asked."""
-        now = self.clock()
         name = self._kind.integration_name
         if isinstance(error, IntegrationBusy):
-            seconds = self._hold.rate_limited(error.retry_after, now=now)
+            seconds = self._hold.rate_limited(error.retry_after)
             _logger.warning("%s's rate limit is reached retry_in_seconds=%s", name, seconds)
             return NotSentRateLimited(name)
         if not isinstance(error, IntegrationCredentialRefused):
             return NotSent(name)
-        refusals = self._hold.credential_refused(now=now)
+        refusals = self._hold.credential_refused()
         _logger.error("%s refused the gateway's credential refusals=%s", name, refusals)
         return NotSentCredentialRefused(name)
 

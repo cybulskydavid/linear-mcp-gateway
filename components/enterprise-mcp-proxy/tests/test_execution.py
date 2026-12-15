@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -364,8 +364,7 @@ def test_reconciliation_asks_linear_while_a_hold_keeps_agents_from_it(client: Te
         operator_approve(client, approval_id)
         create_issue(client, approval_id, error="unknown")
     service = service_of(client)
-    now = datetime.now(UTC)
-    service.store.hold("linear", "rate_limited", until=now + timedelta(minutes=5), now=now)
+    service.store.hold("linear", "rate_limited", seconds=300)
     held = service.store.backoff("linear")
 
     refused = LinearRateLimited(retry_after=600)

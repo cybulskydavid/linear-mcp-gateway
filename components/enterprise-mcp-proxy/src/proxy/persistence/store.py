@@ -6,7 +6,7 @@ import os
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -382,8 +382,8 @@ class ProxyStore:
         and while one its receiver refused is postponed under it. The key is the reason, or for a
         kind not in `kinds` the reason marked as such: what such a gateway tells keeps neither a
         gateway that carries out the kind from telling its own, nor that one from telling it. With
-        `only`, the one under that approval id. Expiry is judged by the database's clock, as
-        everywhere; the window's `now` is the monitor's, and only says what it postponed.
+        `only`, the one under that approval id. Expiry, and what was postponed until when, are
+        judged by the database's clock, as everywhere.
         """
         rows = self._fetch(
             """
@@ -415,12 +415,11 @@ class ProxyStore:
             ) AND NOT EXISTS (
                 SELECT 1 FROM notification_attempts AS attempts
                 WHERE attempts.approval_request_id = keyed.approval_request_id
-                AND attempts.reason = keyed.delivery_key AND attempts.next_attempt_at > :now
+                AND attempts.reason = keyed.delivery_key AND attempts.next_attempt_at > now()
             )
             ORDER BY created_at, approval_request_id LIMIT :limit
             """,
             {
-                "now": window.now,
                 "unexecuted_before": window.unexecuted_before,
                 "stuck_before": window.stuck_before,
                 "limit": limit,
@@ -449,17 +448,13 @@ class ProxyStore:
             connection.execute(
                 text(
                     "INSERT INTO notifications (approval_request_id, reason, notified_at) "
-                    "VALUES (:approval_id, :reason, :now) ON CONFLICT DO NOTHING"
+                    "VALUES (:approval_id, :reason, now()) ON CONFLICT DO NOTHING"
                 ),
-                {
-                    "approval_id": attention.approval_request_id,
-                    "reason": attention.delivery_key,
-                    "now": datetime.now(UTC),
-                },
+                {"approval_id": attention.approval_request_id, "reason": attention.delivery_key},
             )
 
     def postpone_notification(
-        self, attention: Attention, *, now: datetime, first_wait: timedelta, longest: timedelta
+        self, attention: Attention, *, first_wait: timedelta, longest: timedelta
     ) -> None:
         """Leave one notification for later, twice as long after each time it was refused, under
         its delivery key."""
@@ -481,11 +476,11 @@ class ProxyStore:
                 text(
                     "INSERT INTO notification_attempts "
                     "(approval_request_id, reason, failures, next_attempt_at) "
-                    "VALUES (:approval_id, :reason, :failures, :next) "
+                    "VALUES (:approval_id, :reason, :failures, now() + :wait) "
                     "ON CONFLICT (approval_request_id, reason) DO UPDATE SET "
                     "failures = excluded.failures, next_attempt_at = excluded.next_attempt_at"
                 ),
-                {**key, "failures": failures + 1, "next": now + wait},
+                {**key, "failures": failures + 1, "wait": wait},
             )
 
     # -- Budgets every replica shares ---------------------------------------------------------
@@ -533,39 +528,42 @@ class ProxyStore:
     def backoff(self, integration: str) -> IntegrationBackoff:
         """What holds the integration back. One that has no row yet was never held."""
         rows = self._fetch(
-            "SELECT refusal, retry_at, credential_refusals FROM integration_backoff "
+            "SELECT refusal, retry_at, credential_refusals, "
+            "COALESCE(retry_at > now(), false) AS held FROM integration_backoff "
             "WHERE integration = :integration",
             {"integration": integration},
         )
         if not rows:
-            return IntegrationBackoff(refusal=None, retry_at=None, credential_refusals=0)
+            return IntegrationBackoff(
+                refusal=None, retry_at=None, credential_refusals=0, held=False
+            )
         return IntegrationBackoff(**rows[0])
 
-    def hold(self, integration: str, refusal: str, *, until: datetime, now: datetime) -> None:
-        """Nobody calls the integration until `until`. Of two holds, the one that ends later
-        stands. An integration held for the first time gets its row."""
+    def hold(self, integration: str, refusal: str, *, seconds: float) -> None:
+        """Nobody calls the integration for `seconds`, by the database's clock. Of two holds, the
+        one that ends later stands. An integration held for the first time gets its row."""
         with self._engine.begin() as connection:
             connection.execute(
                 text(
                     "INSERT INTO integration_backoff (integration, refusal, retry_at) "
-                    "VALUES (:integration, :refusal, :until) "
+                    "VALUES (:integration, :refusal, now() + make_interval(secs => :seconds)) "
                     "ON CONFLICT (integration) DO UPDATE "
                     "SET refusal = EXCLUDED.refusal, retry_at = EXCLUDED.retry_at "
                     "WHERE integration_backoff.retry_at IS NULL "
-                    "OR integration_backoff.retry_at <= :now "
-                    "OR integration_backoff.retry_at < :until"
+                    "OR integration_backoff.retry_at <= now() "
+                    "OR integration_backoff.retry_at < EXCLUDED.retry_at"
                 ),
-                {"refusal": refusal, "until": until, "now": now, "integration": integration},
+                {"refusal": refusal, "seconds": seconds, "integration": integration},
             )
 
     def hold_for_credential(
-        self, integration: str, refusal: str, *, now: datetime, first_wait: float, longest: float
+        self, integration: str, refusal: str, *, first_wait: float, longest: float
     ) -> int:
         """Count one more refusal of the credential and hold the integration, twice as long each
         time.
 
         A refusal that arrives while one is already held says nothing new and is not counted.
-        Returns how many refusals there have been in a row.
+        Returns how many refusals there have been in a row. Time is the database's.
         """
         with self._engine.begin() as connection:
             # An integration refused for the first time gets its row, never held, to lock.
@@ -587,6 +585,7 @@ class ProxyStore:
                 .mappings()
                 .one()
             )
+            now = connection.execute(text("SELECT now()")).scalar_one()
             refusals = held["credential_refusals"]
             if held["refusal"] == refusal and held["retry_at"] and held["retry_at"] > now:
                 return refusals

@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -47,8 +47,10 @@ from support.gateway_helpers import (
     gateway_settings,
     gateway_store,
     operator_approve,
+    pass_time,
     propose,
     read_state,
+    seconds_held,
     service_of,
     until_a_writer_waits,
     wait_for_state,
@@ -701,25 +703,25 @@ def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
     """
     settings = gateway_settings(tmp_path)
     one, other = gateway_store(settings), gateway_store(settings)
-    now = datetime.now(UTC)
-    one.hold("linear", "rate_limited", until=now + timedelta(seconds=300), now=now)
-    other.hold("linear", "rate_limited", until=now + timedelta(seconds=5), now=now)
+    one.hold("linear", "rate_limited", seconds=300)
+    other.hold("linear", "rate_limited", seconds=5)
     held = other.backoff("linear")
-    assert held.refusal == "rate_limited" and held.retry_at == now + timedelta(seconds=300)
+    assert held.refusal == "rate_limited" and held.held
+    assert 290 < seconds_held(settings, "linear") <= 300
 
-    later = now + timedelta(seconds=301)
+    pass_time(settings, 301)
     waits = {"first_wait": 60.0, "longest": 900.0}
-    assert one.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
-    assert other.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
+    assert one.hold_for_credential("linear", "credential_refused", **waits) == 1
+    assert other.hold_for_credential("linear", "credential_refused", **waits) == 1
     held = one.backoff("linear")
     assert held.refusal == "credential_refused" and held.credential_refusals == 1
-    assert held.retry_at == later + timedelta(seconds=60)
+    assert 50 < seconds_held(settings, "linear") <= 60
 
     other.forget_credential_refusals("linear")
     held = one.backoff("linear")
     assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
 
-    one.hold("linear", "rate_limited", until=later + timedelta(seconds=90), now=later)
+    one.hold("linear", "rate_limited", seconds=90)
     other.forget_credential_refusals("linear")
     assert one.backoff("linear").refusal == "rate_limited"
     one.close()
@@ -743,15 +745,13 @@ def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> 
     )
     store = gateway_store(settings)
     try:
-        now = datetime.now(UTC)
-        store.hold("linear", "rate_limited", until=now + timedelta(seconds=30), now=now)
-        store.hold_for_credential(
-            "linear",
-            "credential_refused",
-            now=now + timedelta(seconds=31),
-            first_wait=1.0,
-            longest=2.0,
+        store.hold("linear", "rate_limited", seconds=30)
+        change_state(
+            settings,
+            "UPDATE integration_backoff SET retry_at = retry_at - interval '31 seconds' "
+            "WHERE integration = 'linear'",
         )
+        store.hold_for_credential("linear", "credential_refused", first_wait=1.0, longest=2.0)
         store.reset_credential_refusals("linear")
         store.forget_credential_refusals("linear")
     finally:
@@ -778,20 +778,16 @@ def test_an_integration_held_for_the_first_time_gets_a_hold_of_its_own(tmp_path:
     try:
         never = store.backoff("tracker")
         assert (never.refusal, never.retry_at, never.credential_refusals) == (None, None, 0)
-        now = datetime.now(UTC)
-        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=30), now=now)
-        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=5), now=now)
-        held = store.backoff("tracker")
-        assert (held.refusal, held.retry_at) == ("rate_limited", now + timedelta(seconds=30))
+        store.hold("tracker", "rate_limited", seconds=30)
+        store.hold("tracker", "rate_limited", seconds=5)
+        assert store.backoff("tracker").refusal == "rate_limited"
+        assert 25 < seconds_held(settings, "tracker") <= 30
 
         waits = {"first_wait": 60.0, "longest": 900.0}
-        assert store.hold_for_credential("desk", "credential_refused", now=now, **waits) == 1
+        assert store.hold_for_credential("desk", "credential_refused", **waits) == 1
         held = store.backoff("desk")
-        assert (held.refusal, held.retry_at, held.credential_refusals) == (
-            "credential_refused",
-            now + timedelta(seconds=60),
-            1,
-        )
+        assert (held.refusal, held.credential_refusals) == ("credential_refused", 1)
+        assert 55 < seconds_held(settings, "desk") <= 60
         store.forget_credential_refusals("desk")
         held = store.backoff("desk")
         assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
@@ -812,33 +808,29 @@ def test_two_replicas_holding_a_new_integration_at_once_leave_one_hold(tmp_path:
     """
     settings = gateway_settings(tmp_path)
     replicas = [gateway_store(settings), gateway_store(settings)]
-    now = datetime.now(UTC)
-    later, sooner = now + timedelta(seconds=30), now + timedelta(seconds=5)
+    later, sooner = 30.0, 5.0
     try:
         for round_ in range(10):
             desk, tracker = f"desk-{round_}", f"tracker-{round_}"
             counted = _at_once(
                 lambda store, desk=desk: store.hold_for_credential(
-                    desk, "credential_refused", now=now, first_wait=60.0, longest=900.0
+                    desk, "credential_refused", first_wait=60.0, longest=900.0
                 ),
                 replicas,
             )
             ends = (later, sooner) if round_ % 2 == 0 else (sooner, later)
             _at_once(
                 lambda pair, tracker=tracker: pair[0].hold(
-                    tracker, "rate_limited", until=pair[1], now=now
+                    tracker, "rate_limited", seconds=pair[1]
                 ),
                 list(zip(replicas, ends, strict=True)),
             )
 
             assert counted == [1, 1]
             held = replicas[0].backoff(desk)
-            assert (held.refusal, held.retry_at, held.credential_refusals) == (
-                "credential_refused",
-                now + timedelta(seconds=60),
-                1,
-            )
-            assert replicas[1].backoff(tracker).retry_at == later
+            assert (held.refusal, held.credential_refusals) == ("credential_refused", 1)
+            assert 50 < seconds_held(settings, desk) <= 60
+            assert 25 < seconds_held(settings, tracker) <= later
     finally:
         for store in replicas:
             store.close()

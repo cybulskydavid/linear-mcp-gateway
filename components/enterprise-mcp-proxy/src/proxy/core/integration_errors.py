@@ -10,8 +10,6 @@ while, whoever makes it: `IntegrationHold` keeps that wait.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-
 from proxy.persistence import ProxyStore
 
 # The refusals that hold an integration, as its hold is stored.
@@ -62,33 +60,25 @@ class IntegrationHold:
         self._store = store
         self._integration = integration
 
-    def refusal(self, now: datetime) -> str | None:
-        """The refusal that holds the integration at `now`, or None if nothing does."""
+    def refusal(self) -> str | None:
+        """The refusal that holds the integration now, or None if nothing does."""
         held = self._store.backoff(self._integration)
-        if held.refusal is None or held.retry_at is None or held.retry_at <= now:
-            return None
-        return held.refusal
+        return held.refusal if held.held else None
 
-    def rate_limited(self, retry_after: float | None, *, now: datetime) -> float:
+    def rate_limited(self, retry_after: float | None) -> float:
         """Hold the integration as long as its rate limiter asked, within bounds; returns the
         seconds it is held."""
         seconds = RATE_LIMIT_RETRY_SECONDS if retry_after is None else max(retry_after, 1.0)
         seconds = min(seconds, RATE_LIMIT_RETRY_MAX_SECONDS)
-        self._store.hold(
-            self._integration,
-            RATE_LIMITED,
-            until=now + timedelta(seconds=seconds),
-            now=now,
-        )
+        self._store.hold(self._integration, RATE_LIMITED, seconds=seconds)
         return seconds
 
-    def credential_refused(self, *, now: datetime) -> int:
+    def credential_refused(self) -> int:
         """Hold the integration after it refused the gateway's credential; returns how many
         refusals there have been in a row."""
         return self._store.hold_for_credential(
             self._integration,
             CREDENTIAL_REFUSED,
-            now=now,
             first_wait=CREDENTIAL_RETRY_SECONDS,
             longest=CREDENTIAL_RETRY_MAX_SECONDS,
         )
