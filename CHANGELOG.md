@@ -3,7 +3,7 @@
 What changes for those who deploy the gateway. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-15)
 
 The first release. What the gateway does, and what it has been checked against, is in the
 [README](README.md); how to deploy and run it is in [docs/operations.md](docs/operations.md).
