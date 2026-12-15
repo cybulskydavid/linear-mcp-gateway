@@ -149,8 +149,12 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
+!.env.*.example
 .envrc
 .venv
+.venv*
 env/
 venv/
 ENV/
@@ -169,6 +173,7 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+.import_linter_cache/
 .dmypy.json
 dmypy.json
 
@@ -203,6 +208,9 @@ cython_debug/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
+# Gateway state at its default location
+/data/
+
 # Ruff stuff:
 .ruff_cache/
 
@@ -216,3 +224,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Claude Code settings of one person
+.claude/settings.local.json

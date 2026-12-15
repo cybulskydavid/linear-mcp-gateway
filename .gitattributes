@@ -1,0 +1,3 @@
+# Every text file is stored and checked out with LF endings, on every system, so that a checkout on
+# Windows matches what CI and the hooks see, and exact edits by agents match the file.
+* text=auto eol=lf

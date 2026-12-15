@@ -1,0 +1,57 @@
+minimum_pre_commit_version: '4.0.0'
+default_install_hook_types: [pre-commit]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: Ruff lint
+        entry: uv run --frozen ruff check
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: Ruff format
+        entry: uv run --frozen ruff format --check
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      # Both run through Python: an application control policy may block their executables.
+      - id: mypy
+        name: Type check
+        entry: uv run --frozen python -m mypy
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+        require_serial: true
+      - id: import-linter
+        name: Check import contracts
+        entry: >-
+          uv run --frozen python -c
+          "import sys; from importlinter.cli import lint_imports_command;
+          sys.exit(lint_imports_command())"
+        language: system
+        types_or: [python, pyi, toml]
+        pass_filenames: false
+        require_serial: true
+      - id: check-yaml
+        name: Check YAML
+        entry: uv run --frozen python -m pre_commit_hooks.check_yaml
+        language: system
+        types: [yaml]
+      - id: check-toml
+        name: Check TOML
+        entry: uv run --frozen python -m pre_commit_hooks.check_toml
+        language: system
+        types: [toml]
+      - id: check-merge-conflict
+        name: Check merge conflicts
+        entry: uv run --frozen python -m pre_commit_hooks.check_merge_conflict --assume-in-merge
+        language: system
+        types: [text]
+      - id: detect-private-key
+        name: Detect private keys
+        entry: uv run --frozen python -m pre_commit_hooks.detect_private_key
+        language: system
+        types: [text]

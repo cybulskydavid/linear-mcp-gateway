@@ -1,0 +1,24 @@
+stateDiagram-v2
+    [*] --> pending_approval: Agent submits a new proposal
+    pending_approval --> rejected: Operator rejects
+    pending_approval --> approved: Operator approves the request hash
+    pending_approval --> expired: Approval window closes
+    approved --> expired: Window closes before a claim
+    approved --> rejected: Operator withdraws before a claim
+    approved --> executing: Gateway commits an execution claim
+    executing --> approved: Adapter confirms no mutation took place
+    executing --> completed: Linear returns the created issue
+    executing --> unknown: Outcome of the mutation is uncertain
+    executing --> completed: Operator reconciles an interrupted call
+    unknown --> completed: Operator reconciles the issue with the operation's id
+    unknown --> closed: Operator ends it, Linear finds no issue
+    executing --> closed: Operator ends an interrupted call, Linear finds no issue
+
+    note right of executing
+        A crash can leave the durable claim here.
+        The gateway does not replay the creation.
+    end note
+    note right of expired
+        Derived from the deadline.
+        A new proposal needs a new decision.
+    end note

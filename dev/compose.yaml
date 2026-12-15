@@ -1,0 +1,135 @@
+# A gateway to develop against, on this machine only: PostgreSQL, a Keycloak realm for agents and
+# operators, the schema migration, and the gateway itself, all bound to loopback. It is not a
+# deployment: see the README for what production needs.
+#
+#   cp dev/.env.example dev/.env   # then fill it in
+#   docker compose -f dev/compose.yaml up --build
+#
+# Linear is real: point LINEAR_TEAM_ID at a sandbox team of your own.
+
+x-proxy-image: &proxy-image
+  build:
+    context: ..
+    dockerfile: components/enterprise-mcp-proxy/Dockerfile
+  image: enterprise-mcp-proxy:dev
+
+# Two roles: `proxy` owns the schema and migrates it, `gateway` is what the gateway signs in as and
+# can only add to the audit trail.
+x-database-url: &database-url postgresql://gateway:${GATEWAY_PASSWORD:?set GATEWAY_PASSWORD in dev/.env}@postgres:5432/proxy
+x-owner-database-url: &owner-database-url postgresql://proxy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in dev/.env}@postgres:5432/proxy
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: proxy
+      POSTGRES_USER: proxy
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in dev/.env}
+      GATEWAY_PASSWORD: ${GATEWAY_PASSWORD:?set GATEWAY_PASSWORD in dev/.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/create-gateway-role.sh:/docker-entrypoint-initdb.d/create-gateway-role.sh:ro
+    # Over TCP: while the image initialises, and runs the script that creates the gateway's role,
+    # a temporary server answers on the socket only. Checked there, `migrate` could start first.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "proxy", "-d", "proxy"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # The schema is brought up to date by a job of its own before the gateway starts, as in
+  # production: replicas starting together must not race to change it.
+  migrate:
+    <<: *proxy-image
+    command: ["python", "-m", "proxy.admin", "migrate"]
+    environment:
+      MCP_MIGRATION_DATABASE_URL: *owner-database-url
+      MCP_DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm", "--hostname=http://127.0.0.1:8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_LOCAL_PASSWORD:?set KC_LOCAL_PASSWORD in dev/.env}
+      # Filled into the realm when it is imported, so neither is written in the repository.
+      MCP_OIDC_CLIENT_SECRET: ${MCP_OIDC_CLIENT_SECRET:?set MCP_OIDC_CLIENT_SECRET in dev/.env}
+      DEV_USER_PASSWORD: ${DEV_USER_PASSWORD:?set DEV_USER_PASSWORD in dev/.env}
+    ports:
+      - "127.0.0.1:8080:8080"
+      # The gateway's, which shares this network namespace.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./keycloak/linear-local-realm.json:/opt/keycloak/data/import/linear-local-realm.json:ro
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf 'GET /realms/linear-local/.well-known/openid-configuration HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n' >&3;
+          read -r status <&3;
+          [[ "$$status" == *" 200 "* ]]
+      interval: 3s
+      timeout: 2s
+      start_period: 60s
+      retries: 10
+
+  proxy:
+    <<: *proxy-image
+    # Shares Keycloak's loopback, so the gateway and the browser name the issuer by one URL.
+    network_mode: "service:keycloak"
+    depends_on:
+      keycloak:
+        condition: service_healthy
+        restart: true
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      MCP_PUBLIC_BASE_URL: http://127.0.0.1:8000
+      MCP_DATABASE_URL: *database-url
+      MCP_OAUTH_ISSUER: http://127.0.0.1:8080/realms/linear-local
+      MCP_OAUTH_SCOPE: linear-gateway
+      MCP_OIDC_CLIENT_ID: linear-gateway
+      MCP_OIDC_CLIENT_SECRET: ${MCP_OIDC_CLIENT_SECRET:?set MCP_OIDC_CLIENT_SECRET in dev/.env}
+      MCP_OPERATOR_SESSION_SECRET: ${MCP_OPERATOR_SESSION_SECRET:?set MCP_OPERATOR_SESSION_SECRET in dev/.env}
+      MCP_REQUEST_STATE_SECRET: ${MCP_REQUEST_STATE_SECRET:?set MCP_REQUEST_STATE_SECRET in dev/.env}
+      MCP_APPROVAL_TTL_SECONDS: ${MCP_APPROVAL_TTL_SECONDS:-600}
+      MCP_TOOL_CALLS_PER_MINUTE: ${MCP_TOOL_CALLS_PER_MINUTE:-60}
+      # An incoming webhook told about operations waiting on an operator; empty leaves it off.
+      MCP_NOTIFY_WEBHOOK_URL: ${MCP_NOTIFY_WEBHOOK_URL:-}
+      # A path inside the container, so the file has to be mounted too; empty uses built-in rules.
+      MCP_POLICY_FILE: ${MCP_POLICY_FILE:-}
+      LINEAR_TEAM_ID: ${LINEAR_TEAM_ID:?set LINEAR_TEAM_ID in dev/.env}
+      LINEAR_CLIENT_ID: ${LINEAR_CLIENT_ID:?set LINEAR_CLIENT_ID in dev/.env}
+      LINEAR_CLIENT_SECRET: ${LINEAR_CLIENT_SECRET:?set LINEAR_CLIENT_SECRET in dev/.env}
+      # Empty: no spans leave the gateway. `--profile observability` with
+      # OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318 sends them to Jaeger.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    # No healthcheck here: the image carries its own.
+    # Long enough for a creation in flight to finish and record its outcome rather than be killed
+    # and left `executing` for an operator to reconcile. The adapter's timeouts bound each step of a
+    # request, not the call, which may also fetch an app token (see docs/operations.md). Docker's
+    # default is 10 s.
+    stop_grace_period: 120s
+
+  # Trace viewer, at http://127.0.0.1:16686. In-memory storage: traces vanish when it stops.
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    profiles: ["observability"]
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+
+  # The test suite's database is in compose.tests.yaml, which needs no dev/.env.
+
+volumes:
+  postgres-data:
+  keycloak-data:
