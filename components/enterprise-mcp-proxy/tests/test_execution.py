@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -67,7 +67,9 @@ from support.gateway_helpers import (
     outcome,
     proposal_payload,
     propose,
+    read_state,
     reconcile,
+    replica_clock_ahead,
     service_of,
     shown,
     stored,
@@ -364,8 +366,7 @@ def test_reconciliation_asks_linear_while_a_hold_keeps_agents_from_it(client: Te
         operator_approve(client, approval_id)
         create_issue(client, approval_id, error="unknown")
     service = service_of(client)
-    now = datetime.now(UTC)
-    service.store.hold("linear", "rate_limited", until=now + timedelta(minutes=5), now=now)
+    service.store.hold("linear", "rate_limited", seconds=300)
     held = service.store.backoff("linear")
 
     refused = LinearRateLimited(retry_after=600)
@@ -548,6 +549,61 @@ def test_an_operation_is_not_closed_while_it_may_still_be_settled(
     assert stored(client, approval_id).state.value == "unknown"
     undecided = propose(client, run_id="run-undecided")
     assert _close(client, undecided).status_code == 409
+
+
+@pytest.mark.named_runs
+def test_a_claim_is_dated_by_the_databases_clock(client: TestClient, tmp_path: Path) -> None:
+    """Has a replica whose clock is ten minutes ahead of the database's claim an operation and lose
+    Linear's answer.
+
+    Checks the time the operation was claimed at is the database's, not the replica's.
+    """
+    approval_id = propose(client)
+    with (
+        replica_clock_ahead(10, "proxy.persistence.transaction"),
+        patch.object(MockLinearAdapter, "create_issue", side_effect=TimeoutError()),
+    ):
+        operator_approve(client, approval_id)
+    (claimed,) = read_state(
+        gateway_settings(tmp_path),
+        "SELECT EXTRACT(EPOCH FROM used_at - now())::float8 FROM operations "
+        "WHERE approval_request_id = :approval_id",
+        approval_id=approval_id,
+    )
+    assert claimed[0] < 60
+
+
+@pytest.mark.parametrize(
+    ("minutes_off", "claimed_minutes_ago", "closed"), [(10, 1, False), (-10, 6, True)]
+)
+@pytest.mark.named_runs
+def test_the_five_minutes_before_a_close_are_the_databases_not_a_replicas(
+    client: TestClient, tmp_path: Path, minutes_off: int, claimed_minutes_ago: int, closed: bool
+) -> None:
+    """Has an operator close an operation claimed a minute ago through a replica whose clock is ten
+    minutes ahead of the database's, and one claimed six minutes ago through a replica whose clock
+    is ten minutes behind.
+
+    Checks the first is refused as too soon, and the second is closed.
+    """
+    approval_id, _, _ = _operation_with_a_lost_answer(client)
+    change_state(
+        gateway_settings(tmp_path),
+        "UPDATE operations SET used_at = now() - make_interval(mins => :minutes) "
+        "WHERE approval_request_id = :approval_id",
+        minutes=claimed_minutes_ago,
+        approval_id=approval_id,
+    )
+    with (
+        replica_clock_ahead(minutes_off, "proxy.core.settlement", "proxy.persistence.transaction"),
+        patch.object(MockLinearAdapter, "get_issue", linear_holding()),
+    ):
+        answer = _close(client, approval_id)
+    if closed:
+        assert outcome(answer) == "closed"
+    else:
+        assert answer.status_code == 409 and "five minutes" in answer.text
+    assert (stored(client, approval_id).state.value == "closed") is closed
 
 
 @pytest.mark.parametrize("integration", INTEGRATIONS)

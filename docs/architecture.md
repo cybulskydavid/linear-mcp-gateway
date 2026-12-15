@@ -487,8 +487,8 @@ released, and reconciliation.
   Descriptions are compared with Linear's markdown reformatting set aside: bullet characters, runs
   of blank lines, and a URL turned into a link to itself.
 - Without such an issue the operation stays blocked until an operator closes it. That takes a
-  justification, five minutes since the claim, which no call to Linear outlives on a replica that
-  keeps running, and Linear finding no issue under the id. Nothing tries a closed operation again.
+  justification, five minutes since the claim by the database's clock, which no call to Linear
+  outlives on a replica that keeps running, and Linear finding no issue under the id. Nothing tries a closed operation again.
   There is no reset.
 - **Closing cannot recall a request already on its way.** A replica paused between claiming the
   operation and sending it, for longer than the five minutes, sends it when it resumes, and no
@@ -520,9 +520,9 @@ reading a proposal and claiming it, never interleaves with another writer. Write
 never wait on the network, so the price is a queue of milliseconds. Reads run on their own; a page
 that reads several things at once reads them in one snapshot. What replicas otherwise share is in
 the database too: each caller's tool-call budget, spent in one statement so two replicas cannot both
-spend its last unit, and the hold on Linear after a rate limit or a refused credential. Only one
-replica sweeps for notifications at a time, under a second advisory lock it tries for and does not
-wait on.
+spend its last unit, and the hold on Linear after a rate limit or a refused credential, and the wait before a refused
+notification is tried again; the database's clock times each, not a replica's. Only one replica
+sweeps for notifications at a time, under a second advisory lock it tries for and does not wait on.
 
 The schema is a sequence of Alembic revisions under `proxy/migrations`. `python -m proxy.admin
 migrate` runs them in one transaction, under a third lock so two deploy jobs started together run
@@ -622,7 +622,8 @@ specification requires of a server: `MCP_TOOL_CALLS_PER_MINUTE` calls (60 by def
 refilled at that rate. A resource read spends from the same budget, first as well, because reading
 the policy takes the write lock, adds to the audit trail and may start a run. The budget belongs to
 the caller the credential proves, not to a session, which `2026-07-28` no longer has, and lives in
-the database, so every replica spends from the same one. Spending takes one of anyio's worker
+the database, so every replica spends from the same one, refilled by the database's clock whatever
+a replica's own says. Spending takes one of anyio's worker
 threads, since it writes the database. A call over budget is a tool error that names the wait, and
 a read over it a resource error that does; neither runs a handler, does validation or writes an
 audit event, and neither takes one of the threads that reach Linear.

@@ -247,12 +247,11 @@ class StoreTransaction:
         approval_request_id: str,
     ) -> bool:
         result = self._run(
-            "UPDATE operations SET state = 'executing', used_at = :now "
+            "UPDATE operations SET state = 'executing', used_at = statement_timestamp() "
             "WHERE idempotency_key = :key AND approval_request_id = :approval_id "
             "AND caller_id = :caller AND request_hash = :hash "
             "AND expires_at > statement_timestamp() AND state = 'approved'",
             {
-                "now": datetime.now(UTC),
                 "key": idempotency_key,
                 "approval_id": approval_request_id,
                 "caller": caller_id,
@@ -311,20 +310,21 @@ class StoreTransaction:
         approval_request_id: str,
         approver_id: str,
         justification: str,
-        claimed_before: datetime,
+        claimed_for: timedelta,
     ) -> bool:
-        """End an operation whose outcome is unknown, claimed too long ago for an answer to come."""
+        """End an operation whose outcome is unknown, claimed at least `claimed_for` ago by the
+        database's clock: too long ago for an answer to come."""
         result = self._run(
             "UPDATE operations SET state = 'closed', approver_id = :approver, "
             "justification = :justification, rejected_at = :now "
             "WHERE approval_request_id = :approval_id AND state IN ('executing', 'unknown') "
-            "AND used_at <= :claimed_before",
+            "AND used_at <= statement_timestamp() - :claimed_for",
             {
                 "approver": approver_id,
                 "justification": justification,
                 "now": datetime.now(UTC),
                 "approval_id": approval_request_id,
-                "claimed_before": claimed_before,
+                "claimed_for": claimed_for,
             },
         )
         return result.rowcount == 1

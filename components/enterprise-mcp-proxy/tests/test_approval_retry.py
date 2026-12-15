@@ -58,8 +58,11 @@ from support.gateway_helpers import (
     linear_settings,
     naming,
     outcome,
+    pass_time,
     proposal_payload,
     propose,
+    replica_clock_ahead,
+    seconds_held,
     stored,
     until_a_writer_waits,
     wait_for_state,
@@ -497,8 +500,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
     linear = _refusing()
     service = _linear_service(tmp_path, linear)
     (approval_id,) = _approved_proposals(service, "run-a")
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     request = CreateLinearIssueRequest(
         **proposal_payload(run_id="run-a", approval={"approval_request_id": approval_id})
     )
@@ -508,13 +510,13 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
             service.execution.resume(waiting)
         with pytest.raises(NotSentCredentialRefused):
             service.proposals.answer(request=request, caller=caller)
-        now[0] += timedelta(seconds=30)
+        pass_time(settings, 30)
     assert 4 <= linear.requests // 2 <= 8
     assert linear.requests % 2 == 0
     assert service.decisions.approval_status(approval_id).status == "approved"
 
     linear.answer = None
-    now[0] += timedelta(seconds=900)
+    pass_time(settings, 900)
     assert service.execution.resumable() == [approval_id]
     assert service.execution.resume(approval_id) is True
     assert service.decisions.approval_status(approval_id).status == "completed"
@@ -524,7 +526,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
     (second,) = _approved_proposals(service, "run-b")
     assert service.execution.resume(second) is False
     assert service.execution.resumable() == []
-    now[0] += timedelta(seconds=61)
+    pass_time(settings, 61)
     assert service.execution.resumable() == [second]
 
 
@@ -549,8 +551,7 @@ def test_an_operators_approval_waits_for_a_refused_credential_too(tmp_path: Path
     """
     linear = _refusing()
     service = _linear_service(tmp_path, linear)
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     approval_ids = _proposals(service, "run-a", "run-b")
     for approval_id in approval_ids:
         _approve(service, approval_id)
@@ -560,7 +561,7 @@ def test_an_operators_approval_waits_for_a_refused_credential_too(tmp_path: Path
     assert linear.requests == 2
 
     linear.answer = None
-    now[0] += timedelta(seconds=61)
+    pass_time(settings, 61)
     assert [service.execution.resume(waiting) for waiting in service.execution.resumable()] == [
         True,
         True,
@@ -576,12 +577,11 @@ def test_a_credential_refused_for_weeks_is_still_tried(tmp_path: Path) -> None:
     """
     linear = _refusing()
     service = _linear_service(tmp_path, linear)
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     (approval_id,) = _approved_proposals(service, "run-a")
     for _ in range(1100):
         assert service.execution.resume(approval_id) is False
-        now[0] += timedelta(seconds=900)
+        pass_time(settings, 900)
     assert linear.requests == 2200
 
 
@@ -599,14 +599,13 @@ def test_calls_refused_together_count_as_one_refusal(tmp_path: Path) -> None:
 
     linear = SimulatedLinear(answer=all_at_once)
     service = _linear_service(tmp_path, linear)
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     approval_ids = _approved_proposals(service, "run-a", "run-b", "run-c", "run-d")
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert list(pool.map(service.execution.resume, approval_ids)) == [False] * 4
     assert linear.requests == 8
     assert service.execution.resumable() == []
-    now[0] += timedelta(seconds=61)
+    pass_time(settings, 61)
     assert len(service.execution.resumable()) == 4
 
 
@@ -651,8 +650,7 @@ def test_linears_rate_limit_keeps_the_approval_and_is_respected(
     """
     linear = _limiting(retry_after)
     service = _linear_service(tmp_path, linear)
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     approval_ids = _proposals(service, "run-a", "run-b")
     for approval_id in approval_ids:
         _approve(service, approval_id)
@@ -664,9 +662,9 @@ def test_linears_rate_limit_keeps_the_approval_and_is_respected(
     assert event["details"]["reason"] == "rate_limited"
 
     linear.answer = None
-    now[0] += timedelta(seconds=waits - 0.5)
+    pass_time(settings, waits / 2)
     assert service.execution.resumable() == []
-    now[0] += timedelta(seconds=0.5)
+    pass_time(settings, waits)
     assert [service.execution.resume(one) for one in service.execution.resumable()] == [True, True]
     assert {service.decisions.approval_status(one).status for one in approval_ids} == {"completed"}
     assert linear.requests == 3
@@ -683,19 +681,40 @@ def test_a_429_that_is_not_the_limiters_leaves_the_outcome_unknown(tmp_path: Pat
     assert service.execution.resumable() == []
 
 
+@pytest.mark.parametrize(("hold", "seconds"), [("rate_limited", 30), ("credential_refused", 60)])
+@pytest.mark.named_runs
+def test_a_hold_lasts_as_long_as_linear_asked_whatever_the_replicas_clock_says(
+    tmp_path: Path, hold: str, seconds: int
+) -> None:
+    """Has a replica whose clock is ten minutes ahead of the database's hold Linear, for a rate
+    limit of 30 seconds and for a refused credential, whose first wait is a minute.
+
+    Checks the hold ends that many seconds from now by the database's clock, not ten minutes later.
+    """
+    service = _linear_service(tmp_path, _refusing())
+    settings = gateway_settings(tmp_path)
+    (approval_id,) = _approved_proposals(service, "run-a")
+    with replica_clock_ahead(10, "proxy.core.execution", "proxy.persistence.store"):
+        if hold == "rate_limited":
+            service.execution._unreachable(IntegrationBusy(seconds))
+        else:
+            assert service.execution.resume(approval_id) is False
+    assert service.store.backoff("linear").refusal == hold
+    assert seconds - 10 < seconds_held(settings, "linear") <= seconds
+
+
 @pytest.mark.named_runs
 def test_a_short_rate_limit_does_not_cut_a_longer_wait_short(tmp_path: Path) -> None:
     """Has two calls already on their way come back with waits of 300 and 5 seconds. Checks nothing
     asks Linear again before the longer one is over."""
     service = _linear_service(tmp_path, _refusing())
-    now = [datetime.now(UTC)]
-    service.execution.clock = lambda: now[0]
+    settings = gateway_settings(tmp_path)
     _approved_proposals(service, "run-a")
     for seconds in (300.0, 5.0):
         service.execution._unreachable(IntegrationBusy(seconds))
-    now[0] += timedelta(seconds=299)
+    pass_time(settings, 299)
     assert service.execution.resumable() == []
-    now[0] += timedelta(seconds=1)
+    pass_time(settings, 2)
     assert len(service.execution.resumable()) == 1
 
 

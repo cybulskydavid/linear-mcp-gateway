@@ -17,9 +17,10 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, make_url, text
+from sqlalchemy import Engine, event, make_url, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
+from proxy.core.rate_limit import ToolCallLimiter
 from proxy.persistence import (
     NOTIFICATION_SWEEP_LOCK,
     AuditNotAppendOnly,
@@ -46,8 +47,10 @@ from support.gateway_helpers import (
     gateway_settings,
     gateway_store,
     operator_approve,
+    pass_time,
     propose,
     read_state,
+    seconds_held,
     service_of,
     until_a_writer_waits,
     wait_for_state,
@@ -60,6 +63,24 @@ def _revision(url: str) -> str | None:
         return current_revision(engine)
     finally:
         engine.dispose()
+
+
+def _until_a_transaction_waits_for_a_row(store: ProxyStore) -> None:
+    """Returns once a transaction on this database waits for another one to finish with a row."""
+    deadline = time.monotonic() + 10
+    with store.engine.connect() as connection:
+        while time.monotonic() < deadline:
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0"
+                )
+            ).scalar_one()
+            connection.rollback()
+            if waiting:
+                return
+            time.sleep(0.02)
+    raise AssertionError("no transaction waited for a row")
 
 
 def _has_table(url: str, table: str) -> bool:
@@ -478,6 +499,49 @@ def test_writes_from_two_replicas_run_one_at_a_time(tmp_path: Path) -> None:
 
 
 @pytest.mark.named_runs
+def test_an_operation_is_closed_only_once_it_was_claimed_for_the_wait_by_the_databases_clock(
+    tmp_path: Path,
+) -> None:
+    """Claims an approved operation and tries to close it at once, then once it was claimed six
+    minutes ago by the database's clock, with a wait of five.
+
+    Checks the first is refused and leaves the operation executing, and the second closes it.
+    """
+    settings = gateway_settings(tmp_path)
+    with agent_client(settings) as client:
+        approval_id = propose(client)
+    store = gateway_store(settings)
+    try:
+        approve_in_store(store, approval_id)
+        proposal = store.get_proposal(approval_id)
+        assert proposal is not None
+        assert commit(
+            store,
+            "claim_execution",
+            idempotency_key=proposal.idempotency_key,
+            caller_id=proposal.caller_id,
+            request_hash=proposal.request_hash,
+            approval_request_id=approval_id,
+        )
+        closing = {
+            "approval_request_id": approval_id,
+            "approver_id": OPERATOR_ID,
+            "justification": "Looked in every team, none",
+            "claimed_for": timedelta(minutes=5),
+        }
+        assert commit(store, "close_operation", **closing) is False
+        change_state(
+            settings,
+            "UPDATE operations SET used_at = now() - interval '6 minutes' "
+            "WHERE approval_request_id = :approval_id",
+            approval_id=approval_id,
+        )
+        assert commit(store, "close_operation", **closing) is True
+    finally:
+        store.close()
+
+
+@pytest.mark.named_runs
 @pytest.mark.parametrize("statement", ["approve_proposal", "reject_proposal", "claim_execution"])
 def test_a_proposal_that_expires_while_waiting_for_another_replica_is_neither_decided_nor_claimed(
     tmp_path: Path, statement: str
@@ -581,6 +645,96 @@ def test_one_replica_at_a_time_holds_the_notification_sweep(tmp_path: Path) -> N
         other.close()
 
 
+def test_a_release_that_fails_does_not_keep_the_lock_on_a_pooled_connection(tmp_path: Path) -> None:
+    """Has one replica's release of the sweep's lock fail on a connection that stays usable, then
+    another replica try for the lock.
+
+    Checks the failure reaches the caller and the physical connection is closed rather than
+    returned to the pool with the session lock, so the other replica gets the lock.
+    """
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    held, wanted = one.lock(NOTIFICATION_SWEEP_LOCK), other.lock(NOTIFICATION_SWEEP_LOCK)
+
+    def refuse_unlock(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if "pg_advisory_unlock" in statement:
+            raise RuntimeError("the unlock failed")
+
+    try:
+        assert held.acquire() is True
+        event.listen(one.engine, "before_cursor_execute", refuse_unlock)
+        with pytest.raises(RuntimeError, match="the unlock failed"):
+            held.release()
+        event.remove(one.engine, "before_cursor_execute", refuse_unlock)
+        assert wanted.acquire() is True
+    finally:
+        wanted.release()
+        one.close()
+        other.close()
+
+
+def test_an_acquire_that_fails_after_taking_the_lock_does_not_keep_it_on_a_pooled_connection(
+    tmp_path: Path,
+) -> None:
+    """Has one replica's try for the sweep's lock fail at its commit, after the database granted
+    the lock, on a connection that stays usable, then another replica try for the lock.
+
+    Checks the failure reaches the caller and the physical connection is closed rather than
+    returned to the pool with the session lock, so the other replica gets the lock.
+    """
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    failing, wanted = one.lock(NOTIFICATION_SWEEP_LOCK), other.lock(NOTIFICATION_SWEEP_LOCK)
+
+    def refuse_commit(connection: Any) -> None:
+        raise RuntimeError("the commit failed")
+
+    try:
+        event.listen(one.engine, "commit", refuse_commit)
+        with pytest.raises(RuntimeError, match="the commit failed"):
+            failing.acquire()
+        event.remove(one.engine, "commit", refuse_commit)
+        assert wanted.acquire() is True
+    finally:
+        wanted.release()
+        one.close()
+        other.close()
+
+
+def test_a_spend_that_began_earlier_does_not_set_the_budgets_time_back(tmp_path: Path) -> None:
+    """Has a spend of a caller's budget wait for the row another replica's transaction holds, and
+    that transaction move the budget's time to a moment after the spend began.
+
+    Checks the spend, once it goes through, leaves the budget's time where the other transaction
+    put it: a bucket set back would have the next replica count a refill that never happened.
+    """
+    settings = gateway_settings(tmp_path)
+    spender, holder = gateway_store(settings), gateway_store(settings)
+    limiter = ToolCallLimiter(spender, per_minute=2)
+    try:
+        limiter.acquire("agent")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with holder.engine.begin() as connection:
+                connection.execute(
+                    text("SELECT 1 FROM tool_call_budgets WHERE caller_id = 'agent' FOR UPDATE")
+                )
+                spend = pool.submit(limiter.acquire, "agent")
+                _until_a_transaction_waits_for_a_row(holder)
+                later = connection.execute(
+                    text(
+                        "UPDATE tool_call_budgets SET updated_at = clock_timestamp() "
+                        "WHERE caller_id = 'agent' RETURNING updated_at"
+                    )
+                ).scalar_one()
+            spend.result(timeout=10)
+        assert read_state(
+            settings, "SELECT tokens, updated_at FROM tool_call_budgets WHERE caller_id = 'agent'"
+        ) == [(0.0, later)]
+    finally:
+        spender.close()
+        holder.close()
+
+
 def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
     tmp_path: Path,
 ) -> None:
@@ -592,25 +746,25 @@ def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(
     """
     settings = gateway_settings(tmp_path)
     one, other = gateway_store(settings), gateway_store(settings)
-    now = datetime.now(UTC)
-    one.hold("linear", "rate_limited", until=now + timedelta(seconds=300), now=now)
-    other.hold("linear", "rate_limited", until=now + timedelta(seconds=5), now=now)
+    one.hold("linear", "rate_limited", seconds=300)
+    other.hold("linear", "rate_limited", seconds=5)
     held = other.backoff("linear")
-    assert held.refusal == "rate_limited" and held.retry_at == now + timedelta(seconds=300)
+    assert held.refusal == "rate_limited" and held.held
+    assert 290 < seconds_held(settings, "linear") <= 300
 
-    later = now + timedelta(seconds=301)
+    pass_time(settings, 301)
     waits = {"first_wait": 60.0, "longest": 900.0}
-    assert one.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
-    assert other.hold_for_credential("linear", "credential_refused", now=later, **waits) == 1
+    assert one.hold_for_credential("linear", "credential_refused", **waits) == 1
+    assert other.hold_for_credential("linear", "credential_refused", **waits) == 1
     held = one.backoff("linear")
     assert held.refusal == "credential_refused" and held.credential_refusals == 1
-    assert held.retry_at == later + timedelta(seconds=60)
+    assert 50 < seconds_held(settings, "linear") <= 60
 
     other.forget_credential_refusals("linear")
     held = one.backoff("linear")
     assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
 
-    one.hold("linear", "rate_limited", until=later + timedelta(seconds=90), now=later)
+    one.hold("linear", "rate_limited", seconds=90)
     other.forget_credential_refusals("linear")
     assert one.backoff("linear").refusal == "rate_limited"
     one.close()
@@ -634,15 +788,13 @@ def test_a_hold_on_linear_leaves_another_integration_s_alone(tmp_path: Path) -> 
     )
     store = gateway_store(settings)
     try:
-        now = datetime.now(UTC)
-        store.hold("linear", "rate_limited", until=now + timedelta(seconds=30), now=now)
-        store.hold_for_credential(
-            "linear",
-            "credential_refused",
-            now=now + timedelta(seconds=31),
-            first_wait=1.0,
-            longest=2.0,
+        store.hold("linear", "rate_limited", seconds=30)
+        change_state(
+            settings,
+            "UPDATE integration_backoff SET retry_at = retry_at - interval '31 seconds' "
+            "WHERE integration = 'linear'",
         )
+        store.hold_for_credential("linear", "credential_refused", first_wait=1.0, longest=2.0)
         store.reset_credential_refusals("linear")
         store.forget_credential_refusals("linear")
     finally:
@@ -669,20 +821,16 @@ def test_an_integration_held_for_the_first_time_gets_a_hold_of_its_own(tmp_path:
     try:
         never = store.backoff("tracker")
         assert (never.refusal, never.retry_at, never.credential_refusals) == (None, None, 0)
-        now = datetime.now(UTC)
-        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=30), now=now)
-        store.hold("tracker", "rate_limited", until=now + timedelta(seconds=5), now=now)
-        held = store.backoff("tracker")
-        assert (held.refusal, held.retry_at) == ("rate_limited", now + timedelta(seconds=30))
+        store.hold("tracker", "rate_limited", seconds=30)
+        store.hold("tracker", "rate_limited", seconds=5)
+        assert store.backoff("tracker").refusal == "rate_limited"
+        assert 25 < seconds_held(settings, "tracker") <= 30
 
         waits = {"first_wait": 60.0, "longest": 900.0}
-        assert store.hold_for_credential("desk", "credential_refused", now=now, **waits) == 1
+        assert store.hold_for_credential("desk", "credential_refused", **waits) == 1
         held = store.backoff("desk")
-        assert (held.refusal, held.retry_at, held.credential_refusals) == (
-            "credential_refused",
-            now + timedelta(seconds=60),
-            1,
-        )
+        assert (held.refusal, held.credential_refusals) == ("credential_refused", 1)
+        assert 55 < seconds_held(settings, "desk") <= 60
         store.forget_credential_refusals("desk")
         held = store.backoff("desk")
         assert (held.refusal, held.retry_at, held.credential_refusals) == (None, None, 0)
@@ -703,33 +851,29 @@ def test_two_replicas_holding_a_new_integration_at_once_leave_one_hold(tmp_path:
     """
     settings = gateway_settings(tmp_path)
     replicas = [gateway_store(settings), gateway_store(settings)]
-    now = datetime.now(UTC)
-    later, sooner = now + timedelta(seconds=30), now + timedelta(seconds=5)
+    later, sooner = 30.0, 5.0
     try:
         for round_ in range(10):
             desk, tracker = f"desk-{round_}", f"tracker-{round_}"
             counted = _at_once(
                 lambda store, desk=desk: store.hold_for_credential(
-                    desk, "credential_refused", now=now, first_wait=60.0, longest=900.0
+                    desk, "credential_refused", first_wait=60.0, longest=900.0
                 ),
                 replicas,
             )
             ends = (later, sooner) if round_ % 2 == 0 else (sooner, later)
             _at_once(
                 lambda pair, tracker=tracker: pair[0].hold(
-                    tracker, "rate_limited", until=pair[1], now=now
+                    tracker, "rate_limited", seconds=pair[1]
                 ),
                 list(zip(replicas, ends, strict=True)),
             )
 
             assert counted == [1, 1]
             held = replicas[0].backoff(desk)
-            assert (held.refusal, held.retry_at, held.credential_refusals) == (
-                "credential_refused",
-                now + timedelta(seconds=60),
-                1,
-            )
-            assert replicas[1].backoff(tracker).retry_at == later
+            assert (held.refusal, held.credential_refusals) == ("credential_refused", 1)
+            assert 50 < seconds_held(settings, desk) <= 60
+            assert 25 < seconds_held(settings, tracker) <= later
     finally:
         for store in replicas:
             store.close()

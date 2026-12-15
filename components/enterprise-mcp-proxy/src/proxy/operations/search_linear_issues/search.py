@@ -8,8 +8,6 @@ holds every call to Linear, operations' too.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from datetime import UTC, datetime
 
 from proxy.core.audit import record_event, trace_id
 from proxy.core.integration_errors import CREDENTIAL_REFUSED, RATE_LIMITED, IntegrationHold
@@ -50,13 +48,11 @@ class SearchLinearIssues:
         *,
         adapter: LinearAdapter,
         store: ProxyStore,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._adapter = adapter
         self._store = store
         self._runs = Runs(store)
         self._hold = IntegrationHold(store, INTEGRATION)
-        self.clock = clock
 
     def search_linear_issues(
         self,
@@ -66,7 +62,7 @@ class SearchLinearIssues:
     ) -> SearchLinearIssuesResponse:
         """A read-only search of Linear, filed under the run."""
         self._runs.require(request.run_id, caller)
-        refusal = self._hold.refusal(self.clock())
+        refusal = self._hold.refusal()
         if refusal is not None:
             raise _HELD_BY.get(refusal, NotSearched)(INTEGRATION_NAME)
         issues = [
@@ -92,7 +88,7 @@ class SearchLinearIssues:
         try:
             found = self._adapter.search_issues(query=request.query, limit=request.limit)
         except LinearRateLimited as error:
-            seconds = self._hold.rate_limited(error.retry_after, now=self.clock())
+            seconds = self._hold.rate_limited(error.retry_after)
             _logger.warning(
                 "%s's rate limit is reached; nothing was searched retry_in_seconds=%s",
                 INTEGRATION_NAME,
@@ -100,7 +96,7 @@ class SearchLinearIssues:
             )
             raise NotSearchedRateLimited(INTEGRATION_NAME) from None
         except LinearRefusedCredential:
-            refusals = self._hold.credential_refused(now=self.clock())
+            refusals = self._hold.credential_refused()
             _logger.error(
                 "%s refused the gateway's credential; nothing was searched refusals=%s",
                 INTEGRATION_NAME,

@@ -14,7 +14,8 @@ import json
 import re
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -159,6 +160,50 @@ def change_state(settings: ProxySettings, statement: str, **parameters: Any) -> 
             return connection.execute(text(statement), parameters).rowcount
     finally:
         engine.dispose()
+
+
+def pass_time(settings: ProxySettings, seconds: float) -> None:
+    """Lets that many seconds pass for what the gateway waits on: moves each hold on an
+    integration, and each notification set aside, that far into the past."""
+    engine = database_engine(owner_url(settings.database_url.get_secret_value()), pool_size=1)
+    try:
+        with engine.begin() as connection:
+            for table, column in (
+                ("integration_backoff", "retry_at"),
+                ("notification_attempts", "next_attempt_at"),
+            ):
+                connection.execute(
+                    text(f"UPDATE {table} SET {column} = {column} - make_interval(secs => :s)"),
+                    {"s": seconds},
+                )
+    finally:
+        engine.dispose()
+
+
+def seconds_held(settings: ProxySettings, integration: str) -> float:
+    """How many seconds the database says an integration is held for from now."""
+    return read_state(
+        settings,
+        "SELECT EXTRACT(EPOCH FROM retry_at - now())::float8 FROM integration_backoff "
+        "WHERE integration = :integration",
+        integration=integration,
+    )[0][0]
+
+
+@contextmanager
+def replica_clock_ahead(minutes: float, *modules: str) -> Iterator[None]:
+    """Runs with each of these modules reading a clock that many minutes ahead of the database's,
+    as a replica's can be."""
+
+    class Ahead(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Ahead:
+            return super().now(tz) + timedelta(minutes=minutes)
+
+    with ExitStack() as patched:
+        for module in modules:
+            patched.enter_context(patch(f"{module}.datetime", Ahead, create=True))
+        yield
 
 
 def read_state(settings: ProxySettings, statement: str, **parameters: Any) -> list[tuple]:

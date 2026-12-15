@@ -226,7 +226,6 @@ class AttentionMonitor:
         now = self._clock()
         never = datetime.min.replace(tzinfo=UTC)
         window = AttentionWindow(
-            now=now,
             unexecuted_before=never if self.resuming else now - UNEXECUTED_GRACE,
             stuck_before=now - STUCK_EXECUTION,
         )
@@ -262,7 +261,6 @@ class AttentionMonitor:
                 return Delivery.receiver_failed
             self._store.postpone_notification(
                 attention,
-                now=self._clock(),
                 first_wait=REFUSED_MESSAGE_WAIT,
                 longest=REFUSED_MESSAGE_LONGEST_WAIT,
             )
