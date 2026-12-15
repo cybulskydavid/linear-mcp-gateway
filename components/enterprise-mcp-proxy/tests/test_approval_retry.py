@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
@@ -232,8 +232,8 @@ def test_an_unknown_outcome_is_never_tried_again(tmp_path: Path, linear: Linear)
 def test_a_failed_pass_stops_neither_the_gateway_nor_the_next_one(
     tmp_path: Path, linear: Linear
 ) -> None:
-    """Starts the gateway on an approval a stop cut off, with the first two reads of the waiting
-    approvals failing as a locked database would.
+    """Starts the gateway on an approval a stop cut off, with the first read of the last approval
+    and the first two reads of the waiting approvals failing as a locked database would.
 
     Checks the gateway keeps running and a later pass carries the approval out.
     """
@@ -241,20 +241,28 @@ def test_a_failed_pass_stops_neither_the_gateway_nor_the_next_one(
     linear.reachable = True
     (approval_id,) = _left_approved(settings, "run-a")
     read = ProxyStore.list_unexecuted_approvals
+    last = ProxyStore.last_unexecuted_approval
     failures = [OSError("connection to the database lost")] * 2
+    end_failures = [OSError("connection to the database lost")]
 
     def flaky(self: ProxyStore, **bounds: Any) -> list[tuple[datetime, str]]:
         if failures:
             raise failures.pop()
         return read(self, **bounds)
 
+    def flaky_end(self: ProxyStore, **bounds: Any) -> datetime | None:
+        if end_failures:
+            raise end_failures.pop()
+        return last(self, **bounds)
+
     with (
         patch.object(ProxyStore, "list_unexecuted_approvals", flaky),
+        patch.object(ProxyStore, "last_unexecuted_approval", flaky_end),
         TestClient(gateway_app(settings)) as client,
     ):
         wait_for_state(client, approval_id, "completed")
 
-    assert failures == []
+    assert failures == [] and end_failures == []
 
 
 @pytest.mark.named_runs
@@ -798,21 +806,12 @@ def test_a_backlog_larger_than_a_batch_is_carried_out_whole_a_batch_at_a_time(
     assert linear.checks == 1 + len(waiting)
 
 
-@pytest.mark.named_runs
-def test_the_startup_pass_leaves_an_approval_given_after_it_began_to_the_next_pass(
-    tmp_path: Path, linear: Linear, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Leaves three approvals unexecuted, starts the gateway's passes with batches of two, and has
-    a fourth proposal approved as the first is carried out.
-
-    Checks the three are carried out by the startup pass, and the fourth, approved after it began,
-    by the next pass.
-    """
-    linear.reachable = True
-    service = gateway_service(gateway_settings(tmp_path))
-    waiting = _approved_proposals(service, "run-a", "run-b", "run-c")
-    (late,) = _proposals(service, "run-late")
-    monkeypatch.setattr("proxy.core.execution.RESUME_BATCH", 2)
+def _carried_out_by_the_passes(
+    service: ProxyService, count: int, after_first: Callable[[], None] = lambda: None
+) -> list[tuple[str, bool]]:
+    """Starts the gateway's passes, the one at startup and then the scheduled ones, until `count`
+    approvals were carried out. Returns each in the order it was, with whether the startup pass
+    was over by then. `after_first` runs as the first is carried out."""
     real_sleep = anyio.sleep
     startup_over = False
     resumed: list[tuple[str, bool]] = []
@@ -821,7 +820,7 @@ def test_the_startup_pass_leaves_an_approval_given_after_it_began_to_the_next_pa
     def noted(execution: OperationExecution[Any, Any, Any, Any], approval_request_id: str) -> bool:
         resumed.append((approval_request_id, startup_over))
         if len(resumed) == 1:
-            approve_in_store(service.store, late)
+            after_first()
         return resume(execution, approval_request_id)
 
     async def sleeping(seconds: float) -> None:
@@ -841,14 +840,86 @@ def test_the_startup_pass_leaves_an_approval_given_after_it_began_to_the_next_pa
         async with anyio.create_task_group() as group:
             group.start_soon(resumer.run, group)
             with anyio.fail_after(10):
-                while len(resumed) < 4:
+                while len(resumed) < count:
                     await real_sleep(0.01)
             group.cancel_scope.cancel()
 
     with patch.object(OperationExecution, "resume", noted), patch("anyio.sleep", sleeping):
         anyio.run(start)
+    return resumed
+
+
+@pytest.mark.named_runs
+def test_the_startup_pass_leaves_an_approval_given_after_it_began_to_the_next_pass(
+    tmp_path: Path, linear: Linear, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaves three approvals unexecuted, starts the gateway's passes with batches of two, and has
+    a fourth proposal approved as the first is carried out.
+
+    Checks the three are carried out by the startup pass, and the fourth, approved after it began,
+    by the next pass.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    waiting = _approved_proposals(service, "run-a", "run-b", "run-c")
+    (late,) = _proposals(service, "run-late")
+    monkeypatch.setattr("proxy.core.execution.RESUME_BATCH", 2)
+
+    resumed = _carried_out_by_the_passes(
+        service, 4, after_first=lambda: approve_in_store(service.store, late)
+    )
 
     assert resumed == [(one, False) for one in waiting] + [(late, True)]
+
+
+@pytest.mark.named_runs
+def test_the_startup_pass_carries_out_an_approval_dated_ahead_of_the_gateway_that_started(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Leaves two approvals unexecuted, the second dated half a minute ahead of the clock of the
+    gateway that starts, as a replica whose clock runs ahead dates it, and starts the passes.
+
+    Checks both are carried out by the startup pass: they were given before it began.
+    """
+    linear.reachable = True
+    settings = gateway_settings(tmp_path)
+    service = gateway_service(settings)
+    waiting = _approved_proposals(service, "run-a", "run-b")
+    change_state(
+        settings,
+        "UPDATE operations SET approved_at = now() + interval '30 seconds' "
+        "WHERE approval_request_id = :approval_id",
+        approval_id=waiting[1],
+    )
+
+    resumed = _carried_out_by_the_passes(service, 2)
+
+    assert resumed == [(one, False) for one in waiting]
+
+
+@pytest.mark.named_runs
+def test_the_startup_pass_takes_nothing_that_came_after_it_found_the_queue_empty(
+    tmp_path: Path, linear: Linear
+) -> None:
+    """Has a proposal approved just after the startup pass read the end of a queue with nothing in
+    it, and starts the passes.
+
+    Checks the approval is carried out by the next pass, not by the startup one.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    (late,) = _proposals(service, "run-late")
+    last = ProxyStore.last_unexecuted_approval
+
+    def approving_after(self: ProxyStore, **bounds: Any) -> datetime | None:
+        found = last(self, **bounds)
+        approve_in_store(service.store, late)
+        return found
+
+    with patch.object(ProxyStore, "last_unexecuted_approval", approving_after):
+        resumed = _carried_out_by_the_passes(service, 1)
+
+    assert resumed == [(late, True)]
 
 
 @pytest.mark.named_runs

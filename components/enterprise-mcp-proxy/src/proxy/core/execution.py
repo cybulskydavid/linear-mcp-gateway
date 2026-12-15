@@ -482,6 +482,10 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             )
         return None
 
+    def last_approval(self) -> datetime | None:
+        """When the latest approval of this kind that nothing has executed was given, or None."""
+        return self._store.last_unexecuted_approval(tool_name=self._kind.name)
+
     def resumable(
         self, *, approved_before: datetime | None = None, after: tuple[datetime, str] | None = None
     ) -> list[tuple[datetime, str]]:
