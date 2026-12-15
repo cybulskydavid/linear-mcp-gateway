@@ -621,10 +621,12 @@ class _Execution:
         self._fails = fails
         self.resumed: list[str] = []
 
-    def resumable(self, approved_before: datetime | None = None) -> list[str]:
+    def resumable(
+        self, approved_before: datetime | None = None, after: tuple[datetime, str] | None = None
+    ) -> list[tuple[datetime, str]]:
         if self._fails:
             raise RuntimeError("the database went away")
-        return list(self._waiting)
+        return [] if after else [(datetime.now(UTC), one) for one in self._waiting]
 
     def resume(self, approval_request_id: str) -> bool:
         self.resumed.append(approval_request_id)

@@ -14,15 +14,19 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+import anyio
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import DBAPIError
 
+from proxy.background.resumption import ApprovalResumer
 from proxy.core.decisions import ApprovalDecision
 from proxy.core.errors import NotSent, NotSentCredentialRefused, OperationConflict
+from proxy.core.execution import OperationExecution
 from proxy.core.integration_errors import IntegrationBusy
 from proxy.core.service import ProxyService
 from proxy.identity.persons import CallerIdentity
@@ -239,7 +243,7 @@ def test_a_failed_pass_stops_neither_the_gateway_nor_the_next_one(
     read = ProxyStore.list_unexecuted_approvals
     failures = [OSError("connection to the database lost")] * 2
 
-    def flaky(self: ProxyStore, **bounds: datetime | None) -> list[str]:
+    def flaky(self: ProxyStore, **bounds: Any) -> list[tuple[datetime, str]]:
         if failures:
             raise failures.pop()
         return read(self, **bounds)
@@ -444,7 +448,7 @@ def test_a_refused_credential_keeps_the_approval_for_when_it_is_fixed(tmp_path: 
     linear.answer = None
     restarted = _linear_service(tmp_path, linear)
     restarted.execution.starting()
-    assert restarted.execution.resumable() == [approval_id]
+    assert _waiting(restarted) == [approval_id]
     for _ in range(2):
         restarted.execution.resume(approval_id)
     assert restarted.decisions.approval_status(approval_id).status == "completed"
@@ -506,7 +510,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
     )
     caller = CallerIdentity(user_id="agent")
     for _ in range(120):
-        for waiting in service.execution.resumable():
+        for waiting in _waiting(service):
             service.execution.resume(waiting)
         with pytest.raises(NotSentCredentialRefused):
             service.proposals.answer(request=request, caller=caller)
@@ -517,7 +521,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
 
     linear.answer = None
     pass_time(settings, 900)
-    assert service.execution.resumable() == [approval_id]
+    assert _waiting(service) == [approval_id]
     assert service.execution.resume(approval_id) is True
     assert service.decisions.approval_status(approval_id).status == "completed"
 
@@ -527,7 +531,7 @@ def test_a_refused_credential_is_tried_less_and_less_often(tmp_path: Path) -> No
     assert service.execution.resume(second) is False
     assert service.execution.resumable() == []
     pass_time(settings, 61)
-    assert service.execution.resumable() == [second]
+    assert _waiting(service) == [second]
 
 
 def _approve(service: ProxyService, approval_id: str) -> None:
@@ -562,7 +566,7 @@ def test_an_operators_approval_waits_for_a_refused_credential_too(tmp_path: Path
 
     linear.answer = None
     pass_time(settings, 61)
-    assert [service.execution.resume(waiting) for waiting in service.execution.resumable()] == [
+    assert [service.execution.resume(waiting) for waiting in _waiting(service)] == [
         True,
         True,
     ]
@@ -665,7 +669,7 @@ def test_linears_rate_limit_keeps_the_approval_and_is_respected(
     pass_time(settings, waits / 2)
     assert service.execution.resumable() == []
     pass_time(settings, waits)
-    assert [service.execution.resume(one) for one in service.execution.resumable()] == [True, True]
+    assert [service.execution.resume(one) for one in _waiting(service)] == [True, True]
     assert {service.decisions.approval_status(one).status for one in approval_ids} == {"completed"}
     assert linear.requests == 3
 
@@ -734,7 +738,92 @@ def test_an_outage_costs_one_attempt_per_pass(tmp_path: Path, linear: Linear) ->
     assert linear.checks == 1
 
     linear.reachable = True
-    assert sorted(service.execution.resumable()) == sorted(waiting)
+    assert sorted(_waiting(service)) == sorted(waiting)
+
+
+def _waiting(service: ProxyService) -> list[str]:
+    """The approvals a pass would carry out first, by id."""
+    return [approval_id for _, approval_id in service.execution.resumable()]
+
+
+def _resume_pass(service: ProxyService) -> None:
+    """Runs the gateway's own pass over every kind's approvals nothing has executed, once."""
+    resumer = ApprovalResumer(
+        executions=service.executions,
+        limiter=anyio.CapacityLimiter(1),
+        monitor=None,
+        interval_seconds=60,
+        grace=timedelta(0),
+    )
+    anyio.run(resumer.resume_approvals)
+
+
+@pytest.mark.named_runs
+def test_a_backlog_larger_than_a_batch_is_carried_out_whole_a_batch_at_a_time(
+    tmp_path: Path, linear: Linear, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaves five approvals unexecuted and runs one pass with batches of two.
+
+    Checks every approval is carried out, in the order it was approved, that no read of the
+    waiting approvals returned more than a batch, and that Linear was asked whether it can be
+    called once for the pass and once for each approval carried out, not once per batch.
+    """
+    linear.reachable = True
+    service = gateway_service(gateway_settings(tmp_path))
+    waiting = _approved_proposals(service, *(f"run-{number}" for number in range(5)))
+    monkeypatch.setattr("proxy.core.execution.RESUME_BATCH", 2)
+    sizes: list[int] = []
+    read = ProxyStore.list_unexecuted_approvals
+    resume = OperationExecution.resume
+    resumed: list[str] = []
+
+    def sized(self: ProxyStore, **bounds: Any) -> list[Any]:
+        found = read(self, **bounds)
+        sizes.append(len(found))
+        return found
+
+    def noted(execution: OperationExecution[Any, Any, Any, Any], approval_request_id: str) -> bool:
+        resumed.append(approval_request_id)
+        return resume(execution, approval_request_id)
+
+    with (
+        patch.object(ProxyStore, "list_unexecuted_approvals", sized),
+        patch.object(OperationExecution, "resume", noted),
+    ):
+        _resume_pass(service)
+
+    assert resumed == waiting
+    assert [service.decisions.approval_status(one).status for one in waiting] == ["completed"] * 5
+    assert max(sizes) == 2
+    assert linear.checks == 1 + len(waiting)
+
+
+@pytest.mark.named_runs
+def test_an_approval_that_stays_approved_is_tried_once_in_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaves five approvals unexecuted, has every attempt to carry one out leave it approved, as
+    one the rules refuse today does, and runs one pass with batches of two.
+
+    Checks each approval is tried once: the pass goes on past the ones that stay approved, and
+    does not read the first batch again.
+    """
+    service = gateway_service(gateway_settings(tmp_path))
+    waiting = _approved_proposals(service, *(f"run-{number}" for number in range(5)))
+    monkeypatch.setattr("proxy.core.execution.RESUME_BATCH", 2)
+    tried: list[str] = []
+
+    def leaves_approved(
+        _: OperationExecution[Any, Any, Any, Any], approval_request_id: str
+    ) -> bool:
+        tried.append(approval_request_id)
+        assert len(tried) <= len(waiting), "a pass tried an approval again"
+        return True
+
+    with patch.object(OperationExecution, "resume", leaves_approved):
+        _resume_pass(service)
+
+    assert tried == waiting
 
 
 @pytest.mark.named_runs
@@ -752,7 +841,7 @@ def test_a_scheduled_pass_leaves_an_approval_just_given_to_its_own_request(
 
     half_a_minute_ago = datetime.now(UTC) - timedelta(seconds=30)
     assert service.execution.resumable(approved_before=half_a_minute_ago) == []
-    assert service.execution.resumable() == waiting
+    assert _waiting(service) == waiting
 
 
 @pytest.mark.named_runs
