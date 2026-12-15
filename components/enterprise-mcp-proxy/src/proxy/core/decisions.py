@@ -186,22 +186,11 @@ class OperatorDecisions(Generic[MadeT, QueuedT]):
 
     def decision_summary(self, *, since: datetime) -> DecisionSummary:
         """The pilot's measures for the kind's proposals made from `since` until now."""
-        since = _as_utc(since)
-        names = self.execution.events
-        # One moment for both: a proposal decided between the two reads would be neither open nor
-        # decided, and be reported as expired undecided.
-        with self.store.snapshot():
-            events = self.store.list_events_of_types(
-                measures.event_types(names), since=since, with_earlier=names.proposed
-            )
-            open_approval_ids = self.store.open_approval_ids()
-        return measures.summarize(
-            events,
-            names=names,
-            open_approval_ids=open_approval_ids,
-            since=since,
-            until=datetime.now(UTC),
+        since, until = _as_utc(since), datetime.now(UTC)
+        counted = self.store.measure_decisions(
+            measures.event_types(self.execution.events), since=since, until=until
         )
+        return DecisionSummary(since=since, until=until, **counted)
 
     def inspect_approval(self, approval_request_id: str) -> StoredOperation:
         proposal = self.store.get_proposal(approval_request_id)

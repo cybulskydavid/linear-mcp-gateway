@@ -518,12 +518,13 @@ unblock an operation.
 Every write transaction first takes one PostgreSQL advisory lock, so writes run one at a time
 across all replicas. The guarantees above rest on it: looking up a source case and binding it, or
 reading a proposal and claiming it, never interleaves with another writer. Writes are short and
-never wait on the network, so the price is a queue of milliseconds. Reads run on their own; a page
-that reads several things at once reads them in one snapshot. What replicas otherwise share is in
-the database too: each caller's tool-call budget, spent in one statement so two replicas cannot both
-spend its last unit, and the hold on Linear after a rate limit or a refused credential, and the wait before a refused
-notification is tried again; the database's clock times each, not a replica's. Only one replica
-sweeps for notifications at a time, under a second advisory lock it tries for and does not wait on.
+never wait on the network, so the price is a queue of milliseconds. Reads run on their own; the
+decision summary counts everything it shows in one statement, so from one moment. What replicas
+otherwise share is in the database too: each caller's tool-call budget, spent in one statement so
+two replicas cannot both spend its last unit, the hold on Linear after a rate limit or a refused
+credential, and the wait before a refused notification is tried again; the database's clock times
+each, not a replica's. Only one replica sweeps for notifications at a time, under a second advisory
+lock it tries for and does not wait on.
 
 The schema is a sequence of Alembic revisions under `proxy/migrations`. `python -m proxy.admin
 migrate` runs them in one transaction, under a third lock so two deploy jobs started together run
@@ -700,9 +701,10 @@ The events, by type (`core/audit.py`, `core/service.py` and `operations/search_l
 | `tool.create_linear_issue.closed` | an operator ends an unknown outcome with no issue to settle it against |
 | `tool.create_linear_issue.sent_after_closing` | a call in flight when the operation was closed comes back afterwards, with an issue or still unknown |
 
-The decision summary is computed from the same events rather than from the operations table,
+The decision summary is counted from the same events rather than from the operations table,
 because an expired proposal leaves the table when the same request is proposed again while the
-trail keeps it.
+trail keeps it. The database counts them, in one statement, so a window of any size reaches the
+gateway as one row.
 
 **OpenTelemetry spans** are the timing and causality record. W3C trace context propagates through
 the MCP request `_meta`, so a host that sends it gets the proxy's spans in its own trace. The proxy
