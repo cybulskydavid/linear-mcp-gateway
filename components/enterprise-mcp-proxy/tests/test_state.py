@@ -17,9 +17,10 @@ from unittest.mock import patch
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, make_url, text
+from sqlalchemy import Engine, event, make_url, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
+from proxy.core.rate_limit import ToolCallLimiter
 from proxy.persistence import (
     NOTIFICATION_SWEEP_LOCK,
     AuditNotAppendOnly,
@@ -60,6 +61,23 @@ def _revision(url: str) -> str | None:
         return current_revision(engine)
     finally:
         engine.dispose()
+
+
+def _until_a_transaction_waits_for_a_row(store: ProxyStore) -> None:
+    """Returns once a transaction on this database waits for another one to finish with a row."""
+    deadline = time.monotonic() + 10
+    with store.engine.connect() as connection:
+        while time.monotonic() < deadline:
+            waiting = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted"
+                )
+            ).scalar_one()
+            connection.rollback()
+            if waiting:
+                return
+            time.sleep(0.02)
+    raise AssertionError("no transaction waited for a row")
 
 
 def _has_table(url: str, table: str) -> bool:
@@ -579,6 +597,68 @@ def test_one_replica_at_a_time_holds_the_notification_sweep(tmp_path: Path) -> N
         wanted.release()
         one.close()
         other.close()
+
+
+def test_a_release_that_fails_does_not_keep_the_lock_on_a_pooled_connection(tmp_path: Path) -> None:
+    """Has one replica's release of the sweep's lock fail on a connection that stays usable, then
+    another replica try for the lock.
+
+    Checks the failure reaches the caller and the physical connection is closed rather than
+    returned to the pool with the session lock, so the other replica gets the lock.
+    """
+    settings = gateway_settings(tmp_path)
+    one, other = gateway_store(settings), gateway_store(settings)
+    held, wanted = one.lock(NOTIFICATION_SWEEP_LOCK), other.lock(NOTIFICATION_SWEEP_LOCK)
+
+    def refuse_unlock(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if "pg_advisory_unlock" in statement:
+            raise RuntimeError("the unlock failed")
+
+    try:
+        assert held.acquire() is True
+        event.listen(one.engine, "before_cursor_execute", refuse_unlock)
+        with pytest.raises(RuntimeError, match="the unlock failed"):
+            held.release()
+        event.remove(one.engine, "before_cursor_execute", refuse_unlock)
+        assert wanted.acquire() is True
+    finally:
+        wanted.release()
+        one.close()
+        other.close()
+
+
+def test_a_spend_that_began_earlier_does_not_set_the_budgets_time_back(tmp_path: Path) -> None:
+    """Has a spend of a caller's budget wait for the row another replica's transaction holds, and
+    that transaction move the budget's time to a moment after the spend began.
+
+    Checks the spend, once it goes through, leaves the budget's time where the other transaction
+    put it: a bucket set back would have the next replica count a refill that never happened.
+    """
+    settings = gateway_settings(tmp_path)
+    spender, holder = gateway_store(settings), gateway_store(settings)
+    limiter = ToolCallLimiter(spender, per_minute=2)
+    try:
+        limiter.acquire("agent")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with holder.engine.begin() as connection:
+                connection.execute(
+                    text("SELECT 1 FROM tool_call_budgets WHERE caller_id = 'agent' FOR UPDATE")
+                )
+                spend = pool.submit(limiter.acquire, "agent")
+                _until_a_transaction_waits_for_a_row(holder)
+                later = connection.execute(
+                    text(
+                        "UPDATE tool_call_budgets SET updated_at = clock_timestamp() "
+                        "WHERE caller_id = 'agent' RETURNING updated_at"
+                    )
+                ).scalar_one()
+            spend.result(timeout=10)
+        assert read_state(
+            settings, "SELECT tokens, updated_at FROM tool_call_budgets WHERE caller_id = 'agent'"
+        ) == [(0.0, later)]
+    finally:
+        spender.close()
+        holder.close()
 
 
 def test_a_hold_on_linear_is_shared_and_a_start_lifts_only_the_credentials(

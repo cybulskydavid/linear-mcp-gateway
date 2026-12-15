@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,9 +10,11 @@ import pytest
 from proxy.core.errors import RateLimited
 from proxy.core.policy import POLICY_URI
 from proxy.core.rate_limit import ToolCallLimiter
+from proxy.settings import ProxySettings
 from support.gateway_helpers import (
     agent_client,
     call_tool,
+    change_state,
     gateway_settings,
     gateway_store,
     read_state,
@@ -21,13 +22,28 @@ from support.gateway_helpers import (
 )
 
 
+def _age_budget(settings: ProxySettings, caller_id: str, seconds: int) -> None:
+    """Sets a caller's budget back in time, as if its last spend were that much longer ago."""
+    changed = change_state(
+        settings,
+        "UPDATE tool_call_budgets SET updated_at = updated_at - make_interval(secs => :seconds) "
+        "WHERE caller_id = :caller",
+        seconds=seconds,
+        caller=caller_id,
+    )
+    assert changed == 1
+
+
 def test_tool_call_budget_is_a_token_bucket_per_caller(tmp_path: Path) -> None:
     """Checks a caller may spend its whole budget at once, is then told how long to wait, and is
     allowed again once that much time has passed; another caller's budget is untouched.
+
+    Time passes in the database, which is the only clock the budget has: the test sets the
+    budget's last spend back.
     """
-    store = gateway_store(gateway_settings(tmp_path))
-    now = [datetime(2026, 1, 1, tzinfo=UTC)]
-    limiter = ToolCallLimiter(store, per_minute=3, clock=lambda: now[0])
+    settings = gateway_settings(tmp_path)
+    store = gateway_store(settings)
+    limiter = ToolCallLimiter(store, per_minute=3)
     try:
         for _ in range(3):
             limiter.acquire("agent")
@@ -36,10 +52,10 @@ def test_tool_call_budget_is_a_token_bucket_per_caller(tmp_path: Path) -> None:
         assert refused.value.retry_after_seconds == 20
 
         limiter.acquire("someone-else")
-        now[0] += timedelta(seconds=19)
+        _age_budget(settings, "agent", 19)
         with pytest.raises(RateLimited):
             limiter.acquire("agent")
-        now[0] += timedelta(seconds=1)
+        _age_budget(settings, "agent", 1)
         limiter.acquire("agent")
     finally:
         store.close()
@@ -47,15 +63,17 @@ def test_tool_call_budget_is_a_token_bucket_per_caller(tmp_path: Path) -> None:
 
 def test_two_replicas_spend_from_one_budget(tmp_path: Path) -> None:
     """Gives two limiters, as two replicas would have, their own store over one database, and
-    checks the calls one of them allows are gone from the other's budget."""
+    checks the calls one of them allows are gone from the other's budget, and that the budget
+    refuses both once it is spent."""
     settings = gateway_settings(tmp_path)
     first, second = gateway_store(settings), gateway_store(settings)
-    now = datetime(2026, 1, 1, tzinfo=UTC)
     try:
-        ToolCallLimiter(first, per_minute=2, clock=lambda: now).acquire("agent")
-        ToolCallLimiter(second, per_minute=2, clock=lambda: now).acquire("agent")
+        ToolCallLimiter(first, per_minute=2).acquire("agent")
+        ToolCallLimiter(second, per_minute=2).acquire("agent")
         with pytest.raises(RateLimited):
-            ToolCallLimiter(first, per_minute=2, clock=lambda: now).acquire("agent")
+            ToolCallLimiter(first, per_minute=2).acquire("agent")
+        with pytest.raises(RateLimited):
+            ToolCallLimiter(second, per_minute=2).acquire("agent")
     finally:
         first.close()
         second.close()

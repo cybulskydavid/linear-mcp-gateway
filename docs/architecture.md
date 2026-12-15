@@ -622,7 +622,8 @@ specification requires of a server: `MCP_TOOL_CALLS_PER_MINUTE` calls (60 by def
 refilled at that rate. A resource read spends from the same budget, first as well, because reading
 the policy takes the write lock, adds to the audit trail and may start a run. The budget belongs to
 the caller the credential proves, not to a session, which `2026-07-28` no longer has, and lives in
-the database, so every replica spends from the same one. Spending takes one of anyio's worker
+the database, so every replica spends from the same one, refilled by the database's clock whatever
+a replica's own says. Spending takes one of anyio's worker
 threads, since it writes the database. A call over budget is a tool error that names the wait, and
 a read over it a resource error that does; neither runs a handler, does validation or writes an
 audit event, and neither takes one of the threads that reach Linear.

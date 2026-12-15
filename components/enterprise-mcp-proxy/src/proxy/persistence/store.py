@@ -129,14 +129,23 @@ class AdvisoryLock:
         return True
 
     def release(self) -> None:
-        if self._connection is None:
+        """Let go of the lock, and of the connection that held it.
+
+        If the unlock fails, the connection is invalidated, which closes the physical connection:
+        the lock belongs to the session, so a connection the pool kept would hold it for as long as
+        it lived and no other replica could take it. The database frees a closed session's locks.
+        """
+        connection, self._connection = self._connection, None
+        if connection is None:
             return
         try:
-            self._connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": self._key})
-            self._connection.commit()
+            connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": self._key})
+            connection.commit()
+        except BaseException:
+            connection.invalidate()
+            raise
         finally:
-            self._connection.close()
-            self._connection = None
+            connection.close()
 
 
 class ProxyStore:
@@ -479,24 +488,29 @@ class ProxyStore:
     # -- Budgets every replica shares ---------------------------------------------------------
 
     def spend_tool_call(
-        self, caller_id: str, *, capacity: float, per_second: float, now: datetime
+        self, caller_id: str, *, capacity: float, per_second: float
     ) -> float | None:
         """Spend one call from the caller's token bucket; None if it could, else seconds to wait.
 
         One statement, so two replicas spending for one caller at once each see the other's spend.
+        Time is the database's, as everywhere: a replica's clock may differ from another's, and a
+        bucket one of them set back would give the next a refill that never happened. The bucket's
+        time never goes back either: a transaction that began before another one's spend commits
+        after it.
         """
         refilled = (
             "LEAST(:capacity, budget.tokens + "
-            "GREATEST(0, EXTRACT(EPOCH FROM (:now - budget.updated_at))) * :rate)"
+            "GREATEST(0, EXTRACT(EPOCH FROM (now() - budget.updated_at))) * :rate)"
         )
-        parameters = {"caller": caller_id, "capacity": capacity, "rate": per_second, "now": now}
+        parameters = {"caller": caller_id, "capacity": capacity, "rate": per_second}
         with self._engine.begin() as connection:
             spent = connection.execute(
                 text(
                     "INSERT INTO tool_call_budgets AS budget (caller_id, tokens, updated_at) "
-                    "VALUES (:caller, :capacity - 1, :now) "
+                    "VALUES (:caller, :capacity - 1, now()) "
                     f"ON CONFLICT (caller_id) DO UPDATE SET tokens = {refilled} - 1, "
-                    f"updated_at = :now WHERE {refilled} >= 1 RETURNING tokens"
+                    "updated_at = GREATEST(budget.updated_at, now()) "
+                    f"WHERE {refilled} >= 1 RETURNING tokens"
                 ),
                 parameters,
             ).one_or_none()
