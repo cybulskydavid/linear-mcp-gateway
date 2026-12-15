@@ -68,7 +68,10 @@ jobs:
         env:
           MCP_TEST_DATABASE_URL: postgresql://proxy:test@127.0.0.1:55432/postgres
         run: uv run --frozen pytest --cov=components --cov-report=xml
+      # Dependabot's runs are not given the repository's secrets, only Dependabot's own, so the
+      # scan has no `SONAR_TOKEN` and fails with "Not authorized" on every one of its pull requests.
       - name: SonarQube Scan
+        if: github.actor != 'dependabot[bot]'
         uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602 # v6.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
