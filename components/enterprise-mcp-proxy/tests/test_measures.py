@@ -407,7 +407,8 @@ def test_the_summary_page_reports_each_kind_under_its_title(client: TestClient) 
     """Opens the summary page as an operator.
 
     Checks it holds one report, for the one kind of operation there is, under the kind's title,
-    and offers the other windows once.
+    that the report says when it was read and not that its window ends then, and offers the other
+    windows once.
     """
     sign_in(client)
 
@@ -415,6 +416,7 @@ def test_the_summary_page_reports_each_kind_under_its_title(client: TestClient) 
 
     assert page.count("<h2>") == 1
     assert "<h2>Creating Linear issues</h2><p>Proposals made from " in page
+    assert ", read at " in page and " to 20" not in page
     assert page.count("Other windows:") == 1
 
 

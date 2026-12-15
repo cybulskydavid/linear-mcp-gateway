@@ -262,8 +262,8 @@ def summary(result: DecisionSummary, carried_out_label: str) -> str:
         f"<tr><th>{escape(name)}</th><td>{escape(value)}</td></tr>" for name, value in rows
     )
     return (
-        f"<p>Proposals made from {escape(result.since.isoformat())} "
-        f"to {escape(result.until.isoformat())}.</p><table>{table}</table>"
+        f"<p>Proposals made from {escape(result.since.isoformat())}, "
+        f"read at {escape(result.until.isoformat())}.</p><table>{table}</table>"
     )
 
 
