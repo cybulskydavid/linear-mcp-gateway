@@ -50,17 +50,20 @@ class ApprovalResumer:
     async def _resume(
         self, execution: OperationExecution[Any, Any, Any, Any], approved_before: datetime | None
     ) -> None:
-        """One kind's approvals; an integration that cannot be called ends only its own kind's."""
+        """One kind's approvals, a batch at a time; an integration that cannot be called ends only
+        its own kind's."""
+        after: tuple[datetime, str] | None = None
         try:
-            waiting = await anyio.to_thread.run_sync(
-                partial(execution.resumable, approved_before=approved_before),
+            while waiting := await anyio.to_thread.run_sync(
+                partial(execution.resumable, approved_before=approved_before, after=after),
                 limiter=self._limiter,
-            )
-            for approval_request_id in waiting:
-                if not await anyio.to_thread.run_sync(
-                    execution.resume, approval_request_id, limiter=self._limiter
-                ):
-                    break
+            ):
+                for _, approval_request_id in waiting:
+                    if not await anyio.to_thread.run_sync(
+                        execution.resume, approval_request_id, limiter=self._limiter
+                    ):
+                        return
+                after = waiting[-1]
         except Exception as exc:  # noqa: BLE001 - a failed pass must not stop the gateway
             _logger.error("Resuming approvals failed exception_type=%s", type(exc).__name__)
 

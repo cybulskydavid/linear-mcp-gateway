@@ -273,24 +273,39 @@ class ProxyStore:
         return [StoredOperation.from_row(row) for row in rows]
 
     def list_unexecuted_approvals(
-        self, *, tool_name: str, approved_before: datetime | None = None
-    ) -> list[str]:
-        """The ids of approvals of the operations stored under `tool_name` that nothing has claimed
-        yet and that may still be carried out, oldest first. Only those given by `approved_before`
-        when it is set.
+        self,
+        *,
+        tool_name: str,
+        limit: int,
+        approved_before: datetime | None = None,
+        after: tuple[datetime, str] | None = None,
+    ) -> list[tuple[datetime, str]]:
+        """The approvals of the operations stored under `tool_name` that nothing has claimed yet and
+        that may still be carried out, each as when it was approved and its id, oldest first, at
+        most `limit`. Only those given by `approved_before` when it is set. `after` continues past
+        that time and approval id.
 
         Ids alone: each operation is read when its turn comes, so one that cannot be read stops only
         itself.
         """
+        made, approval_id = after if after is not None else (None, "")
         rows = self._fetch(
-            "SELECT approval_request_id FROM operations "
+            "SELECT approved_at, approval_request_id FROM operations "
             "WHERE state = 'approved' AND used_at IS NULL AND expires_at > now() "
             "AND tool_name = :tool "
             "AND (CAST(:before AS timestamptz) IS NULL OR approved_at <= :before) "
-            "ORDER BY approved_at",
-            {"tool": tool_name, "before": approved_before},
+            "AND (CAST(:made AS timestamptz) IS NULL "
+            "OR (approved_at, approval_request_id) > (:made, :approval_id)) "
+            "ORDER BY approved_at, approval_request_id LIMIT :limit",
+            {
+                "tool": tool_name,
+                "before": approved_before,
+                "made": made,
+                "approval_id": approval_id,
+                "limit": limit,
+            },
         )
-        return [row["approval_request_id"] for row in rows]
+        return [(row["approved_at"], row["approval_request_id"]) for row in rows]
 
     def open_approval_ids(self) -> set[str]:
         """Every proposal still awaiting a decision and still possible to decide."""

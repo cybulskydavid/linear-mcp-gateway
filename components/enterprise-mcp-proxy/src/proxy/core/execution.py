@@ -54,6 +54,9 @@ from proxy.settings import ProxySettings
 
 _logger = logging.getLogger(__name__)
 
+# At most this many approvals nothing has executed are read at a time, as a backlog may be any size.
+RESUME_BATCH = 100
+
 # What the kind's call made, from `execute` to `outcome`: one type, so a kind whose two methods
 # disagree is refused where it is put together, not after its call has changed something.
 FoundT = TypeVar("FoundT")
@@ -479,23 +482,30 @@ class OperationExecution(Generic[RequestT, FoundT, MadeT, ResultT]):
             )
         return None
 
-    def resumable(self, *, approved_before: datetime | None = None) -> list[str]:
-        """Approvals of this kind nothing has executed, if Linear can be called now; otherwise none.
+    def resumable(
+        self, *, approved_before: datetime | None = None, after: tuple[datetime, str] | None = None
+    ) -> list[tuple[datetime, str]]:
+        """A batch of the approvals of this kind nothing has executed, if Linear can be called now;
+        otherwise none. Each comes with when it was approved: the last of a batch is the `after` of
+        the next.
 
         Another kind's approvals are not listed: they ask nothing of this kind's integration. A stop
         cut them off, or Linear could not be called when they were given. None holds a
         claim, so Linear acted on nothing for any of them and carrying them out cannot repeat a
-        creation. Asking for a credential once, here, keeps an outage of that to one attempt per
-        pass however many approvals wait on it. After Linear refused one, or its rate limit was
-        reached, passes ask nothing until it is time.
+        creation. Asking for a credential once, with the first batch, keeps an outage of that to one
+        attempt per pass however many approvals wait on it. After Linear refused one, or its rate
+        limit was reached, passes ask nothing until it is time.
         """
         if self._waits_for() is not None:
             return []
         waiting = self._store.list_unexecuted_approvals(
-            tool_name=self._kind.name, approved_before=approved_before
+            tool_name=self._kind.name,
+            limit=RESUME_BATCH,
+            approved_before=approved_before,
+            after=after,
         )
-        if not waiting:
-            return []
+        if not waiting or after is not None:
+            return waiting
         try:
             self._kind.ready()
         except IntegrationUnavailable as exc:
