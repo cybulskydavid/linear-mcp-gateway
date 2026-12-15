@@ -23,6 +23,7 @@ class DecisionSummary(BaseModel):
     """
 
     since: datetime
+    # When the report was read. The window has no end: what the database held then is counted.
     until: datetime
     proposals: int
     approved: int

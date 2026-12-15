@@ -698,7 +698,9 @@ days. Each kind of operation has a report of its own, under its title; today the
 | Issues created | proposals that ended in an issue |
 
 A decision and an issue count with the proposal they belong to. The times start at the proposal,
-not at the alert behind it, which the gateway never sees.
+not at the alert behind it, which the gateway never sees. The page says from when its window
+starts and when the report was read; it counts everything the database held then, including what
+a replica whose clock runs ahead dated later.
 
 ## Oversight: what the deployer does
 
