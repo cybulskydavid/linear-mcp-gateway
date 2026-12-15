@@ -7,6 +7,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +15,7 @@ from sqlalchemy import event, text
 
 from proxy.core import measures
 from proxy.core.audit import OperationEvents
+from proxy.core.decisions import ApprovalDecision
 from proxy.core.measures import DecisionSummary
 from proxy.identity.persons import CallerIdentity
 from proxy.operations.create_linear_issue.models import CreateLinearIssueRequest
@@ -21,6 +23,7 @@ from proxy.persistence import database_engine
 from proxy.settings import ProxySettings
 from support import measures_oracle, postgres
 from support.gateway_helpers import (
+    OPERATOR_ID,
     add_event,
     call_tool,
     change_state,
@@ -190,6 +193,68 @@ def test_the_report_is_read_in_one_statement(tmp_path: Path) -> None:
     service.store.close()
 
     assert len([one for one in statements if "run_events" in one or "operations" in one]) == 1
+
+
+@pytest.mark.named_runs
+def test_a_proposal_approved_as_the_report_is_read_is_counted_approved(tmp_path: Path) -> None:
+    """Proposes, then has another connection approve the proposal just before the report reads the
+    database, after the report has fixed the end of its window.
+
+    Checks the report counts the proposal approved, not as expired without a decision.
+    """
+    settings = gateway_settings(tmp_path)
+    service, other = gateway_service(settings), gateway_service(settings)
+    approval_id = service.proposals.answer(
+        request=CreateLinearIssueRequest(**proposal_payload(run_id="run-report")),
+        caller=CallerIdentity(user_id="agent"),
+    ).approval_request_id
+    measure = service.store.measure_decisions
+
+    def approving_first(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        other.decisions.approve(
+            approval_request_id=approval_id,
+            decision=ApprovalDecision(
+                request_hash=other.decisions.inspect_approval(approval_id).request_hash,
+                justification="Reviewed it",
+            ),
+            approver_id=OPERATOR_ID,
+        )
+        return measure(*args, **kwargs)
+
+    try:
+        with patch.object(service.store, "measure_decisions", approving_first):
+            summary = service.decisions.decision_summary(
+                since=datetime.now(UTC) - timedelta(hours=1), kind="create_linear_issue"
+            )
+    finally:
+        service.store.close()
+        other.store.close()
+
+    assert (summary.proposals, summary.approved, summary.open, summary.expired_undecided) == (
+        1,
+        1,
+        0,
+        0,
+    )
+
+
+def test_a_decision_recorded_by_a_replica_whose_clock_runs_ahead_is_counted(tmp_path: Path) -> None:
+    """Proposes and approves two proposals five minutes apart, one by the time of the database and
+    one, both its events, by the time of a replica whose clock runs ahead of it, so the events are
+    dated after the moment the report is read.
+
+    Checks the report counts both proposals, both approvals, and the five minutes each took.
+    """
+    now = datetime.now(UTC)
+    with Trail(tmp_path) as trail:
+        trail.add(CREATION.proposed, "on-time", now - timedelta(minutes=1))
+        trail.add(CREATION.approved, "on-time", now + timedelta(minutes=4))
+        trail.add(CREATION.proposed, "ahead", now + timedelta(minutes=1))
+        trail.add(CREATION.approved, "ahead", now + timedelta(minutes=6))
+        summary = trail.summary(now - timedelta(hours=1))
+
+    assert (summary.proposals, summary.approved) == (2, 2)
+    assert summary.decision_seconds_median == 300
 
 
 def test_a_proposal_made_again_after_expiry_is_a_new_one(tmp_path: Path) -> None:
