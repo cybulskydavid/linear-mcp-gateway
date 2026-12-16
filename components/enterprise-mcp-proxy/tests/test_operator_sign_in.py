@@ -582,6 +582,9 @@ def test_the_pages_need_a_session_of_their_own(tmp_path: Path, realm: FakeKeyclo
         # a change there can leave the signature as it was.
         signed, signature = session.rsplit(".", 1)
         changed = "B" if signature[0] == "A" else "A"
+        # Replaced, not added beside it: with both, which one the page reads depends on the order
+        # the client sends them in, and that differs between versions of the client.
+        client.cookies.delete("operator_session")
         client.cookies.set(
             "operator_session", f"{signed}.{changed}{signature[1:]}", path="/operator"
         )
