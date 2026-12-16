@@ -578,7 +578,13 @@ def test_the_pages_need_a_session_of_their_own(tmp_path: Path, realm: FakeKeyclo
 
         _sign_in(client, realm)
         session = client.cookies.get("operator_session")
-        client.cookies.set("operator_session", session[:-2] + "xx", path="/operator")
+        # The signature's first character, not its last: the last carries bits base64 ignores, so
+        # a change there can leave the signature as it was.
+        signed, signature = session.rsplit(".", 1)
+        changed = "B" if signature[0] == "A" else "A"
+        client.cookies.set(
+            "operator_session", f"{signed}.{changed}{signature[1:]}", path="/operator"
+        )
         tampered = client.get("/operator", follow_redirects=False)
         assert tampered.headers["location"] == "/operator/login?next=/operator"
 
